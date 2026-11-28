@@ -156,9 +156,7 @@ class App(Base):
     # (mirrors current_build_id); scan_requested_at is an on-demand-rescan
     # trigger flag (mirrors wake_requested_at), consumed by the reconciler.
     last_scan_id: Mapped[str | None] = mapped_column(String(12), default=None)
-    scan_requested_at: Mapped[datetime | None] = mapped_column(
-        UTCDateTime(), default=None
-    )
+    scan_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     # Hibernation (SPEC §4.8): per-app opt-out and timeout override. None
     # timeout means "use the platform default" (Settings.hibernation_timeout_seconds).
@@ -169,9 +167,7 @@ class App(Base):
     last_active_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     # set by the wake path (ingress-facing interstitial) while sleeping; the
     # reconciler clears it once it has scaled the app back up
-    wake_requested_at: Mapped[datetime | None] = mapped_column(
-        UTCDateTime(), default=None
-    )
+    wake_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     # Git polling fallback (SPEC §4.2/FR-2.2): opt-in, for git hosts that
     # can't reach the cluster with a push webhook. None interval means "use
@@ -183,9 +179,7 @@ class App(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        UTCDateTime(), default=_now, onupdate=_now
-    )
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
 
     builds: Mapped[list["Build"]] = relationship(
         back_populates="app", cascade=_CASCADE_DELETE_ORPHAN, order_by="Build.created_at"
@@ -319,6 +313,4 @@ class Event(Base):
     # in the activity rail), not a validated enum of event types
     level: Mapped[str] = mapped_column(String(20), default="default")
     actor: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(
-        UTCDateTime(), default=_now, index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, index=True)

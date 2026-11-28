@@ -381,3 +381,27 @@ def test_openapi_documents_string_and_list_422_details(client):
     assert {"type": "string"} in detail["anyOf"]
     r = client.post("/api/v1/apps", json={"slug": "p", "repo_url": "x", "python_version": "2.7"})
     assert r.status_code == 422 and isinstance(r.json()["detail"], str)
+
+
+@pytest.mark.parametrize(
+    ("method", "path_suffix", "body"),
+    [
+        ("post", "", {"slug": "b", "repo_url": "https://x", "hibernate_after_seconds": True}),
+        ("post", "", {"slug": "b", "repo_url": "https://x", "poll_interval_seconds": True}),
+        ("post", "", {"slug": "b", "repo_url": ""}),
+        ("post", "", {"slug": "b", "repo_url": "https://x", "branch": ""}),
+        ("patch", "/{id}", {"hibernate_after_seconds": True}),
+        ("patch", "/{id}", {"branch": ""}),
+    ],
+)
+def test_booleans_and_empty_strings_are_rejected(client, method, path_suffix, body):
+    """Lax pydantic coerced JSON `true` to 1, and empty branch/repo_url
+    were accepted (both found by tests/test_api_fuzz.py)."""
+    app_id = make_app(client).json()["id"]
+    r = getattr(client, method)("/api/v1/apps" + path_suffix.format(id=app_id), json=body)
+    assert r.status_code == 422, r.text
+
+
+def test_token_ttl_rejects_boolean(client):
+    r = client.post("/api/v1/me/tokens", json={"name": "t", "ttl_days": True})
+    assert r.status_code == 422, r.text

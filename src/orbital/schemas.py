@@ -12,6 +12,10 @@ SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 # column and the request crashed with a 500 (found by tests/test_api_fuzz.py).
 MAX_POLL_INTERVAL_SECONDS = 30 * 24 * 3600  # 30 days
 
+# Integer request fields are strict=True: in lax mode pydantic turns JSON `true`
+# into 1, so {"ttl_days": true} minted a 1-day token and
+# {"hibernate_after_seconds": true} meant 1 second (found by test_api_fuzz.py).
+
 # Charset for main_file/output_dir: these get spliced into generated Dockerfile
 # instruction lines (see k8s/scripts.py), so they must never contain '"', '`',
 # '\' or newlines, which could break out of the intended instruction.
@@ -33,8 +37,8 @@ def _relative_path(v: str, field: str) -> str:
 
 class AppCreate(BaseModel):
     slug: str = Field(min_length=1, max_length=63)
-    repo_url: str
-    branch: str = "main"
+    repo_url: str = Field(min_length=1)
+    branch: str = Field(default="main", min_length=1)
     app_type: AppType = AppType.streamlit
     main_file: str | None = None  # streamlit only; defaults to "streamlit_app.py"
     python_version: str | None = None  # streamlit only
@@ -46,9 +50,11 @@ class AppCreate(BaseModel):
     tags: list[str] = []
     secrets_toml: str | None = None
     hibernate_enabled: bool = True
-    hibernate_after_seconds: int | None = Field(default=None, gt=0)
+    hibernate_after_seconds: int | None = Field(default=None, gt=0, strict=True)
     poll_enabled: bool = False
-    poll_interval_seconds: int | None = Field(default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS)
+    poll_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
+    )
 
     @field_validator("slug")
     @classmethod
@@ -87,7 +93,7 @@ class AppCreate(BaseModel):
 
 
 class AppUpdate(BaseModel):
-    branch: str | None = None
+    branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None
     python_version: str | None = None
     build_command: str | None = None
@@ -97,9 +103,11 @@ class AppUpdate(BaseModel):
     owner_groups: list[str] | None = None
     tags: list[str] | None = None
     hibernate_enabled: bool | None = None
-    hibernate_after_seconds: int | None = Field(default=None, gt=0)
+    hibernate_after_seconds: int | None = Field(default=None, gt=0, strict=True)
     poll_enabled: bool | None = None
-    poll_interval_seconds: int | None = Field(default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS)
+    poll_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
+    )
 
     @field_validator("main_file", "output_dir")
     @classmethod
@@ -279,7 +287,7 @@ class AnalyticsOut(BaseModel):
 
 class TokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    ttl_days: int | None = Field(default=None, gt=0)
+    ttl_days: int | None = Field(default=None, gt=0, strict=True)
 
 
 class TokenCreated(BaseModel):
