@@ -51,7 +51,7 @@ class Client:
     def __init__(self, base_url: str, token: str | None, *, verbose: bool = False):
         self.base_url = base_url.rstrip("/")
         self.verbose = verbose
-        headers = {"User-Agent": f"orbital-cli/{__version__}", "Accept": "application/json"}
+        headers = {"User-Agent": f"orbital-client/{__version__}", "Accept": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self._http = http_factory(base_url=self.base_url, headers=headers, timeout=DEFAULT_TIMEOUT)

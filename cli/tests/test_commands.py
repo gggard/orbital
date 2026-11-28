@@ -690,7 +690,7 @@ def test_completion(cli):
 def test_version_flag(cli):
     result = cli("--version")
     assert result.exit_code == 0
-    assert result.stdout == f"orbital-cli {__version__}\n"
+    assert result.stdout == f"orbital-client {__version__}\n"
 
 
 @pytest.mark.parametrize(

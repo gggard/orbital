@@ -12,7 +12,7 @@ def test_sends_token_and_user_agent(api):
     Client("http://x", "orbpat_secret").get("/apps")
     req = api.requests[0]
     assert req.headers["Authorization"] == "Bearer orbpat_secret"
-    assert req.headers["User-Agent"] == f"orbital-cli/{__version__}"
+    assert req.headers["User-Agent"] == f"orbital-client/{__version__}"
 
 
 def test_no_auth_header_without_token(api):

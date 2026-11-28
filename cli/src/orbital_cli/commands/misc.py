@@ -28,7 +28,7 @@ def version() -> None:
     if s.fmt == "json":
         emit(data, "json")
         return
-    print(f"orbital-cli {__version__}")
+    print(f"orbital-client {__version__}")
     print(f"platform    {data['platform'] or 'unreachable'} ({s.settings.url})")
 
 

@@ -474,7 +474,7 @@ wheels = [
 ]
 
 [[package]]
-name = "orbital-cli"
+name = "orbital-client"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
