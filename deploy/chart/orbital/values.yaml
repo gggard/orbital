@@ -4,11 +4,11 @@
 image:
   controlPlane:
     repository: localhost:5000/orbital/control-plane
-    tag: 0.1.0
+    tag: 0.2.0
     pullPolicy: IfNotPresent
   console:
     repository: localhost:5000/orbital/console
-    tag: 0.1.0
+    tag: 0.2.0
     pullPolicy: IfNotPresent
 
 # Hosted Streamlit apps
