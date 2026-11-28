@@ -1,11 +1,5 @@
 # Orbital — Command-Line Interface
 
-!!! info "New in the next Orbital release"
-    The CLI ships with the next release (PyPI package, container image
-    and GitHub Action). Until then, install it from a checkout of this
-    repository: `uv tool install ./cli` or `pipx install ./cli`. The
-    design is in [proposals/CLI-PLAN.md](proposals/CLI-PLAN.md).
-
 Audience: anyone who wants to deploy and manage Orbital apps from a
 terminal, a CI pipeline, or an AI agent. The CLI is a thin client over
 the [REST API](API.md): it can do anything the API can, and nothing it
