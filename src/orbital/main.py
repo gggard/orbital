@@ -56,6 +56,37 @@ app.include_router(wake.router)
 app.include_router(webhooks.router)
 
 
+def _openapi() -> dict:
+    """The generated schema, corrected where it under-describes responses.
+
+    FastAPI documents every 422 as HTTPValidationError, whose `detail` is a
+    list of field errors - true for request-parsing failures, but handlers
+    also raise HTTPException(422, "<message>") for business rules (platform
+    limits, type-specific fields, invalid TOML...), whose `detail` is a
+    string. Clients generated from the schema must accept both. (Found by
+    tests/test_api_fuzz.py.)
+    """
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+
+    schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+    error = schema.get("components", {}).get("schemas", {}).get("HTTPValidationError")
+    if error is not None:
+        error["properties"]["detail"] = {
+            "title": "Detail",
+            "anyOf": [
+                {"type": "array", "items": {"$ref": "#/components/schemas/ValidationError"}},
+                {"type": "string"},
+            ],
+        }
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = _openapi  # type: ignore[method-assign]
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
     settings = get_settings()

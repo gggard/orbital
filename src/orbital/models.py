@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 
 def _uuid() -> str:
@@ -22,6 +23,30 @@ def ensure_aware(dt: datetime) -> datetime:
     rather than let it blow up a comparison against an aware `datetime.now()`.
     """
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+class UTCDateTime(TypeDecorator):
+    """A timezone-aware UTC datetime column on every backend.
+
+    sqlite has no timezone storage, so DateTime(timezone=True) values came
+    back naive and the API serialized them without an offset
+    ("2026-11-28T23:17:50"): not RFC 3339, and browsers parse such strings as
+    *local* time, so the console showed shifted timestamps outside UTC
+    (found by tests/test_api_fuzz.py). Values are normalized to UTC on the way
+    in and get the UTC offset back on the way out. Same SQL type as before,
+    so no migration.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return ensure_aware(value).astimezone(UTC)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else ensure_aware(value)
 
 
 class AppType(str, enum.Enum):
@@ -132,7 +157,7 @@ class App(Base):
     # trigger flag (mirrors wake_requested_at), consumed by the reconciler.
     last_scan_id: Mapped[str | None] = mapped_column(String(12), default=None)
     scan_requested_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None
+        UTCDateTime(), default=None
     )
 
     # Hibernation (SPEC §4.8): per-app opt-out and timeout override. None
@@ -141,11 +166,11 @@ class App(Base):
     hibernate_after_seconds: Mapped[int | None] = mapped_column(default=None)
     # bumped on every request while running; the reconciler compares this
     # against the timeout to decide when to scale to zero
-    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_active_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     # set by the wake path (ingress-facing interstitial) while sleeping; the
     # reconciler clears it once it has scaled the app back up
     wake_requested_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=None
+        UTCDateTime(), default=None
     )
 
     # Git polling fallback (SPEC §4.2/FR-2.2): opt-in, for git hosts that
@@ -155,11 +180,11 @@ class App(Base):
     poll_interval_seconds: Mapped[int | None] = mapped_column(default=None)
     # bumped every time the reconciler checks the remote branch head, so it
     # only calls `git ls-remote` once per interval rather than every tick
-    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
+        UTCDateTime(), default=_now, onupdate=_now
     )
 
     builds: Mapped[list["Build"]] = relationship(
@@ -182,8 +207,8 @@ class Build(Base):
     image: Mapped[str | None] = mapped_column(String(500), default=None)
     phase: Mapped[BuildPhase] = mapped_column(Enum(BuildPhase), default=BuildPhase.pending)
     error: Mapped[str | None] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     app: Mapped[App] = relationship(back_populates="builds")
 
@@ -207,8 +232,8 @@ class ScanResult(Base):
     low_count: Mapped[int] = mapped_column(default=0)
     unknown_count: Mapped[int] = mapped_column(default=0)
     error: Mapped[str | None] = mapped_column(Text, default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     app: Mapped[App] = relationship(back_populates="scan_results")
     vulnerabilities: Mapped[list["Vulnerability"]] = relationship(
@@ -252,10 +277,10 @@ class ApiToken(Base):
     name: Mapped[str] = mapped_column(String(100))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     groups: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
 
 class ViewEvent(Base):
@@ -271,7 +296,7 @@ class ViewEvent(Base):
     # dedup/uniqueness key: the viewer's email if known, else a client IP -
     # never returned by the API, only used to bucket "unique viewers"
     viewer_key: Mapped[str] = mapped_column(String(255), index=True)
-    viewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    viewed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, index=True)
 
     app: Mapped[App] = relationship(back_populates="views")
 
@@ -295,5 +320,5 @@ class Event(Base):
     level: Mapped[str] = mapped_column(String(20), default="default")
     actor: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, index=True
+        UTCDateTime(), default=_now, index=True
     )

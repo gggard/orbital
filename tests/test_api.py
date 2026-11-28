@@ -340,3 +340,44 @@ def test_pending_action_is_exposed(client):
     assert client.get(f"/api/v1/apps/{app_id}").json()["pending_action"] == "deploy"
     client.delete(f"/api/v1/apps/{app_id}")
     assert client.get(f"/api/v1/apps/{app_id}").json()["pending_action"] == "delete"
+
+
+# -- regressions found by tests/test_api_fuzz.py -------------------------------
+
+
+@pytest.mark.parametrize("value", [10**20, 30 * 24 * 3600 + 1])
+def test_oversized_poll_interval_is_rejected_not_a_crash(client, value):
+    """No upper bound used to overflow the SQLite INTEGER column: 500."""
+    r = client.post(
+        "/api/v1/apps",
+        json={"slug": "p", "repo_url": "https://x", "poll_interval_seconds": value},
+    )
+    assert r.status_code == 422, r.text
+    app_id = make_app(client).json()["id"]
+    r = client.patch(f"/api/v1/apps/{app_id}", json={"poll_interval_seconds": value})
+    assert r.status_code == 422, r.text
+
+
+def test_timestamps_carry_a_utc_offset(client):
+    """SQLite drops tzinfo; serialized datetimes must still be RFC 3339
+    (with an offset), or browsers parse them as local time."""
+    from datetime import datetime
+
+    app_id = make_app(client).json()["id"]
+    body = client.get(f"/api/v1/apps/{app_id}").json()  # fresh read from the DB
+    for field in ("created_at", "updated_at", "last_active_at"):
+        parsed = datetime.fromisoformat(body[field])
+        assert parsed.utcoffset() is not None and parsed.utcoffset().total_seconds() == 0, (
+            field,
+            body[field],
+        )
+
+
+def test_openapi_documents_string_and_list_422_details(client):
+    """Handlers raise HTTPException(422, "<message>"), so the documented 422
+    body must allow a string detail as well as the field-error list."""
+    schema = client.get("/openapi.json").json()
+    detail = schema["components"]["schemas"]["HTTPValidationError"]["properties"]["detail"]
+    assert {"type": "string"} in detail["anyOf"]
+    r = client.post("/api/v1/apps", json={"slug": "p", "repo_url": "x", "python_version": "2.7"})
+    assert r.status_code == 422 and isinstance(r.json()["detail"], str)

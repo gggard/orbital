@@ -26,6 +26,7 @@ dev = [
     "httpx>=0.28.1",
     "ruff>=0.17.4",
     "mypy>=2.4.1",
+    "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
 ]
 docs = [
     "mkdocs-material>=9.8.2",

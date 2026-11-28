@@ -312,9 +312,10 @@ def test_maybe_hibernate_clamps_per_app_override_to_platform_maximum(monkeypatch
 def test_maybe_hibernate_survives_naive_last_active_at_after_db_roundtrip(tmp_path, monkeypatch):
     """Regression: sqlite drops the UTC offset on a DateTime(timezone=True)
     round-trip, so an app fetched fresh from the DB (as the reconciler does
-    every tick, not the in-memory objects the other tests above use) can
+    every tick, not the in-memory objects the other tests above use) used to
     have a naive last_active_at. _maybe_hibernate must not crash comparing
-    it against an aware `datetime.now(UTC)`.
+    it against an aware `datetime.now(UTC)`. The UTCDateTime column type now
+    restores the offset on load, so the value comes back aware.
     """
     monkeypatch.setenv("ORBITAL_DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
     get_settings.cache_clear()
@@ -333,7 +334,7 @@ def test_maybe_hibernate_survives_naive_last_active_at_after_db_roundtrip(tmp_pa
 
     with db_mod.session_scope() as session:
         reloaded = session.get(App, "abc123def456")
-        assert reloaded.last_active_at.tzinfo is None  # confirms the round-trip stripped it
+        assert reloaded.last_active_at.tzinfo is UTC  # UTCDateTime restored the offset
 
         reconciler._maybe_hibernate(session, reloaded)  # must not raise
         assert reloaded.state == AppState.sleeping

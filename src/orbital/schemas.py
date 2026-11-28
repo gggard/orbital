@@ -7,6 +7,11 @@ from .models import AppState, AppType, BuildPhase, PendingAction, ScanStatus, Se
 
 SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
+# Hard ceiling for the git poll interval. The platform minimum is checked in
+# the handler; without a maximum, an oversized value overflowed the integer
+# column and the request crashed with a 500 (found by tests/test_api_fuzz.py).
+MAX_POLL_INTERVAL_SECONDS = 30 * 24 * 3600  # 30 days
+
 # Charset for main_file/output_dir: these get spliced into generated Dockerfile
 # instruction lines (see k8s/scripts.py), so they must never contain '"', '`',
 # '\' or newlines, which could break out of the intended instruction.
@@ -43,7 +48,7 @@ class AppCreate(BaseModel):
     hibernate_enabled: bool = True
     hibernate_after_seconds: int | None = Field(default=None, gt=0)
     poll_enabled: bool = False
-    poll_interval_seconds: int | None = Field(default=None, gt=0)
+    poll_interval_seconds: int | None = Field(default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS)
 
     @field_validator("slug")
     @classmethod
@@ -94,7 +99,7 @@ class AppUpdate(BaseModel):
     hibernate_enabled: bool | None = None
     hibernate_after_seconds: int | None = Field(default=None, gt=0)
     poll_enabled: bool | None = None
-    poll_interval_seconds: int | None = Field(default=None, gt=0)
+    poll_interval_seconds: int | None = Field(default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS)
 
     @field_validator("main_file", "output_dir")
     @classmethod

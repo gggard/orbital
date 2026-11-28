@@ -42,7 +42,18 @@ def check_session(auth_url: str, cookie: str) -> tuple[bool, str, list[str]]:
     return True, email, groups
 
 
-@router.get("/authz/{app_id}")
+# nginx auth_request endpoint: the decision is the status code, bodies are empty
+@router.get(
+    "/authz/{app_id}",
+    response_class=Response,
+    responses={
+        200: {"description": "Allowed", "content": {}},
+        401: {"description": "Not signed in", "content": {}},
+        403: {"description": "Not in the app's viewer groups", "content": {}},
+        404: {"description": "Unknown app", "content": {}},
+        503: {"description": "Private app but no oauth2-proxy configured", "content": {}},
+    },
+)
 def authz(
     app_id: str,
     request: Request,
