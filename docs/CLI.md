@@ -15,17 +15,18 @@ can't. Your permissions are the same as in the console.
 
 ```bash
 # one-off, no install (needs uv)
-uvx orbital-cli --help
+uvx orbital-client --help
 
 # persistent install
-pipx install orbital-cli        # or: uv tool install orbital-cli
+pipx install orbital-client        # or: uv tool install orbital-client
 
 # container image, for CI runners that execute steps in containers
 docker run --rm -e ORBITAL_URL -e ORBITAL_TOKEN \
   ghcr.io/gggard/orbital/cli:<version> orbital apps list
 ```
 
-The package is `orbital-cli`; the command it installs is `orbital`.
+The package is `orbital-client`; it installs the command `orbital` (also
+available as `orbital-client`, which is what `uvx orbital-client` runs).
 The image has no entrypoint, so CI systems can run shell scripts in it.
 Use a CLI version that matches your platform version. `orbital version`
 prints both.
@@ -143,7 +144,7 @@ jobs:
         env:
           ORBITAL_URL: https://orbital.example.com
           ORBITAL_TOKEN: ${{ secrets.ORBITAL_TOKEN }}
-        run: uvx orbital-cli apply -f orbital.toml --wait --follow --timeout 20m
+        run: uvx orbital-client apply -f orbital.toml --wait --follow --timeout 20m
 ```
 
 A dedicated action wraps the same command. It installs the CLI version

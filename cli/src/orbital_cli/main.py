@@ -101,7 +101,7 @@ _CREATES_PROFILE = {"login"}
 
 def _print_version(value: bool) -> None:
     if value:
-        print(f"orbital-cli {__version__}")
+        print(f"orbital-client {__version__}")
         raise typer.Exit()
 
 

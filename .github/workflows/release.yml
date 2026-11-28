@@ -108,9 +108,9 @@ jobs:
           name: helm-chart
           path: dist/*.tgz
 
-  # Publishes orbital-cli to PyPI via trusted publishing (OIDC, no stored
+  # Publishes orbital-client to PyPI via trusted publishing (OIDC, no stored
   # token). One-time setup: on pypi.org, add a trusted publisher for project
-  # orbital-cli -> repo gggard/orbital, workflow release.yml, environment pypi.
+  # orbital-client -> repo gggard/orbital, workflow release.yml, environment pypi.
   # The GitHub release doesn't depend on this job, so a PyPI outage or a
   # missing publisher never blocks the images and chart.
   publish-cli:

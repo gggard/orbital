@@ -45,8 +45,8 @@ runs:
         PYTHON: ${{ steps.python.outputs.python-path }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        "$PYTHON" -m venv "$RUNNER_TEMP/orbital-cli"
-        "$RUNNER_TEMP/orbital-cli/bin/pip" install --quiet "$ACTION_PATH"
+        "$PYTHON" -m venv "$RUNNER_TEMP/orbital-client"
+        "$RUNNER_TEMP/orbital-client/bin/pip" install --quiet "$ACTION_PATH"
 
     - name: orbital ${{ inputs.command }}
       id: run
@@ -62,7 +62,7 @@ runs:
         # shellcheck disable=SC2086
         set -o pipefail
         out_file="$RUNNER_TEMP/orbital-output"
-        "$RUNNER_TEMP/orbital-cli/bin/orbital" $ORBITAL_COMMAND | tee "$out_file"
+        "$RUNNER_TEMP/orbital-client/bin/orbital" $ORBITAL_COMMAND | tee "$out_file"
         {
           echo "result<<ORBITAL_EOF"
           cat "$out_file"

@@ -1,10 +1,10 @@
-# orbital-cli
+# orbital-client
 
 Command-line interface for [Orbital](https://github.com/gggard/orbital):
 deploy and manage apps from a terminal, a CI pipeline or an AI agent.
 
 ```bash
-uvx orbital-cli --help
+uvx orbital-client --help
 ```
 
 See the [CLI guide](https://gggard.github.io/orbital/CLI/) (source:

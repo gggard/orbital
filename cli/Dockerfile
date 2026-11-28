@@ -15,7 +15,7 @@ COPY src ./src
 RUN pip install --no-cache-dir --only-binary :all: uv==0.11.31 \
     && uv build --wheel -o /tmp/dist \
     && uv sync --locked --no-dev --no-cache --no-build --no-install-project \
-    && uv pip install --system --no-cache --only-binary :all: --no-deps /tmp/dist/orbital_cli-*.whl \
+    && uv pip install --system --no-cache --only-binary :all: --no-deps /tmp/dist/orbital_client-*.whl \
     && pip uninstall -y --no-input uv \
     && rm -rf /tmp/dist /src
 

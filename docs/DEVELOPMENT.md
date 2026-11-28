@@ -213,7 +213,7 @@ and JS examples.
 ## CLI
 
 The `orbital` CLI lives in [`cli/`](../cli) as its own distribution
-(`orbital-cli`). Install it into the dev venv next to the control plane,
+(`orbital-client`). Install it into the dev venv next to the control plane,
 then point it at your local control plane:
 
 ```bash

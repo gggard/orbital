@@ -60,10 +60,10 @@ depend on.
 |---|---|---|
 | Language | Python ≥ 3.12 | Same toolchain, lint, typecheck and CI as the control plane; contributors already know it. |
 | Location | `cli/` at the repo root, its own `pyproject.toml`, package `orbital_cli` | A separate distribution keeps the server's heavy dependencies out of CI images. It lives in the same repo so CLI and API change in the same PR. |
-| Distribution name | `orbital-cli` on PyPI; console script `orbital` | `uvx orbital-cli` / `pipx install orbital-cli` work without a venv. |
+| Distribution name | `orbital-client` on PyPI; console script `orbital` | `uvx orbital-client` / `pipx install orbital-client` work without a venv. |
 | Container image | `ghcr.io/gggard/orbital/cli:<version>` | For CI systems that run steps in containers (GitLab CI, Tekton, Argo). Built by the existing release workflow next to `control-plane` and `console`. |
 | Runtime deps | `httpx` (already used server-side), `typer` | Typer gives subcommands, typed options, `--help` and shell completion with little code. Config and manifest parsing use stdlib `tomllib`. Table output is hand-rolled, so no `rich` dependency. |
-| Versioning | Released with the platform, same `vX.Y.Z` tag | One version number. The CLI sends `User-Agent: orbital-cli/<version>`, so the server can log it and later warn about clients that are too old. |
+| Versioning | Released with the platform, same `vX.Y.Z` tag | One version number. The CLI sends `User-Agent: orbital-client/<version>`, so the server can log it and later warn about clients that are too old. |
 | GitHub Action | `gggard/orbital/cli@vX` (composite action: install, then `orbital deploy --wait`) | Phase 3. Thin wrapper; the CLI does the work. |
 
 Proposed layout:
@@ -308,7 +308,7 @@ now, §9), token scopes (S6), `orbital rollback` once
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | Separate distribution vs. extra of the server package | **Separate** `orbital-cli` distribution in `cli/` |
+| 1 | Separate distribution vs. extra of the server package | **Separate** distribution in `cli/`, published as `orbital-client` (`orbital-cli` is refused by PyPI as too similar to an existing project) |
 | 2 | Typer vs. `argparse` | **Typer** |
 | 3 | Switch to JSON automatically when stdout is not a TTY | **Yes** (§5.2) |
 | 4 | OIDC device-flow login | **Not for now.** Pasted personal API tokens only |

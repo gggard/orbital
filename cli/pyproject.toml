@@ -1,5 +1,5 @@
 [project]
-name = "orbital-cli"
+name = "orbital-client"
 dynamic = ["version"]
 description = "Command-line interface for Orbital, for terminals, CI pipelines and agents"
 readme = "README.md"
@@ -20,6 +20,8 @@ dev = [
 
 [project.scripts]
 orbital = "orbital_cli.main:run"
+# same entry point under the package name, so `uvx orbital-client ...` works
+orbital-client = "orbital_cli.main:run"
 
 [project.urls]
 Documentation = "https://gggard.github.io/orbital/CLI/"
