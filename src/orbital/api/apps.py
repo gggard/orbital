@@ -402,7 +402,7 @@ def build_logs(
     return live or build.error or "[no logs available]"
 
 
-@router.get("/apps/{app_id}/logs")
+@router.get("/apps/{app_id}/logs", response_class=PlainTextResponse)
 def app_logs(
     app_id: str,
     db: Annotated[Session, Depends(get_db)],

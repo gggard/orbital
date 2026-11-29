@@ -87,8 +87,17 @@ INTERSTITIAL = """<!doctype html>
 </html>"""
 
 
-@router.get("/activity/{app_id}")
-@router.post("/activity/{app_id}")
+# nginx auth_request beacon: empty-bodied status responses, documented as such
+@router.get(
+    "/activity/{app_id}",
+    response_class=Response,
+    responses={200: {"description": "Recorded (always 200; empty body)", "content": {}}},
+)
+@router.post(
+    "/activity/{app_id}",
+    response_class=Response,
+    responses={200: {"description": "Recorded (always 200; empty body)", "content": {}}},
+)
 def activity_ping(app_id: str, request: Request, db: Annotated[Session, Depends(get_db)]):
     app = db.get(App, app_id)
     if app is not None:

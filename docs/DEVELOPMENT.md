@@ -227,3 +227,26 @@ in-process (no cluster needed), so an API change that breaks the CLI fails
 in the same PR. End-to-end tests that drive the real `orbital` binary
 (locally, and against minikube in CI) are described in
 [e2e/README.md](../e2e/README.md). User docs: [CLI.md](CLI.md).
+
+## API fuzz testing
+
+`tests/test_api_fuzz.py` fuzzes every operation in the OpenAPI schema with
+[Schemathesis](https://schemathesis.readthedocs.io): valid requests, edge
+cases (empty strings, huge numbers, unicode, nulls) and schema-violating
+ones. It asserts that the API **never answers 5xx** and that responses
+**match the published schema** (body, content type). Each operation runs
+twice: with random path ids, and with ids of seeded rows (an app with a build
+and a scan, and a token) so the handlers behind the lookups get exercised.
+Kubernetes and the viewer-auth proxy are stubbed.
+
+It runs as part of `make test` with 25 examples per operation. For a deeper
+search before touching API code, raise the budget:
+
+```bash
+ORBITAL_FUZZ_EXAMPLES=500 .venv/bin/pytest tests/test_api_fuzz.py
+```
+
+A failure prints a `curl` command that reproduces it against the test app.
+Checks deliberately left out (undocumented 4xx status codes, schema-valid
+requests rejected by business rules, Starlette's `Allow` header on 405s) are
+listed with their reasons at the top of the file.
