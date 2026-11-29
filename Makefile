@@ -27,7 +27,7 @@ setup-auth:
 # Console API types: snapshot the control plane's OpenAPI schema into the UI
 # and regenerate the TypeScript types from it (see src/orbital/openapi.py)
 api-types: $(VENV)/bin/python
-	$(VENV)/bin/python -m orbital.openapi ui/openapi.json
+	$(VENV)/bin/python -m orbital.openapi
 	cd ui && npm run api-types
 
 ui-install:

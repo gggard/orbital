@@ -7,7 +7,7 @@ API changes without regenerating, and the UI build runs
 `npm run api-types:check` then `tsc`, so console code that no longer matches
 the API fails to compile.
 
-    python -m orbital.openapi ui/openapi.json
+    python -m orbital.openapi     # rewrites ui/openapi.json
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+
+# fixed output location: the tool takes no path argument, so it can only ever
+# write the snapshot the console's type generation reads
+SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "ui" / "openapi.json"
 
 
 def snapshot() -> dict[str, Any]:
@@ -40,12 +44,12 @@ def render(schema: dict[str, Any]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        print("usage: python -m orbital.openapi <output.json>", file=sys.stderr)
+    if argv:
+        print("usage: python -m orbital.openapi  (writes ui/openapi.json)", file=sys.stderr)
         return 2
-    Path(argv[0]).write_text(render(snapshot()))
+    SNAPSHOT_PATH.write_text(render(snapshot()))
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main(sys.argv[1:]))
