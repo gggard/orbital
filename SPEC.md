@@ -36,6 +36,8 @@ This document specifies Orbital, a self-hosted platform for deploying, running, 
 
 Developers and Admins authenticate to the dashboard via the organization's OIDC identity provider. Roles are derived from IdP group claims (configurable mapping) or assigned by an Admin.
 
+As implemented, console roles are **admin**, **creator** (the Developer persona) and **viewer** (read-only console access to their groups' apps; distinct from the app-viewer persona above). The authoritative per-operation access policy is `src/orbital/access.py`, rendered in [ADMIN.md §2](docs/ADMIN.md#api-permissions) and enforced by `tests/test_authz_matrix.py`.
+
 ---
 
 ## 3. User Journeys
