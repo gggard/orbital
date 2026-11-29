@@ -268,17 +268,34 @@ stateDiagram-v2
     Building --> BuildFailed: build error
     BuildFailed --> Building: retry / new push
     Deploying --> Running: pods Ready
-    Deploying --> DeployFailed: crash loop / probe failure
+    Deploying --> DeployFailed: crash loop / image pull error
+    Deploying --> Building: redeploy triggered
     DeployFailed --> Building: new push / retry
+    DeployFailed --> Deploying: reboot / secrets changed
     Running --> Building: redeploy triggered
+    Running --> Deploying: reboot / secrets changed / routing change
     Running --> Sleeping: idle > timeout
     Sleeping --> Deploying: wake request
-    Running --> Rebooting: reboot requested
-    Rebooting --> Running
+    Sleeping --> Building: redeploy triggered
+    Created --> BuildFailed: branch can't be resolved
+    Running --> BuildFailed: redeploy, branch can't be resolved
+    Sleeping --> BuildFailed: redeploy, branch can't be resolved
+    Deploying --> BuildFailed: redeploy, branch can't be resolved
+    DeployFailed --> BuildFailed: redeploy, branch can't be resolved
+    Created --> Deleting: delete requested
+    Building --> Deleting: delete requested
+    BuildFailed --> Deleting: delete requested
+    Deploying --> Deleting: delete requested
+    DeployFailed --> Deleting: delete requested
     Running --> Deleting: delete requested
-    Sleeping --> Deleting
+    Sleeping --> Deleting: delete requested
     Deleting --> [*]
 ```
+
+A reboot or a secrets change restarts the current image in place (`Deploying`,
+no rebuild); a redeploy always builds. `Deleting` is final: nothing moves an
+app out of it except the delete completing. Every transition the reconciler
+and API make is checked against this diagram by `tests/test_reconciler_model.py`.
 
 Naming/labeling conventions: all per-app objects are named `app-<app-id>` and labeled `app.orbital.io/id=<app-id>`, `app.orbital.io/managed-by=control-plane`. The reconciler only touches objects carrying the managed-by label.
 
