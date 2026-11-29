@@ -98,7 +98,9 @@ INTERSTITIAL = """<!doctype html>
     response_class=Response,
     responses={200: {"description": "Recorded (always 200; empty body)", "content": {}}},
 )
-def activity_ping(app_id: str, request: Request, db: Annotated[Session, Depends(get_db)]):
+def activity_ping(
+    app_id: str, request: Request, db: Annotated[Session, Depends(get_db, scope="function")]
+):
     app = db.get(App, app_id)
     if app is not None:
         activity.touch(app)

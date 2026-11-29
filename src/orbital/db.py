@@ -257,6 +257,10 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency."""
+    """FastAPI dependency. Always declare it with `scope="function"`: FastAPI's
+    default ("request") runs this commit *after* the response is sent, so a
+    client could get a 201 and its next request (on another connection or
+    replica) still not see the row - found by the PostgreSQL e2e job.
+    tests/test_api.py checks every route uses it that way."""
     with session_scope() as session:
         yield session

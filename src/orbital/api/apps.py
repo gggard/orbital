@@ -148,7 +148,7 @@ def _validate_hibernate_timeout(value: int | None, settings: Settings) -> None:
 @router.post("/apps", response_model=AppOut, status_code=201)
 def create_app(
     payload: AppCreate,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -205,7 +205,7 @@ def create_app(
 
 @router.get("/apps", response_model=list[AppOut])
 def list_apps(
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -217,7 +217,7 @@ def list_apps(
 
 @router.get("/tags", response_model=TagsOut)
 def list_tags(
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
     q: str = "",
     limit: int = 100,
@@ -240,7 +240,7 @@ def list_tags(
 @router.get("/apps/{app_id}", response_model=AppOut)
 def get_app(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -320,7 +320,7 @@ def _apply_lifecycle_settings(app: App, payload: AppUpdate, settings: Settings) 
 def update_app(
     app_id: str,
     payload: AppUpdate,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -336,7 +336,7 @@ def update_app(
 @router.delete("/apps/{app_id}", status_code=202)
 def delete_app(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _managed(db, app_id, user)
@@ -349,7 +349,7 @@ def delete_app(
 @router.post("/apps/{app_id}/deploy", status_code=202)
 def deploy_app(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _changeable(db, app_id, user)
@@ -363,7 +363,7 @@ def deploy_app(
 @router.post("/apps/{app_id}/reboot", status_code=202)
 def reboot_app(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _changeable(db, app_id, user)
@@ -377,7 +377,7 @@ def reboot_app(
 @router.post("/apps/{app_id}/wake", status_code=202)
 def wake_app(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     # waking requires no more than the app's normal sharing mode (SPEC FR-8.3)
@@ -391,7 +391,7 @@ def wake_app(
 @router.get("/apps/{app_id}/builds", response_model=list[BuildOut])
 def list_builds(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _visible(db, app_id, user)
@@ -402,7 +402,7 @@ def list_builds(
 def build_logs(
     app_id: str,
     build_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -417,7 +417,7 @@ def build_logs(
 @router.get("/apps/{app_id}/logs", response_class=PlainTextResponse)
 def app_logs(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
     follow: bool = False,
@@ -435,7 +435,7 @@ def app_logs(
 @router.get("/apps/{app_id}/metrics", response_model=MetricsOut)
 def app_metrics(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -461,7 +461,7 @@ def app_metrics(
 @router.get("/apps/{app_id}/analytics", response_model=AnalyticsOut)
 def app_analytics(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     # same visibility as Metrics/Logs (SPEC FR-7.3: owner(s) and Admins - only
@@ -473,7 +473,7 @@ def app_analytics(
 @router.get("/apps/{app_id}/secrets", response_class=PlainTextResponse)
 def get_secrets(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -485,7 +485,7 @@ def get_secrets(
 def put_secrets(
     app_id: str,
     payload: SecretsIn,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -501,7 +501,7 @@ def put_secrets(
 @router.get("/apps/{app_id}/scans", response_model=list[ScanOut])
 def list_scans(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _visible(db, app_id, user)
@@ -523,7 +523,7 @@ def _get_scan(db: Session, app_id: str, scan_id: str) -> ScanResult:
 def scan_vulnerabilities(
     app_id: str,
     scan_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     _visible(db, app_id, user)
@@ -533,7 +533,7 @@ def scan_vulnerabilities(
 @router.post("/apps/{app_id}/scan", status_code=202)
 def request_scan(
     app_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _changeable(db, app_id, user)

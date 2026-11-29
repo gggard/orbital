@@ -58,7 +58,7 @@ def _user_from_token(token: str, db: Session, settings: Settings) -> User:
 
 def get_current_user(
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db, scope="function"),
     settings: Settings = Depends(get_settings),
 ) -> User:
     if not settings.ui_auth_enabled:

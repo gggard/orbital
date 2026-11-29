@@ -57,7 +57,7 @@ def check_session(auth_url: str, cookie: str) -> tuple[bool, str, list[str]]:
 def authz(
     app_id: str,
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
 ):
     app = db.get(App, app_id)

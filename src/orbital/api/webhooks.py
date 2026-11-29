@@ -18,7 +18,7 @@ router = APIRouter(tags=["webhooks"])
 def git_push_webhook(
     app_id: str,
     token: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     _rate_limit: Annotated[None, Depends(rate_limit_webhook)],
 ):
     """Generic push webhook: any POST with the correct per-app token triggers a redeploy.

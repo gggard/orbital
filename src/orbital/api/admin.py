@@ -35,7 +35,7 @@ MAX_ACTIVITY_LIMIT = 100
 
 @router.get("/overview", response_model=AdminOverviewOut)
 def overview(
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -78,7 +78,7 @@ def overview(
 
 @router.get("/activity", response_model=list[EventOut])
 def list_activity(
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
     limit: int = DEFAULT_ACTIVITY_LIMIT,
 ):
@@ -93,7 +93,7 @@ def list_activity(
 
 @router.get("/scans", response_model=list[AdminScanOut])
 def scans(
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     require_admin(user)
@@ -112,7 +112,7 @@ def scans(
 )
 def scan_vulnerabilities(
     scan_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: Annotated[Session, Depends(get_db, scope="function")],
     user: Annotated[User, Depends(get_current_user)],
 ):
     require_admin(user)
