@@ -10,6 +10,7 @@
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
     "lint": "eslint .",
+    "e2e": "playwright test",
     "api-types": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts",
     "api-types:check": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts --check"
   },
@@ -25,6 +26,7 @@
     "swr": "^2.4.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.63.0",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.2",

@@ -13,7 +13,8 @@ learned the hard way. Keep it current when you change how things work.
 | `cli/` | the `orbital` CLI (`orbital-client` on PyPI), its own package and lockfile |
 | `ui/` | the console (Next.js); its API types are generated from `ui/openapi.json` |
 | `deploy/chart/orbital/` | the Helm chart |
-| `e2e/` | end-to-end tests: local tier (real CLI, simulated cluster) and cluster tier (minikube in CI) |
+| `e2e/` | end-to-end tests: local tier (real CLI, simulated cluster: `local_platform.py`) and cluster tier (minikube in CI) |
+| `ui/e2e/` | browser tests of the console (Playwright), on the same simulated local platform |
 | `tests/` | control-plane tests, including chart, upgrade, model-based and fuzz tests |
 | `SPEC.md`, `docs/` | spec, admin/install/user/API/CLI docs, development guide |
 
@@ -23,6 +24,8 @@ learned the hard way. Keep it current when you change how things work.
 make install && make test          # control plane (pytest); make lint, make typecheck
 make cli-install && make cli-test  # CLI; make cli-lint, make cli-typecheck
 make e2e-local                     # real CLI binary vs. a real control plane
+make ui-e2e                        # console in a browser (Playwright) vs. a real control plane
+cd ui && npm run lint && npm test  # console lint and unit tests
 ```
 
 - **PostgreSQL tests** run when `ORBITAL_TEST_POSTGRES_URL` points at a

@@ -310,6 +310,36 @@ CI enforces it: `tests/test_openapi_snapshot.py` fails when the snapshot is
 stale, `npm run api-types:check` (build-ui job) when the generated file is,
 and the UI build's type-check when console code drifts from the API.
 
+## Console end-to-end tests
+
+`ui/e2e/*.spec.ts` drive the **built console** in headless Chromium with
+[Playwright](https://playwright.dev), against a real control plane whose
+Kubernetes side is simulated: the same `SimulatedReconciler` as the CLI's
+local e2e tier ([`e2e/local_platform.py`](../e2e/local_platform.py)), so no
+cluster is needed. Playwright starts both servers itself
+(`ui/playwright.config.ts`): the control plane on port 8765 and the console's
+standalone server, as in its image, on port 3100.
+
+They cover deploying a Streamlit app and a static site from the New app
+dialog until the state chip reads running; app settings and secrets
+persisting across a reload; creating, copying and revoking a token; and
+timestamps rendered in the viewer's timezone (a browser at UTC+5:30, the
+regression test for the UTC-offset bug fixed in #300).
+
+```bash
+make install ui-install
+(cd ui && npx playwright install chromium)   # once
+make ui-e2e                                  # npm run build, then npm run e2e
+cd ui && npx playwright test --ui            # interactive, after a build
+```
+
+Tests wait on what the page shows (roles and labels; `data-testid` only
+where there's nothing better), never on timers. Each test creates its own
+apps and tokens under unique names, so they share one control plane and
+run serially. CI runs them on every PR in the `build-ui` job; when they
+fail, the `playwright-report` artifact has the HTML report plus a trace of
+each failed test (`npx playwright show-trace <trace.zip>`).
+
 ## Kubernetes manifest policy
 
 Two test files check the security of everything Orbital deploys, against the

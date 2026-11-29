@@ -99,7 +99,7 @@ export default function AppDetail() {
             variant="outlined"
           />
         )}
-        <StateChip state={app.state} />
+        <StateChip state={app.state} testId="app-state" />
         <Box sx={{ flexGrow: 1 }} />
         <Tooltip title="Open app">
           <span>

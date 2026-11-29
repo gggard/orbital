@@ -27,6 +27,11 @@ The simulated reconciler fails builds of the branch named `broken`, and
 ignores apps whose slug starts with `frozen` (for timeout and conflict
 scenarios).
 
+The platform itself (control plane plus simulated reconciler) is in
+`local_platform.py`. The console's browser tests (`ui/e2e`, see
+docs/DEVELOPMENT.md, "Console end-to-end tests") run it as a script:
+`python e2e/local_platform.py --port 8765`.
+
 ## Cluster tier
 
 CI installs the chart on minikube with `e2e/minikube-values.yaml` (see

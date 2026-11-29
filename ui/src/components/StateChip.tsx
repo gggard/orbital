@@ -24,9 +24,11 @@ const STYLES: Record<string, { color: ChipColor; busy?: boolean; label?: string 
 export default function StateChip({
   state,
   size = "small",
+  testId,
 }: {
   readonly state: AppState | BuildPhase | ScanStatus;
   readonly size?: "small" | "medium";
+  readonly testId?: string;
 }) {
   const s = STYLES[state] ?? { color: "default" as ChipColor };
   return (
@@ -35,6 +37,7 @@ export default function StateChip({
       color={s.color}
       variant="outlined"
       label={s.label ?? state}
+      data-testid={testId}
       icon={s.busy ? <CircularProgress size={12} color="inherit" /> : undefined}
       sx={{ fontWeight: 600, textTransform: "capitalize" }}
     />

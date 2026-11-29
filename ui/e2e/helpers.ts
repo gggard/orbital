@@ -1,0 +1,35 @@
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+
+/** A slug no other test (or earlier local run) has used. */
+export const uniqueSlug = (prefix: string) =>
+  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+/** The app's state chip in the detail page header. */
+export const stateChip = (page: Page) => page.getByTestId("app-state");
+
+export async function expectRunning(page: Page) {
+  // the simulated reconciler gets there in a few ticks; the page polls every 4 s
+  await expect(stateChip(page)).toHaveText("running", { timeout: 30_000 });
+}
+
+/** The settings card titled `title`. */
+export const card = (page: Page, title: string): Locator =>
+  page.locator(".MuiCard-root").filter({ has: page.getByRole("heading", { name: title }) });
+
+export async function openTab(page: Page, name: string) {
+  await page.getByRole("tab", { name, exact: true }).click();
+  await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+}
+
+/** Create an app through the API (through the console's proxy). */
+export async function createAppViaApi(
+  request: APIRequestContext,
+  body: Record<string, unknown>,
+): Promise<{ id: string; slug: string; created_at: string }> {
+  const res = await request.post("/api/v1/apps", { data: body });
+  expect(res.status(), await res.text()).toBe(201);
+  return res.json();
+}
