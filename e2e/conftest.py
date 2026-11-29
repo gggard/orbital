@@ -95,8 +95,9 @@ class SimulatedReconciler(threading.Thread):
     pending deploy -> building (new Build row) -> deploying -> running,
     or build_failed when the branch is named "broken"; pending reboot or
     new secrets (restart_pending) -> deploying -> running; wake request on
-    a sleeping app -> deploying -> running; pending delete -> row removed. Apps whose slug starts with
-    "frozen" are never touched (to exercise --wait timeouts).
+    a sleeping app -> deploying -> running; pending delete -> row removed.
+    Apps whose slug starts with "frozen" are never touched (to exercise
+    --wait timeouts).
     """
 
     def __init__(self, db_url: str, tick: float = 0.3):
