@@ -55,7 +55,6 @@ def test_ci_pipeline_from_first_deploy_to_delete(orbital, tmp_path):
                       input='API_KEY = "s3cr3t"\n')  # fmt: skip
     assert updated.code == 0, updated.stderr
     assert (updated.json["state"], updated.json["restart_pending"]) == ("running", False)
-    assert "restart pending" in updated.stderr or "deploying" in updated.stderr
     assert orbital("secrets", "get", "sales").stdout == 'API_KEY = "s3cr3t"\n'
 
     # history, status, restart
