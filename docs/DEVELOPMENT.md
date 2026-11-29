@@ -399,18 +399,85 @@ ORBITAL_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1/postgres make 
 
 ## Releasing
 
-1. Build the release's upgrade fixtures from the release commit and commit
-   them, on both databases (the PostgreSQL one needs a server, as above):
+Releases are cut from `main` through a release PR, then published by the
+Release workflow (`.github/workflows/release.yml`). Versions follow semver:
+a minor bump (`0.x.0`) for new features or operator-visible changes, a patch
+(`0.x.y`) for fixes only. v0.3.0 was cut this way (#319, #320) and is a
+complete worked example.
+
+### 1. Prepare the release PR
+
+On a branch off an up-to-date `main` (e.g. `release-X.Y.Z`):
+
+1. **Bump the version everywhere it lives.** `tests/test_versions.py` lists
+   every place and fails if one disagrees, so it doubles as the checklist:
+   - `pyproject.toml` (`version`) and `src/orbital/__init__.py`
+     (`__version__`), then refresh the lock: `uv lock`;
+   - `cli/src/orbital_cli/__init__.py` (the CLI's version is read from it);
+   - `ui/package.json` and both `version` fields in `ui/package-lock.json`;
+   - `deploy/chart/orbital/Chart.yaml` (`version` and `appVersion`) and the
+     image tags in `deploy/chart/orbital/examples/minikube-values.yaml`;
+   - `Makefile` (`TAG ?=`) and the version in `docs/INSTALL.md`.
+
+   `uv lock` may rewrite the `revision = N` line at the top of `uv.lock`
+   depending on your uv version: keep the committed value (CI runs
+   `uv lock --check`).
+2. **Commit the bump**, then build the release's upgrade-test fixtures *from
+   that commit*, on both databases (PostgreSQL needs a server, see
+   [PostgreSQL tests](#postgresql-tests)):
    ```bash
    make db-fixture VERSION=vX.Y.Z REF=HEAD
    ORBITAL_FIXTURE_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1/postgres \
      make db-fixture VERSION=vX.Y.Z REF=HEAD DB=postgres
    ```
-   The release workflow refuses a tag without
-   `tests/fixtures/db/vX.Y.Z.{db,json}` and `vX.Y.Z.postgres.{dump,json}`.
-2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release
-   workflow builds the images, the chart and the CLI, then the GitHub
-   release with its changelog (from PR labels, see CONTRIBUTING.md).
-3. Once it's published, point the cluster upgrade job at it: `UPGRADE_FROM`
-   in `.github/workflows/e2e.yml`, so `main` is tested as an upgrade from the
-   latest release.
+   Each one checks the release out, starts it, seeds it through its API and
+   backs it up (`tests/upgrade/make_fixture.py`). Commit
+   `tests/fixtures/db/vX.Y.Z.{db,json}` and `vX.Y.Z.postgres.{dump,json}`:
+   the Release workflow refuses to publish without them.
+3. **Run the checks locally**: `make test` (with `ORBITAL_TEST_POSTGRES_URL`
+   set, so the new fixtures are restored on PostgreSQL too), `make cli-test`.
+4. **Open the PR** with the `e2e` label, so both cluster jobs and the
+   upgrade job run on the release commit. Its description lists what's in the
+   release (the GitHub release notes are generated from PR labels anyway,
+   see CONTRIBUTING.md). Merge it once everything is green.
+
+### 2. Publish
+
+Either way publishes the same things from the merged release commit:
+
+- **Run the workflow** from the Actions tab (or the API): *Release* → *Run
+  workflow* on `main`, version `X.Y.Z` (no `v`). It creates the `vX.Y.Z` tag
+  on that commit.
+- **Or push a tag**: `git tag vX.Y.Z <release commit> && git push origin vX.Y.Z`.
+
+The run checks the fixtures are committed, then publishes:
+
+| What | Where |
+|---|---|
+| control-plane, console and CLI images, as `X.Y.Z` and `latest` | `ghcr.io/gggard/orbital/{control-plane,console,cli}` |
+| the Helm chart | `oci://ghcr.io/gggard/orbital/charts/orbital`, version `X.Y.Z` |
+| the CLI | PyPI, `orbital-client` (trusted publishing from the `pypi` environment; it checks the CLI's version matches) |
+| the GitHub release, with generated notes and the chart `.tgz` | the repository's Releases page |
+
+### 3. Verify, then test `main` as an upgrade from it
+
+1. All the run's jobs are green, and the GitHub release exists with its notes
+   and chart.
+2. Point the e2e upgrade job at the new release: set `UPGRADE_FROM: X.Y.Z`
+   in `.github/workflows/e2e.yml` and open that PR with the `e2e` label (#320
+   did this for 0.3.0). Its upgrade job installs the *published* chart and
+   images and seeds them with the *published* CLI, so a green run also proves
+   the release installs from the public registries. Merge it.
+
+### If something fails
+
+- **"…vX.Y.Z.db is missing"** in the `upgrade-fixture` job: the fixtures
+  weren't committed (step 1.2). Nothing was published; add them in a PR and
+  run the workflow again.
+- **`publish-cli` fails on the version check**: the CLI's `__version__`
+  wasn't bumped. A failed PyPI publish doesn't block the images, chart or
+  GitHub release; fix the version and re-run the job.
+- **A job failed after others published**: re-run only the failed jobs. The
+  image and chart pushes overwrite the same `X.Y.Z` tags, and a PyPI version
+  can't be uploaded twice, so don't change what's already out; if the
+  release itself is broken, cut `X.Y.Z+1` instead.

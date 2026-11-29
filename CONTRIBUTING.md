@@ -70,6 +70,13 @@ Run it on the whole tree at any time with `.venv/bin/pre-commit run --all-files`
   ships, it just lands under the release's catch-all "Other Changes"
   section instead of its own category.
 
+## Releases
+
+Maintainers cut releases with the checklist in
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#releasing): a release PR that bumps
+every version string and adds the release's upgrade-test fixtures, then the
+Release workflow. Coding agents: see [AGENTS.md](AGENTS.md).
+
 ## Reporting bugs
 
 Open a GitHub issue with steps to reproduce, what you expected, and what
