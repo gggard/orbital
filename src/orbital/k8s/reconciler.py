@@ -850,7 +850,7 @@ class Reconciler:
         # tells the ORM to delete them first: PostgreSQL rejected the cascade
         # with a foreign-key violation and the app was stuck deleting (SQLite
         # doesn't enforce foreign keys, so only the PostgreSQL e2e showed it)
-        for scan in list(app.scan_results):
+        for scan in app.scan_results:
             session.delete(scan)
         session.flush()
         session.delete(app)
