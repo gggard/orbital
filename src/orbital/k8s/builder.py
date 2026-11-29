@@ -136,7 +136,8 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
                                 {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
                                 {"name": "BASE_IMAGE", "value": base_image},
                                 {"name": "SRC_DIR", "value": "/workspace/src"},
-                                {"name": "HOME", "value": "/tmp"},
+                                # a pod-private emptyDir, not the shared /tmp
+                                {"name": "HOME", "value": "/workspace"},
                             ],
                             # clones and inspects untrusted repository content:
                             # Pod Security "restricted", whatever the build mode
