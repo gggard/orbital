@@ -17,6 +17,7 @@ from ..config import get_settings
 from ..db import session_scope
 from ..gitutil import GitError, resolve_branch_head
 from ..models import (
+    RESTARTABLE_STATES,
     App,
     AppState,
     AppType,
@@ -297,7 +298,7 @@ class Reconciler:
             self._ensure_ingress(app)
             self._maybe_wake(session, app)
 
-        if app.state in (AppState.running, AppState.deploying, AppState.deploy_failed):
+        if app.state in RESTARTABLE_STATES:
             if app.pending_action == PendingAction.reboot:
                 app.pending_action = PendingAction.none
                 self._restart(app)

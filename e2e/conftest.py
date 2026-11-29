@@ -93,10 +93,11 @@ class SimulatedReconciler(threading.Thread):
     the same state transitions to the database:
 
     pending deploy -> building (new Build row) -> deploying -> running,
-    or build_failed when the branch is named "broken"; pending reboot ->
-    deploying -> running; wake request on a sleeping app -> deploying ->
-    running; pending delete -> row removed. Apps whose slug starts with
-    "frozen" are never touched (to exercise --wait timeouts).
+    or build_failed when the branch is named "broken"; pending reboot or
+    new secrets (restart_pending) -> deploying -> running; wake request on
+    a sleeping app -> deploying -> running; pending delete -> row removed.
+    Apps whose slug starts with "frozen" are never touched (to exercise
+    --wait timeouts).
     """
 
     def __init__(self, db_url: str, tick: float = 0.3):
@@ -160,6 +161,8 @@ class SimulatedReconciler(threading.Thread):
                     app.state = AppState.running
                 elif app.pending_action == PendingAction.reboot:
                     app.state, app.pending_action = AppState.deploying, PendingAction.none
+                elif app.restart_pending:  # new secrets: re-apply, no rebuild
+                    app.state, app.secrets_dirty = AppState.deploying, False
                 elif app.state == AppState.sleeping and app.wake_requested_at is not None:
                     app.state, app.wake_requested_at = AppState.deploying, None
 

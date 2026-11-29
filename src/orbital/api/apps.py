@@ -93,6 +93,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         tags=app.tags or [],
         state=app.state,
         pending_action=app.pending_action or PendingAction.none,
+        restart_pending=app.restart_pending,
         error=app.error,
         current_build_id=app.current_build_id,
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,

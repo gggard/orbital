@@ -1626,6 +1626,11 @@
             "$ref": "#/components/schemas/PendingAction",
             "default": "none"
           },
+          "restart_pending": {
+            "type": "boolean",
+            "title": "Restart Pending",
+            "default": false
+          },
           "error": {
             "anyOf": [
               {
@@ -1790,6 +1795,7 @@
           "tags",
           "state",
           "pending_action",
+          "restart_pending",
           "error",
           "current_build_id",
           "latest_scan",
@@ -2315,6 +2321,11 @@
             "$ref": "#/components/schemas/PendingAction",
             "default": "none"
           },
+          "restart_pending": {
+            "type": "boolean",
+            "title": "Restart Pending",
+            "default": false
+          },
           "error": {
             "anyOf": [
               {
@@ -2430,6 +2441,7 @@
           "tags",
           "state",
           "pending_action",
+          "restart_pending",
           "error",
           "current_build_id",
           "latest_scan",
