@@ -90,6 +90,24 @@ jobs:
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
 
+      # fail fast (with the replicas' logs) if no replica takes the
+      # reconciler lock, instead of every deploy waiting out its timeout
+      - name: A replica runs the reconciler
+        if: matrix.database == 'postgres'
+        run: |
+          for _ in $(seq 1 90); do
+            if kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
+                 --prefix --tail=-1 | grep "this replica now runs the reconciler"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "no replica took the reconciler lock within 3 minutes"
+          kubectl -n orbital-platform get pods -o wide
+          kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
+            --prefix --tail=200
+          exit 1
+
       - name: Install the CLI and test tools
         run: |
           python3 -m venv .venv
