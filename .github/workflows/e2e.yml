@@ -28,7 +28,7 @@ env:
   PROFILE: orbital-e2e
   # the release the upgrade job upgrades from: the latest published one
   # (docs/DEVELOPMENT.md, Releasing)
-  UPGRADE_FROM: 0.2.0
+  UPGRADE_FROM: 0.3.0
 
 jobs:
   cluster:
