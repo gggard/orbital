@@ -1,7 +1,8 @@
 import re
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .models import AppState, AppType, BuildPhase, PendingAction, ScanStatus, Severity
 
@@ -163,6 +164,11 @@ class ScanOut(BaseModel):
 
 
 class AppOut(BaseModel):
+    # fields with defaults (pending_action, AdminAppOut's series) are always
+    # present in responses: mark them required in the response schema, so
+    # generated clients (ui/src/lib/api-schema.ts) don't type them optional
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
     id: str
     slug: str
     repo_url: str
@@ -307,3 +313,28 @@ class TokenOut(BaseModel):
     revoked_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+
+class MeOut(BaseModel):
+    """The signed-in caller and the platform limits the console needs."""
+
+    authenticated: bool
+    auth_enabled: bool
+    email: str
+    groups: list[str]
+    role: Literal["admin", "creator", "viewer"]
+    can_create: bool
+    can_publish: bool
+    git_poll_default_interval_seconds: int
+    git_poll_min_interval_seconds: int
+    hibernation_timeout_seconds: int
+    hibernation_max_timeout_seconds: int
+    api_token_max_ttl_days: int
+
+
+class GroupsOut(BaseModel):
+    groups: list[str]
+
+
+class TagsOut(BaseModel):
+    tags: list[str]

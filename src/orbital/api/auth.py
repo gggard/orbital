@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from ..config import Settings, get_settings
 from ..groups import known_groups
 from ..ratelimit import rate_limit_login
+from ..schemas import GroupsOut, MeOut
 from .security import User, can_publish, get_current_user, resolve_role
 
 log = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ def logout(request: Request, settings: Annotated[Settings, Depends(get_settings)
     return RedirectResponse(f"{_endpoints(settings)['logout']}?{urlencode(params)}")
 
 
-@router.get("/api/v1/me")
+@router.get("/api/v1/me", response_model=MeOut)
 def me(
     user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
@@ -170,7 +171,7 @@ def me(
     }
 
 
-@router.get("/api/v1/groups")
+@router.get("/api/v1/groups", response_model=GroupsOut)
 def groups(
     user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],

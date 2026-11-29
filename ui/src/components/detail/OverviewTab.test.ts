@@ -18,6 +18,7 @@ function app(overrides: Partial<AppOut>): AppOut {
     owner_groups: [],
     tags: [],
     state: "running",
+    pending_action: "none",
     error: null,
     current_build_id: null,
     latest_scan: null,

@@ -23,6 +23,7 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     owner_groups: [],
     tags: [],
     state: "running",
+    pending_action: "none",
     error: null,
     current_build_id: null,
     latest_scan: null,
