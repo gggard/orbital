@@ -3,8 +3,10 @@ name: Nightly
 # Long-running randomized tests, with budgets too large for every PR:
 # the model-based reconciler test (tests/test_reconciler_model.py) explores
 # far more interleavings of user actions, cluster outcomes and ticks than
-# `make test` does. A failure prints the shrunk failing sequence; add it as a
-# regression test next to the others in that file when you fix it.
+# `make test` does, and the concurrency tests (tests/test_concurrency.py) run
+# many more racing rounds. A model failure prints the shrunk failing
+# sequence; add it as a regression test next to the others in that file when
+# you fix it.
 
 on:
   schedule:
@@ -54,3 +56,11 @@ jobs:
           ORBITAL_MODEL_EXAMPLES: ${{ inputs.examples || '1000' }}
           ORBITAL_MODEL_STEPS: ${{ inputs.steps || '100' }}
         run: .venv/bin/pytest tests/test_reconciler_model.py -p no:cacheprovider -q
+
+      - name: Concurrency tests (many rounds, SQLite and PostgreSQL)
+        if: ${{ !cancelled() }}
+        env:
+          ORBITAL_TEST_POSTGRES_URL: postgresql+psycopg:///postgres?host=/var/run/postgresql
+          ORBITAL_REQUIRE_POSTGRES: "1"
+          ORBITAL_CONCURRENCY_ROUNDS: "100"
+        run: .venv/bin/pytest tests/test_concurrency.py -p no:cacheprovider -q

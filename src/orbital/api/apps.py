@@ -60,8 +60,11 @@ def _normalize_tags(tags: list[str]) -> list[str]:
     return list(seen.values())
 
 
-def _get_app(db: Session, app_id: str) -> App:
-    app = db.get(App, app_id)
+def _get_app(db: Session, app_id: str, *, lock: bool = False) -> App:
+    # lock: FOR UPDATE (PostgreSQL), for requests that change the app: they
+    # and the reconciler's step on it (which takes the same lock) then run
+    # one after the other, each seeing what the other committed
+    app = db.get(App, app_id, with_for_update=lock)
     if app is None:
         raise HTTPException(404, "app not found")
     return app
@@ -72,7 +75,7 @@ def _visible(db: Session, app_id: str, user: User) -> App:
 
 
 def _managed(db: Session, app_id: str, user: User) -> App:
-    return managed_app(user, _get_app(db, app_id))
+    return managed_app(user, _get_app(db, app_id, lock=True))
 
 
 def _changeable(db: Session, app_id: str, user: User) -> App:
