@@ -174,10 +174,11 @@ deploy:
 ### Pushing secrets from CI
 
 Secrets never go in `orbital.toml`. Pipe them from your CI secret store
-to `secrets set`. Changing secrets restarts the app without a rebuild.
+to `secrets set`. Changing secrets restarts the app without a rebuild;
+add `--wait` to block until it is running with the new secrets.
 
 ```bash
-printf '%s' "$APP_SECRETS_TOML" | orbital secrets set my-app -f -
+printf '%s' "$APP_SECRETS_TOML" | orbital secrets set my-app -f - --wait
 ```
 
 ### CI token hygiene
@@ -351,7 +352,7 @@ or times out (exit 7; the operation keeps running server-side).
 | Command | Description |
 |---|---|
 | `orbital secrets get APP` | Print the app's secrets TOML to stdout (owners/admins) |
-| `orbital secrets set APP -f FILE` | Replace the secrets TOML (`-f -` reads stdin). Validated before upload; restarts the app |
+| `orbital secrets set APP -f FILE [--wait]` | Replace the secrets TOML (`-f -` reads stdin). Validated before upload; restarts the app (`--wait` blocks until it's running with them) |
 
 ### Observability and security
 

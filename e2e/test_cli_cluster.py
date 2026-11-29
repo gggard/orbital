@@ -119,8 +119,12 @@ def test_streamlit_app_lifecycle(orbital, slug, tmp_path):
     eventually(lambda: orbital("logs", slug, "--tail", "50").stdout.strip(), timeout=60)
 
     # secrets restart the app without a rebuild
-    assert orbital("secrets", "set", slug, "-f", "-", input='E2E = "yes"\n').code == 0
-    assert orbital("wait", slug, "--timeout", "5m").code == 0
+    # --wait blocks until the restart with the new secrets is done (the
+    # control plane reports restart_pending until the reconciler applies them)
+    updated = orbital("secrets", "set", slug, "-f", "-", "--wait", "--timeout", "5m",
+                      input='E2E = "yes"\n')  # fmt: skip
+    assert updated.code == 0, updated.stderr
+    assert updated.json["restart_pending"] is False
     assert orbital("builds", "list", slug).json == builds
 
     # reboot

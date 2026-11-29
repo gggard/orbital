@@ -187,6 +187,10 @@ class AppOut(BaseModel):
     # reboot, delete); lets API clients such as the CLI's --wait tell "not
     # started yet" apart from "finished"
     pending_action: PendingAction = PendingAction.none
+    # new secrets saved but not yet rolled out: the reconciler will restart
+    # the app on its next tick. Like pending_action, it lets --wait tell
+    # "still running the old secrets" apart from "restarted"
+    restart_pending: bool = False
     error: str | None
     current_build_id: str | None
     latest_scan: ScanOut | None

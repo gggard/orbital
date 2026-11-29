@@ -72,6 +72,11 @@ class PendingAction(str, enum.Enum):
     delete = "delete"
 
 
+# states in which the reconciler applies a reboot or new secrets (a restart
+# of the current image); in other states they wait
+RESTARTABLE_STATES = frozenset({AppState.running, AppState.deploying, AppState.deploy_failed})
+
+
 class BuildPhase(str, enum.Enum):
     pending = "pending"
     running = "running"
@@ -190,6 +195,13 @@ class App(Base):
     scan_results: Mapped[list["ScanResult"]] = relationship(
         back_populates="app", cascade=_CASCADE_DELETE_ORPHAN, order_by="ScanResult.created_at"
     )
+
+    @property
+    def restart_pending(self) -> bool:
+        """New secrets are saved and the reconciler will restart the app with
+        them on its next tick (it does so only in RESTARTABLE_STATES and once
+        an image exists; otherwise the next rollout picks them up anyway)."""
+        return bool(self.secrets_dirty and self.current_image and self.state in RESTARTABLE_STATES)
 
 
 class Build(Base):

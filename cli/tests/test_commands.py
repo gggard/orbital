@@ -352,6 +352,22 @@ def test_secrets_set_from_stdin(cli, one_app):
     assert one_app.body("PUT", f"{APP}/secrets") == {"secrets_toml": 'K = "v"\n'}
 
 
+def test_secrets_set_wait_blocks_until_restarted(cli, one_app):
+    one_app.on("PUT", f"{APP}/secrets", (202, {"status": "secrets updated; app will restart"}))
+    one_app.on("GET", APP, make_app(restart_pending=True), make_app(state="deploying"), make_app())
+    result = cli("secrets", "set", "demo", "-f", "-", "--wait", input='K = "v"\n')
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["state"] == "running"
+
+
+def test_secrets_set_wait_fails_when_the_restart_fails(cli, one_app):
+    one_app.on("PUT", f"{APP}/secrets", (202, {"status": "secrets updated; app will restart"}))
+    one_app.on("GET", APP, make_app(restart_pending=True), make_app(state="deploy_failed"))
+    one_app.on("GET", f"{APP}/builds/build000001/logs", "log")
+    result = cli("secrets", "set", "demo", "-f", "-", "--wait", input='K = "v"\n')
+    assert result.exit_code == 8, result.output
+
+
 def test_secrets_set_invalid_toml_is_not_sent_or_echoed(cli, one_app):
     result = cli("secrets", "set", "demo", "-f", "-", input="PASSWORD = hunter2\n")
     assert result.exit_code == 2

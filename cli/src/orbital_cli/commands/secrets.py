@@ -8,11 +8,13 @@ from pathlib import Path
 
 import typer
 
+from .. import wait as waiting
 from ..errors import usage
 from ..output import emit, info, write_text
 from ..resolve import resolve_app
 from ..state import get_state
-from .common import APP_ARG
+from .apps import show_app
+from .common import APP_ARG, timeout_option, wait_option
 
 secrets_app = typer.Typer(
     help="Read or replace an app's secrets (mounted as .streamlit/secrets.toml).",
@@ -51,13 +53,23 @@ def set_secrets(
     file: Path = typer.Option(
         ..., "-f", "--file", help="Secrets TOML file, or '-' for stdin", allow_dash=True
     ),
+    wait: bool = wait_option("the app is running with the new secrets; it"),
+    timeout: float = timeout_option("5m"),
 ) -> None:
     """Replace the secrets. The app restarts without a rebuild."""
     s = get_state()
     target = resolve_app(s.client, app)
     text = read_secrets(file)
     result = s.client.put(f"/apps/{target['id']}/secrets", json={"secrets_toml": text})
-    if s.fmt == "json":
+    if wait:
+        if not s.quiet:
+            info(f"{target['slug']}: {result.get('status', 'secrets updated')}")
+        show_app(
+            waiting.wait_for_state(
+                s.client, target, target="running", timeout=timeout, progress=not s.quiet
+            )
+        )
+    elif s.fmt == "json":
         emit(result, "json")
     elif not s.quiet:
         info(f"{target['slug']}: {result.get('status', 'secrets updated')}")

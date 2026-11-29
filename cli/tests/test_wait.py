@@ -165,6 +165,33 @@ def test_wait_for_state_running_and_deleted(api):
     )
 
 
+def test_wait_for_state_waits_out_a_pending_restart(api):
+    """After `secrets set` the app is still `running` (old secrets) until the
+    reconciler restarts it: that running doesn't count."""
+    api.on(
+        "GET",
+        APP,
+        make_app(restart_pending=True),
+        make_app(state="deploying"),
+        make_app(),
+    )
+    result = wait.wait_for_state(client(), make_app(), target="running", timeout=60, progress=False)
+    assert result["state"] == "running"
+    assert len(api.calls("GET", APP)) == 3
+
+
+def test_reboot_waits_out_a_pending_restart(api):
+    api.on("GET", APP, make_app(state="deploying"), make_app(restart_pending=True), make_app())
+    wait.wait_for_reboot(client(), make_app(), timeout=60, progress=False)
+    assert len(api.calls("GET", APP)) == 3
+
+
+def test_progress_reports_a_pending_restart(api, capsys):
+    api.on("GET", APP, make_app(restart_pending=True), make_app())
+    wait.wait_for_state(client(), make_app(), target="running", timeout=60, progress=True)
+    assert "demo: running (restart pending)" in capsys.readouterr().err
+
+
 def test_wait_for_state_fails_on_failed_state(api):
     api.on("GET", APP, make_app(state="deploy_failed"))
     api.on("GET", f"{APP}/builds/build000001/logs", "log")

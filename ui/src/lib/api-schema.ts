@@ -616,6 +616,11 @@ export interface components {
             state: components["schemas"]["AppState"];
             /** @default none */
             pending_action: components["schemas"]["PendingAction"];
+            /**
+             * Restart Pending
+             * @default false
+             */
+            restart_pending: boolean;
             /** Error */
             error: string | null;
             /** Current Build Id */
@@ -845,6 +850,11 @@ export interface components {
             state: components["schemas"]["AppState"];
             /** @default none */
             pending_action: components["schemas"]["PendingAction"];
+            /**
+             * Restart Pending
+             * @default false
+             */
+            restart_pending: boolean;
             /** Error */
             error: string | null;
             /** Current Build Id */

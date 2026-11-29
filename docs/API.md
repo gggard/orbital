@@ -188,8 +188,13 @@ after `POST /deploy`, the app still reads `running` on its previous
 build until `pending_action` returns to `none` and a new
 `current_build_id` appears. Wait for that before judging the outcome.
 
+`restart_pending` is `true` after `PUT /secrets` until the reconciler
+restarts the app with the new secrets; until then a `running` app still
+runs with the old ones. It stays `false` while the app is sleeping or
+building: the secrets apply when the app next starts.
+
 ```bash
-curl -s "$BASE/apps/$APP_ID" | jq '.state, .pending_action, .error, .current_build_id'
+curl -s "$BASE/apps/$APP_ID" | jq '.state, .pending_action, .restart_pending, .error, .current_build_id'
 curl -s "$BASE/apps/$APP_ID/builds" | jq '.[] | {id, phase, commit_sha}'
 curl -s "$BASE/apps/$APP_ID/builds/$BUILD_ID/logs"
 ```

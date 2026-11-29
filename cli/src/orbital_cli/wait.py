@@ -13,6 +13,9 @@ reconciler does the work on its next tick, so waiting means polling
 3. If the reconciler cleared the request without starting a build and the
    app is `build_failed`, the build never started (e.g. the branch could not
    be resolved).
+4. While `restart_pending` is set, new secrets are saved but the app still
+   runs with the old ones: a `running` app hasn't settled yet. (Servers that
+   predate the field report nothing; waiting then can't see the restart.)
 """
 
 from __future__ import annotations
@@ -123,6 +126,10 @@ def failure(client: Client, app: dict, *, logs_shown: bool) -> CliError:
     return CliError(f"app {app['slug']} is {app['state']}{detail}", ExitCode.FAILED)
 
 
+def _restart_pending(app: dict) -> bool:
+    return bool(app.get("restart_pending"))
+
+
 class _Progress:
     def __init__(self, slug: str, enabled: bool):
         self.slug = slug
@@ -132,7 +139,12 @@ class _Progress:
     def report(self, app: dict) -> None:
         state = app["state"]
         pending = app.get("pending_action")
-        label = f"{state} ({pending} pending)" if pending and pending != "none" else state
+        if pending and pending != "none":
+            label = f"{state} ({pending} pending)"
+        elif _restart_pending(app):
+            label = f"{state} (restart pending)"
+        else:
+            label = state
         if self.enabled and label != self.last:
             info(f"{self.slug}: {label}")
         self.last = label
@@ -165,7 +177,7 @@ def wait_for_rollout(
         if follower is not None and started:
             follower.update(build)
         if started and not _pending(app, "deploy"):
-            if state == "running":
+            if state == "running" and not _restart_pending(app):
                 return app
             if state in FAILED_STATES:
                 raise failure(client, app, logs_shown=follower is not None)
@@ -193,7 +205,7 @@ def wait_for_reboot(client: Client, before: dict, *, timeout: float, progress: b
         picked_up = not _pending(app, "reboot") if "pending_action" in app else left_running
         if state != "running":
             left_running = True
-        if picked_up and state == "running":
+        if picked_up and state == "running" and not _restart_pending(app):
             return app
         if picked_up and state in FAILED_STATES:
             raise failure(client, app, logs_shown=True)
@@ -224,7 +236,7 @@ def wait_for_state(
                 return {**app, "state": "deleted"}
             raise
         reporter.report(current)
-        settled = current.get("pending_action") in (None, "none")
+        settled = current.get("pending_action") in (None, "none") and not _restart_pending(current)
         if target != "deleted" and settled:
             if current["state"] == target:
                 return current

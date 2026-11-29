@@ -342,6 +342,50 @@ def test_pending_action_is_exposed(client):
     assert client.get(f"/api/v1/apps/{app_id}").json()["pending_action"] == "delete"
 
 
+def test_restart_pending_is_exposed_until_the_reconciler_applies_secrets(client):
+    """`secrets set` only marks the secrets dirty; the reconciler restarts the
+    app on a later tick. restart_pending covers that gap, so `orbital wait`
+    doesn't return on the app still running with the old secrets."""
+    from orbital import db
+    from orbital.models import App, AppState, PendingAction
+
+    app_id = make_app(client).json()["id"]
+    with db.session_scope() as session:
+        app = session.get(App, app_id)
+        app.state, app.pending_action, app.current_image = (
+            AppState.running, PendingAction.none, "img:1"
+        )  # fmt: skip
+    assert client.get(f"/api/v1/apps/{app_id}").json()["restart_pending"] is False
+
+    client.put(f"/api/v1/apps/{app_id}/secrets", json={"secrets_toml": 'k = "v"'})
+    assert client.get(f"/api/v1/apps/{app_id}").json()["restart_pending"] is True
+
+    with db.session_scope() as session:  # what the reconciler does next tick
+        app = session.get(App, app_id)
+        app.secrets_dirty, app.state = False, AppState.deploying
+    assert client.get(f"/api/v1/apps/{app_id}").json()["restart_pending"] is False
+
+
+@pytest.mark.parametrize(
+    ("state", "image", "pending"),
+    [
+        ("running", "img:1", True),
+        ("deploying", "img:1", True),
+        ("deploy_failed", "img:1", True),
+        # the reconciler holds the secrets until a restartable state or the
+        # next rollout: reporting a restart here would hang `orbital wait`
+        ("sleeping", "img:1", False),
+        ("building", "img:1", False),
+        ("running", None, False),
+    ],
+)
+def test_restart_pending_only_where_the_reconciler_restarts(state, image, pending):
+    from orbital.models import App, AppState
+
+    app = App(state=AppState(state), current_image=image, secrets_dirty=True)
+    assert app.restart_pending is pending
+
+
 # -- regressions found by tests/test_api_fuzz.py -------------------------------
 
 
