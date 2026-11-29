@@ -61,11 +61,14 @@ EXCLUDED_CHECKS = [
 ]
 
 
-@pytest.fixture
-def fuzz_app(tmp_path, monkeypatch):
+def _platform(tmp_path, monkeypatch, *, auth: bool):
     monkeypatch.setenv("ORBITAL_DATABASE_URL", f"sqlite:///{tmp_path}/fuzz.db")
     monkeypatch.setenv("ORBITAL_RECONCILER_ENABLED", "false")
-    monkeypatch.setenv("ORBITAL_UI_AUTH_ENABLED", "false")
+    monkeypatch.setenv("ORBITAL_UI_AUTH_ENABLED", "true" if auth else "false")
+    if auth:
+        monkeypatch.setenv("ORBITAL_SESSION_SECRET", "x" * 32)
+        monkeypatch.setenv("ORBITAL_ADMIN_GROUPS", '["admins"]')
+        monkeypatch.setenv("ORBITAL_CREATOR_GROUPS", '["data-team", "other-team"]')
     # a configured viewer-auth proxy, so /authz on a private app answers
     # 401/403 instead of its deliberate "not configured" 503
     monkeypatch.setenv("ORBITAL_OAUTH2_PROXY_AUTH_URL", "http://oauth2-proxy.invalid/oauth2/auth")
@@ -82,7 +85,12 @@ def fuzz_app(tmp_path, monkeypatch):
     # ...and the only one that calls the viewer-auth proxy
     monkeypatch.setattr(authz, "check_session", lambda *a, **kw: (False, "", []))
     db.init_engine(f"sqlite:///{tmp_path}/fuzz.db")
-    yield app
+    return app
+
+
+@pytest.fixture
+def fuzz_app(tmp_path, monkeypatch):
+    yield _platform(tmp_path, monkeypatch, auth=False)
     get_settings.cache_clear()
 
 
@@ -95,6 +103,10 @@ def api_schema(fuzz_app):
 def seeded(fuzz_app) -> dict[str, str]:
     """Real rows to aim path parameters at: an app with a build and a
     finished scan with a vulnerability, plus a personal API token."""
+    return _seed(fuzz_app, headers={})
+
+
+def _seed(fuzz_app, *, headers: dict[str, str]) -> dict[str, str]:
     from fastapi.testclient import TestClient
 
     from orbital import db
@@ -113,8 +125,9 @@ def seeded(fuzz_app) -> dict[str, str]:
         app = client.post(
             "/api/v1/apps",
             json={"slug": "fuzz-seed", "repo_url": "https://github.com/x/y", "tags": ["seed"]},
+            headers=headers,
         ).json()
-        token = client.post("/api/v1/me/tokens", json={"name": "fuzz"}).json()
+        token = client.post("/api/v1/me/tokens", json={"name": "fuzz"}, headers=headers).json()
 
     with db.session_scope() as session:
         row = session.get(AppModel, app["id"])
@@ -178,3 +191,90 @@ def test_fuzz_seeded_ids(case, seeded):
         if name in seeded:
             case.path_parameters[name] = seeded[name]
     _call(case)
+
+
+# -- cross-tenant tier: authentication on, fuzzing as an outsider -------------
+
+
+def _insert_token(email: str, groups: list[str]) -> str:
+    import hashlib
+    import secrets
+    from datetime import UTC, datetime, timedelta
+
+    from orbital import db
+    from orbital.models import ApiToken
+
+    raw = f"orbpat_{secrets.token_urlsafe(24)}"
+    with db.session_scope() as session:
+        session.add(
+            ApiToken(
+                email=email,
+                name="fuzz",
+                token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                groups=groups,
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+    return raw
+
+
+@pytest.fixture
+def fuzz_app_auth(tmp_path, monkeypatch):
+    yield _platform(tmp_path, monkeypatch, auth=True)
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def api_schema_auth(fuzz_app_auth):
+    return schemathesis.openapi.from_asgi("/openapi.json", fuzz_app_auth)
+
+
+@pytest.fixture
+def tenants(fuzz_app_auth) -> dict[str, Any]:
+    """data-team's app (with a build, a scan and the team member's token),
+    and a token for an authenticated creator of another team."""
+    team = _insert_token("alice@example.com", ["data-team"])
+    ids = _seed(fuzz_app_auth, headers={"Authorization": f"Bearer {team}"})
+    return {"ids": ids, "outsider": _insert_token("mallory@example.com", ["other-team"])}
+
+
+# reached without management-plane auth by design (see test_authz_matrix.PUBLIC)
+_UNAUTHENTICATED_PATHS = ("/activity/", "/authz/", "/webhooks/", "/api/auth/")
+_FOREIGN_IDS: set[str] = set()  # set per test by test_fuzz_cross_tenant
+
+
+def no_cross_tenant_access(ctx: Any, response: Any, case: Any) -> None:
+    """An outsider must never get a 2xx on another team's resources, nor on
+    admin endpoints - whatever the parameters, body or method."""
+    if not 200 <= response.status_code < 300:
+        return
+    path = case.operation.path
+    if path.startswith(_UNAUTHENTICATED_PATHS):
+        return
+    targets_foreign = bool(_FOREIGN_IDS & {str(v) for v in (case.path_parameters or {}).values()})
+    if targets_foreign or path.startswith("/api/v1/admin"):
+        raise AssertionError(
+            f"outsider got {response.status_code} on {case.method} {case.formatted_path}"
+        )
+
+
+schema_auth = schemathesis.pytest.from_fixture("api_schema_auth")
+
+
+@schema_auth.parametrize()
+@FUZZ_SETTINGS
+def test_fuzz_cross_tenant(case, tenants):
+    """Authentication on: every operation, as an authenticated creator of
+    another team, aimed at data-team's app and its builds, scans and tokens."""
+    ids = tenants["ids"]
+    for name in list(case.path_parameters or {}):
+        if name in ids:
+            case.path_parameters[name] = ids[name]
+    _FOREIGN_IDS.clear()
+    _FOREIGN_IDS.update({ids["app_id"], ids["build_id"], ids["scan_id"], ids["token_id"]})
+    case.headers = {**(case.headers or {}), "Authorization": f"Bearer {tenants['outsider']}"}
+    case.call_and_validate(
+        excluded_checks=EXCLUDED_CHECKS,
+        additional_checks=[no_cross_tenant_access],
+        allow_redirects=False,
+    )
