@@ -85,12 +85,16 @@ def _served(app: dict) -> None:
 
 @phase("before")
 def test_before_deploy_on_the_previous_release(orbital, tmp_path):
-    manifest = tmp_path / "orbital.toml"
-    manifest.write_text(
-        f'slug = "{STREAMLIT}"\nrepo_url = "{STREAMLIT_REPO}"\nbranch = "{STREAMLIT_BRANCH}"\n'
-        f'main_file = "{STREAMLIT_MAIN}"\n[hibernate]\nenabled = false\n'
-    )
-    deployed = orbital("apply", "-f", str(manifest), "--wait", "--timeout", DEPLOY_TIMEOUT)
+    # secrets at creation: setting them afterwards restarts the app, and the
+    # previous release's `orbital wait` returns before that restart happens
+    # (fixed in #314), so it would land in the middle of the upgrade
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text(SECRETS)
+    deployed = orbital(
+        "apps", "create", STREAMLIT, "--repo", STREAMLIT_REPO, "--branch", STREAMLIT_BRANCH,
+        "--main-file", STREAMLIT_MAIN, "--no-hibernate", "--secrets-file", str(secrets),
+        "--wait", "--timeout", DEPLOY_TIMEOUT,
+    )  # fmt: skip
     assert deployed.code == 0, deployed.stderr[-4000:]
     static = orbital(
         "apps", "create", STATIC, "--type", "static", "--repo", STATIC_REPO,
@@ -98,8 +102,6 @@ def test_before_deploy_on_the_previous_release(orbital, tmp_path):
         "--wait", "--timeout", DEPLOY_TIMEOUT,
     )  # fmt: skip
     assert static.code == 0, static.stderr[-4000:]
-    assert orbital("secrets", "set", STREAMLIT, "-f", "-", input=SECRETS).code == 0
-    assert orbital("wait", STREAMLIT, "--timeout", "5m").code == 0
 
     state = {slug: _snapshot(orbital, slug) for slug in (STREAMLIT, STATIC)}
     state[STREAMLIT]["path"] = "/_stcore/health"

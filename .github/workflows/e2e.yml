@@ -218,7 +218,8 @@ jobs:
               while read -r host path; do
                 # one line per probe: time, app host, HTTP status (000: no answer), seconds
                 printf '%s %s ' "$(date -u +%T)" "$host" >> "$PROBE_LOG"
-                curl -s -o /dev/null -w '%{http_code} %{time_total}\n' -m 5 -H "Host: $host" "$ingress$path" >> "$PROBE_LOG"
+                # || true: the step runs with bash -e, a failed probe must not end the loop
+                curl -s -o /dev/null -w '%{http_code} %{time_total}\n' -m 5 -H "Host: $host" "$ingress$path" >> "$PROBE_LOG" || true
               done < probe-targets.txt
               sleep 1
             done
