@@ -10,9 +10,11 @@ import type {
   AppOut,
   AppUpdate,
   BuildOut,
+  GroupsOut,
   Me,
   MetricsOut,
   ScanOut,
+  TagsOut,
   TokenCreate,
   TokenCreated,
   TokenOut,
@@ -76,7 +78,7 @@ export const logout = () => window.location.assign("/api/auth/logout");
 // + optional live Keycloak lookup); advisory — free text is still allowed.
 // q narrows server-side (case-insensitive substring) for large directories.
 export const useGroups = (q = "") =>
-  useSWR<{ groups: string[] }>(
+  useSWR<GroupsOut>(
     `/api/v1/groups${q ? `?q=${encodeURIComponent(q)}` : ""}`,
     jsonFetcher,
     {
@@ -90,7 +92,7 @@ export const useGroups = (q = "") =>
 // current user (GET /api/v1/tags); advisory — free-typed tags are still
 // allowed. q narrows server-side (case-insensitive substring).
 export const useTags = (q = "") =>
-  useSWR<{ tags: string[] }>(
+  useSWR<TagsOut>(
     `/api/v1/tags${q ? `?q=${encodeURIComponent(q)}` : ""}`,
     jsonFetcher,
     {

@@ -250,3 +250,25 @@ A failure prints a `curl` command that reproduces it against the test app.
 Checks deliberately left out (undocumented 4xx status codes, schema-valid
 requests rejected by business rules, Starlette's `Allow` header on 405s) are
 listed with their reasons at the top of the file.
+## Console API types
+
+The console's API types are generated from the control plane's OpenAPI
+schema, not written by hand:
+
+- `ui/openapi.json`: a committed snapshot of the schema
+  (`python -m orbital.openapi`, version field blanked);
+- `ui/src/lib/api-schema.ts`: generated from it by `openapi-typescript`;
+  never edit it;
+- `ui/src/lib/types.ts`: friendly aliases (`AppOut`, `BuildOut`...) over the
+  generated types, plus the few UI-side refinements.
+
+After changing an API model or endpoint, run:
+
+```bash
+make api-types          # rewrites ui/openapi.json and ui/src/lib/api-schema.ts
+cd ui && npx tsc --noEmit   # shows console code that no longer matches the API
+```
+
+CI enforces it: `tests/test_openapi_snapshot.py` fails when the snapshot is
+stale, `npm run api-types:check` (build-ui job) when the generated file is,
+and the UI build's type-check when console code drifts from the API.
