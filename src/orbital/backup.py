@@ -61,6 +61,13 @@ def sqlite_path(database_url: str) -> Path | None:
     return None
 
 
+def _readonly(path: Path) -> sqlite3.Connection:
+    """Open a database file read-only. The path is percent-encoded into the
+    URI, so characters such as `?` or `#` in it can't add URI parameters
+    (e.g. override mode=ro)."""
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
 def key_fingerprint(key: str) -> str:
     """Identifies which encryption key a backup needs, without revealing it."""
     return "sha256:" + hashlib.sha256(key.encode()).hexdigest()[:16]
@@ -82,7 +89,7 @@ def _sha256(path: Path) -> str:
 
 
 def _row_counts(path: Path) -> dict[str, int]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = _readonly(path)
     try:
         tables = [
             row[0]
@@ -98,7 +105,7 @@ def _row_counts(path: Path) -> dict[str, int]:
 
 def _integrity_check(path: Path) -> None:
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = _readonly(path)
         try:
             result = conn.execute("PRAGMA integrity_check").fetchone()[0]
             has_apps = conn.execute(
@@ -129,9 +136,14 @@ def create(db_path: Path, out_path: Path, *, key: str | None = None) -> Manifest
     control plane can keep serving), and its manifest."""
     if not db_path.exists():
         raise BackupError(f"no database at {db_path}")
+    out_path = out_path.resolve()
+    if out_path == db_path.resolve() or out_path.name.startswith(db_path.name + "-"):
+        raise BackupError(f"refusing to write the backup over the live database ({out_path})")
+    if out_path.exists():
+        raise BackupError(f"{out_path} already exists: choose a new file name")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.name + ".partial")
-    src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    src = _readonly(db_path)
     dst = sqlite3.connect(tmp)
     try:
         src.backup(dst)

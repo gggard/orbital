@@ -64,6 +64,26 @@ def test_create_is_a_consistent_copy_with_a_manifest(live, tmp_path):
     assert KEY not in json.dumps(manifest.__dict__)  # identifies the key, never reveals it
 
 
+def test_create_never_overwrites(live, tmp_path):
+    with pytest.raises(backup.BackupError, match="live database"):
+        backup.create(live, live)
+    with pytest.raises(backup.BackupError, match="live database"):
+        backup.create(live, live.with_name("orbital.db-wal"))
+    existing = tmp_path / "taken.db"
+    existing.write_bytes(b"keep me")
+    with pytest.raises(backup.BackupError, match="already exists"):
+        backup.create(live, existing)
+    assert existing.read_bytes() == b"keep me"
+
+
+def test_paths_cannot_inject_sqlite_uri_parameters(live, tmp_path):
+    """`?`/`#` in a file name are encoded, not read as URI parameters."""
+    odd = tmp_path / "back?mode=rwc#x.db"
+    backup.create(live, odd)
+    assert odd.exists() and _slugs(odd) == ["one", "two"]
+    assert backup.verify(odd, key=KEY).ok
+
+
 def test_create_needs_a_database(tmp_path):
     with pytest.raises(backup.BackupError, match="no database"):
         backup.create(tmp_path / "missing.db", tmp_path / "b.db")
