@@ -154,6 +154,10 @@ claims via `.env` mappings — users in none of the mapped groups cannot sign in
 | `ORBITAL_CREATOR_GROUPS` | creator | creates apps; manages apps whose `owner_groups` intersect their groups |
 | `ORBITAL_VIEWER_GROUPS` | viewer | read-only (overview/logs/builds) on apps whose `owner_groups` intersect their groups |
 
+The exact permissions of every API operation are declared in
+[`src/orbital/access.py`](../src/orbital/access.py), the authoritative access
+policy, and rendered in [ADMIN.md](ADMIN.md#api-permissions).
+
 Every app has `owner_groups` (defaults to its creator's groups): only members
 of those groups — plus admins — can see the app at all (others get 404).
 Secrets are readable only by managers. Demo users: `carol/carol123` (admin),
@@ -259,10 +263,27 @@ listed with their reasons at the top of the file.
 
 ## Authorization matrix
 
-`tests/test_authz_matrix.py` calls every API operation as six kinds of caller
-(anonymous, a token whose groups map to no role, admin, owner, read-only
-viewer, and an outsider from another team) through real personal API tokens,
-and checks each gets the outcome its role implies (401, 403, 404 for apps it
-can't see, or access). Every operation must be classified in its `MATRIX`
-(or `PUBLIC`) table: **adding an endpoint fails the test until you classify
-it**, which is the moment to decide who may call it.
+The API's access policy lives in
+[`src/orbital/access.py`](../src/orbital/access.py) and is the source of
+truth for who may call what:
+
+- `POLICY` declares, for every operation, the access level it requires
+  (authenticated, creator, visible, managed, admin, own token, public);
+- `OUTCOMES` says what each kind of caller gets at each level (allowed, 401,
+  403, or 404 for apps they can't see).
+
+`tests/test_authz_matrix.py` calls every operation as six kinds of caller
+(anonymous, a token mapping to no role, admin, owner, read-only viewer, and an
+outsider from another team) through real personal API tokens, and fails when
+the implementation disagrees with the policy. It also fails when the API
+serves an operation the policy doesn't declare, or the policy lists one that
+no longer exists.
+
+**Adding or changing an endpoint:**
+
+1. declare its access level in `POLICY` (with a note for anything unusual);
+2. enforce it in the handler (`visible_app`, `managed_app`,
+   `require_creator`, `require_admin` from `orbital.api.security`);
+3. run `make access-doc` to regenerate the permission tables in
+   [ADMIN.md](ADMIN.md#api-permissions) (`tests/test_access_doc.py` fails
+   while they're stale).

@@ -1,27 +1,21 @@
-"""Authorization matrix: every API operation x every kind of caller, through
-the real authentication path (personal API tokens -> role resolution).
+"""Authorization: every API operation x every kind of caller, checked
+against the authoritative access policy in src/orbital/access.py, through the
+real authentication path (personal API tokens -> role resolution).
 
-The table below classifies each operation by the access it requires. A test
-fails if an operation is missing from the table (classify new endpoints when
-you add them) or listed but gone. For each operation, every identity must get
-the outcome its role implies:
+The test fails if the implementation disagrees with the policy, if the API
+serves an operation the policy doesn't declare (declare new endpoints there
+first), or if the policy lists an operation that no longer exists.
 
   identity   groups          role     relation to the seeded app
   ---------  --------------  -------  ------------------------------------
   anonymous  (no token)      -        -
-  unmapped   nobody          none     -
+  no_role    nobody          none     -
   admin      admins          admin    sees and manages everything
   owner      data-team       creator  owner group: manages it
   viewer     analysts        viewer   owner group, read-only role
   outsider   other-team      creator  not an owner: must not even see it
 
-Outcomes: "ok" means the caller got past authorization (any status other than
-401/403/404 and below 500 - the operation itself may still answer 409/422);
-otherwise the exact status. Invisible apps answer 404, never 403, so their
-existence doesn't leak.
-
-tests/test_rbac.py covers finer rules (ownership transfer, publish policy);
-this file guards against an endpoint that forgets its check entirely.
+tests/test_rbac.py covers finer rules (ownership transfer, publish policy).
 """
 
 from __future__ import annotations
@@ -33,124 +27,32 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from orbital.access import ALLOWED, API, OUTCOMES, POLICY, Access, Caller
 from orbital.config import get_settings
 
 IDENTITY_GROUPS = {
-    "unmapped": ["nobody"],
-    "admin": ["admins"],
-    "owner": ["data-team"],
-    "viewer": ["analysts"],
-    "outsider": ["other-team"],
+    Caller.NO_ROLE: ["nobody"],
+    Caller.ADMIN: ["admins"],
+    Caller.OWNER: ["data-team"],
+    Caller.VIEWER: ["analysts"],
+    Caller.OUTSIDER: ["other-team"],
 }
-# denied identities first: an allowed caller may change state (delete the
-# app, revoke the token) that later callers' expectations don't depend on
-IDENTITIES = ["anonymous", "unmapped", "outsider", "viewer", "owner", "admin"]
-
-OK = "ok"
-
-# required access -> expected outcome per identity
-LEVELS: dict[str, dict[str, object]] = {
-    "authenticated": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": OK,
-        "viewer": OK,
-        "owner": OK,
-        "admin": OK,
-    },
-    "creator": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": OK,
-        "viewer": 403,
-        "owner": OK,
-        "admin": OK,
-    },
-    "visible": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": 404,
-        "viewer": OK,
-        "owner": OK,
-        "admin": OK,
-    },
-    "managed": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": 404,
-        "viewer": 403,
-        "owner": OK,
-        "admin": OK,
-    },
-    "admin": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": 403,
-        "viewer": 403,
-        "owner": 403,
-        "admin": OK,
-    },
-    # personal tokens are scoped to their creator's email, admins included
-    "own_token": {
-        "anonymous": 401,
-        "unmapped": 403,
-        "outsider": 404,
-        "viewer": 404,
-        "owner": OK,
-        "admin": 404,
-    },
-}
-
-# Unauthenticated on purpose; their own tests cover them:
-PUBLIC = {
-    ("GET", "/"): "console landing page",
-    ("GET", "/healthz"): "liveness probe",
-    ("GET", "/api/auth/login"): "starts the OIDC login",
-    ("GET", "/api/auth/callback"): "OIDC redirect target",
-    ("GET", "/api/auth/logout"): "ends the session",
-    ("GET", "/authz/{app_id}"): "nginx auth_request for app viewers (oauth2-proxy session)",
-    ("GET", "/activity/{app_id}"): "nginx auth_request beacon, always 200",
-    ("POST", "/activity/{app_id}"): "nginx auth_request beacon, always 200",
-    ("POST", "/webhooks/apps/{app_id}/{token}"): "git push webhook, secret token in the path",
-}
-
-API = "/api/v1"
-MATRIX: dict[tuple[str, str], str] = {
-    ("GET", f"{API}/me"): "authenticated",
-    ("GET", f"{API}/groups"): "authenticated",
-    ("GET", f"{API}/tags"): "authenticated",
-    ("GET", f"{API}/apps"): "authenticated",
-    ("GET", f"{API}/me/tokens"): "authenticated",
-    ("POST", f"{API}/me/tokens"): "authenticated",
-    ("DELETE", f"{API}/me/tokens/{{token_id}}"): "own_token",
-    ("POST", f"{API}/apps"): "creator",
-    ("GET", f"{API}/apps/{{app_id}}"): "visible",
-    ("POST", f"{API}/apps/{{app_id}}/wake"): "visible",  # SPEC FR-8.3: viewers may wake
-    ("GET", f"{API}/apps/{{app_id}}/builds"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/builds/{{build_id}}/logs"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/logs"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/metrics"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/analytics"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/scans"): "visible",
-    ("GET", f"{API}/apps/{{app_id}}/scans/{{scan_id}}/vulnerabilities"): "visible",
-    ("PATCH", f"{API}/apps/{{app_id}}"): "managed",
-    ("DELETE", f"{API}/apps/{{app_id}}"): "managed",
-    ("POST", f"{API}/apps/{{app_id}}/deploy"): "managed",
-    ("POST", f"{API}/apps/{{app_id}}/reboot"): "managed",
-    ("GET", f"{API}/apps/{{app_id}}/secrets"): "managed",
-    ("PUT", f"{API}/apps/{{app_id}}/secrets"): "managed",
-    ("POST", f"{API}/apps/{{app_id}}/scan"): "managed",
-    ("GET", f"{API}/admin/overview"): "admin",
-    ("GET", f"{API}/admin/activity"): "admin",
-    ("GET", f"{API}/admin/scans"): "admin",
-    ("GET", f"{API}/admin/scans/{{scan_id}}/vulnerabilities"): "admin",
-    ("GET", f"{API}/admin/logs"): "admin",
-}
+# denied callers first: an allowed caller may change state (delete the app,
+# revoke the token) that later callers' expectations don't depend on
+CALLERS = [
+    Caller.ANONYMOUS,
+    Caller.NO_ROLE,
+    Caller.OUTSIDER,
+    Caller.VIEWER,
+    Caller.OWNER,
+    Caller.ADMIN,
+]
+PROTECTED = sorted(op for op, rule in POLICY.items() if rule.access is not Access.PUBLIC)
 
 
 def _body(method: str, path: str, identity: str) -> dict | None:
     if (method, path) == ("POST", f"{API}/apps"):
-        return {"slug": f"new-{identity}", "repo_url": "https://github.com/x/y"}
+        return {"slug": f"new-{identity}".replace("_", "-"), "repo_url": "https://github.com/x/y"}
     if (method, path) == ("PATCH", f"{API}/apps/{{app_id}}"):
         return {"tags": ["patched"]}
     if (method, path) == ("PUT", f"{API}/apps/{{app_id}}/secrets"):
@@ -273,19 +175,22 @@ def platform(tmp_path, monkeypatch):
 
 
 def _call(client, method, path, identity, tokens, ids):
-    headers = {} if identity == "anonymous" else {"Authorization": f"Bearer {tokens[identity]}"}
+    headers = (
+        {} if identity is Caller.ANONYMOUS else {"Authorization": f"Bearer {tokens[identity]}"}
+    )
     return client.request(
         method, path.format(**ids), headers=headers, json=_body(method, path, identity)
     )
 
 
 def _outcome(status: int) -> object:
-    return status if status in (401, 403, 404) or status >= 500 else OK
+    return status if status in (401, 403, 404) or status >= 500 else ALLOWED
 
 
-def test_every_operation_is_classified():
-    """New endpoints must be added to MATRIX (or PUBLIC) - an unclassified
-    endpoint is exactly the one that might lack an authorization check."""
+def test_policy_declares_exactly_the_served_operations():
+    """Every operation must be declared in orbital.access.POLICY - an
+    undeclared endpoint is exactly the one that might lack an authorization
+    check - and the policy must not list operations that no longer exist."""
     import os
 
     from cryptography.fernet import Fernet
@@ -294,18 +199,23 @@ def test_every_operation_is_classified():
     from orbital.main import app
 
     served = {(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops}
-    served |= {("GET", "/"), ("GET", "/healthz")}
-    classified = set(MATRIX) | set(PUBLIC)
-    assert served - classified == set(), "classify these operations in MATRIX or PUBLIC"
-    assert classified - served == set(), "these classified operations no longer exist"
+    served |= {("GET", "/"), ("GET", "/healthz")}  # not in the schema
+    assert served - set(POLICY) == set(), "declare these operations in orbital.access.POLICY"
+    assert set(POLICY) - served == set(), "these POLICY entries no longer exist"
 
 
-@pytest.mark.parametrize(("method", "path"), sorted(MATRIX), ids=lambda v: str(v))
+def test_policy_covers_every_caller_at_every_level():
+    for level, outcomes in OUTCOMES.items():
+        assert set(outcomes) == set(Caller), level
+
+
+@pytest.mark.parametrize(("method", "path"), PROTECTED, ids=lambda v: str(v))
 def test_authorization(platform, method, path):
     client, tokens, ids = platform
-    expected = LEVELS[MATRIX[(method, path)]]
+    level = POLICY[(method, path)].access
+    expected = OUTCOMES[level]
     mismatches = []
-    for identity in IDENTITIES:
+    for identity in CALLERS:
         response = _call(client, method, path, identity, tokens, ids)
         got = _outcome(response.status_code)
         if got != expected[identity]:
@@ -313,7 +223,7 @@ def test_authorization(platform, method, path):
                 f"{identity}: expected {expected[identity]}, got {response.status_code} "
                 f"{response.text[:120]}"
             )
-    assert not mismatches, f"{method} {path} ({MATRIX[(method, path)]}):\n" + "\n".join(mismatches)
+    assert not mismatches, f"{method} {path} ({level.value}):\n" + "\n".join(mismatches)
 
 
 # -- token lifecycle and data leaks ---------------------------------------------

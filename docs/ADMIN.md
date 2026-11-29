@@ -30,6 +30,77 @@ RBAC is group-based, resolved from the OIDC `groups` claim at login:
 Users in none of these groups cannot use the console at all. Changes to a
 user's groups take effect at their next login.
 
+### API permissions
+
+The tables below are the platform's **authoritative access policy**: exactly
+what each kind of caller may do through the management API (and so through
+the console and the `orbital` CLI, which use it). They are generated from
+[`src/orbital/access.py`](../src/orbital/access.py), and the test suite calls
+every operation as every kind of caller to verify the implementation matches
+them (`tests/test_authz_matrix.py`). Personal API tokens carry the groups of
+the user who created them, so they get the same access.
+
+<!-- BEGIN GENERATED ACCESS POLICY: edit src/orbital/access.py, run `make access-doc` -->
+
+#### Access levels
+
+What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the request reaches the operation (which may still refuse it for business reasons, e.g. 409); otherwise the HTTP status. Apps you can't see answer 404, so their existence doesn't leak.
+
+| Level | Anonymous (no session or token) | Signed in, groups map to no role | Creator, not in the app's `owner_groups` | Viewer in the app's `owner_groups` | Creator in the app's `owner_groups` | Admin |
+|---|---|---|---|---|---|---|
+| **authenticated**: Any signed-in user with a role | 401 | 403 | ✅ | ✅ | ✅ | ✅ |
+| **creator**: Creators and admins | 401 | 403 | ✅ | 403 | ✅ | ✅ |
+| **visible**: Members of the app's `owner_groups` (any role), and admins | 401 | 403 | 404 (hidden) | ✅ | ✅ | ✅ |
+| **managed**: Creators in the app's `owner_groups`, and admins | 401 | 403 | 404 (hidden) | 403 | ✅ | ✅ |
+| **admin**: Admins only | 401 | 403 | 403 | 403 | 403 | ✅ |
+
+**own_token**: Only the user who created the token; anyone else, admins included, gets 404. **public**: No console authentication (see each operation's note).
+
+#### Operations
+
+| Operation | Level | Notes |
+|---|---|---|
+| `GET /api/v1/me` | authenticated | your identity and role |
+| `GET /api/v1/groups` | authenticated | group directory for pickers |
+| `GET /api/v1/me/tokens` | authenticated | lists only your tokens |
+| `POST /api/v1/me/tokens` | authenticated | token gets your current groups |
+| `GET /api/v1/apps` | authenticated | lists only apps you can see |
+| `GET /api/v1/tags` | authenticated | tags of apps you can see |
+| `POST /api/v1/apps` | creator | non-admins must keep one of their groups in `owner_groups` |
+| `GET /api/v1/apps/{app_id}` | visible |  |
+| `POST /api/v1/apps/{app_id}/wake` | visible | anyone who can open the app may wake it (SPEC FR-8.3) |
+| `GET /api/v1/apps/{app_id}/builds` | visible |  |
+| `GET /api/v1/apps/{app_id}/builds/{build_id}/logs` | visible |  |
+| `GET /api/v1/apps/{app_id}/logs` | visible |  |
+| `GET /api/v1/apps/{app_id}/metrics` | visible |  |
+| `GET /api/v1/apps/{app_id}/analytics` | visible |  |
+| `GET /api/v1/apps/{app_id}/scans` | visible |  |
+| `GET /api/v1/apps/{app_id}/scans/{scan_id}/vulnerabilities` | visible |  |
+| `PATCH /api/v1/apps/{app_id}` | managed | making an app public may be restricted to `publicSharingGroups`; only admins may transfer ownership away from their groups |
+| `DELETE /api/v1/apps/{app_id}` | managed |  |
+| `POST /api/v1/apps/{app_id}/deploy` | managed |  |
+| `POST /api/v1/apps/{app_id}/reboot` | managed |  |
+| `GET /api/v1/apps/{app_id}/secrets` | managed | viewers never see secrets |
+| `PUT /api/v1/apps/{app_id}/secrets` | managed |  |
+| `POST /api/v1/apps/{app_id}/scan` | managed |  |
+| `GET /api/v1/admin/overview` | admin |  |
+| `GET /api/v1/admin/activity` | admin |  |
+| `GET /api/v1/admin/scans` | admin |  |
+| `GET /api/v1/admin/scans/{scan_id}/vulnerabilities` | admin |  |
+| `GET /api/v1/admin/logs` | admin |  |
+| `DELETE /api/v1/me/tokens/{token_id}` | own_token |  |
+| `GET /` | public | console landing page |
+| `GET /healthz` | public | liveness probe |
+| `GET /api/auth/login` | public | starts the OIDC login |
+| `GET /api/auth/callback` | public | OIDC redirect target |
+| `GET /api/auth/logout` | public | ends the session |
+| `GET /authz/{app_id}` | public | nginx auth_request for app *viewers*: checks the oauth2-proxy session against the app's `allowed_groups` |
+| `GET /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
+| `POST /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
+| `POST /webhooks/apps/{app_id}/{token}` | public | git push webhook; authenticated by the secret token in the path |
+
+<!-- END GENERATED ACCESS POLICY -->
+
 **Ownership.** Every app has `owner_groups` (default: creator's groups).
 Non-owners don't see the app (API returns 404). Owners can add/remove
 co-owner groups but must keep one of their own; **full transfers and

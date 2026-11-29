@@ -238,8 +238,11 @@ def tenants(fuzz_app_auth) -> dict[str, Any]:
     return {"ids": ids, "outsider": _insert_token("mallory@example.com", ["other-team"])}
 
 
-# reached without management-plane auth by design (see test_authz_matrix.PUBLIC)
-_UNAUTHENTICATED_PATHS = ("/activity/", "/authz/", "/webhooks/", "/api/auth/")
+def _public_paths() -> set[str]:
+    """Operations reached without console auth by design (orbital.access)."""
+    from orbital.access import POLICY, Access
+
+    return {path for (_, path), rule in POLICY.items() if rule.access is Access.PUBLIC}
 _FOREIGN_IDS: set[str] = set()  # set per test by test_fuzz_cross_tenant
 
 
@@ -249,7 +252,7 @@ def no_cross_tenant_access(ctx: Any, response: Any, case: Any) -> None:
     if not 200 <= response.status_code < 300:
         return
     path = case.operation.path
-    if path.startswith(_UNAUTHENTICATED_PATHS):
+    if path in _public_paths():
         return
     targets_foreign = bool(_FOREIGN_IDS & {str(v) for v in (case.path_parameters or {}).values()})
     if targets_foreign or path.startswith("/api/v1/admin"):

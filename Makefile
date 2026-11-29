@@ -55,6 +55,10 @@ e2e-local:
 e2e-cluster:
 	$(VENV)/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider
 
+# API permission tables in docs/ADMIN.md, generated from the access policy
+access-doc: $(VENV)/bin/python
+	$(VENV)/bin/python -m orbital.access --write
+
 docs-install: $(VENV)/bin/python
 	uv pip install -p $(VENV)/bin/python -e '.[docs]'
 
@@ -78,4 +82,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images
