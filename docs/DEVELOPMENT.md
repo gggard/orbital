@@ -334,3 +334,40 @@ The chart tests need `helm` and `kubeconform` on your `PATH` (or `HELM_BIN`,
 If a change needs a new deviation (say, a capability for a new component),
 add it to the exception list with the reason, and document it in the
 [Pod security levels](ADMIN.md#pod-security-levels) table.
+
+## Upgrade tests
+
+Every release's database must keep working after an upgrade. Two tiers
+check it, both built on the [backup and restore](ADMIN.md#backup-and-restore)
+procedure:
+
+- `tests/test_db_upgrade.py` (every CI run): restores a backup of each
+  earlier release (`tests/fixtures/db/<version>.db`) the documented way, then
+  checks the schema matches a fresh install's table by table, every seeded
+  row survives and is served by the API (secrets decrypt, the old API token
+  authenticates), the platform keeps working on the old data, and a second
+  start changes nothing. A new model column without a migration in
+  `src/orbital/db.py` fails here.
+- The `upgrade` job in `.github/workflows/e2e.yml` (same triggers as the
+  cluster e2e): installs the previous release's published chart and images,
+  seeds it with that release's CLI, backs it up, runs `helm upgrade` to this
+  commit's chart, checks the apps kept serving and the platform still works,
+  then restores the pre-upgrade backup (`e2e/test_cli_upgrade.py`).
+
+The fixtures are real installs, not hand-written SQL:
+`tests/upgrade/make_fixture.py` checks the release out, installs its locked
+dependencies, starts its control plane, seeds it through its own API
+(`tests/upgrade/seed_release.py`) and backs it up while it serves.
+`tests/fixtures/db/encryption-key.txt` is the fixtures' test-only key.
+
+## Releasing
+
+1. Build the release's upgrade fixture from the release commit and commit
+   it: `make db-fixture VERSION=vX.Y.Z REF=HEAD`. The release workflow
+   refuses a tag without `tests/fixtures/db/vX.Y.Z.{db,json}`.
+2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release
+   workflow builds the images, the chart and the CLI, then the GitHub
+   release with its changelog (from PR labels, see CONTRIBUTING.md).
+3. Once it's published, point the cluster upgrade job at it: `UPGRADE_FROM`
+   in `.github/workflows/e2e.yml`, so `main` is tested as an upgrade from the
+   latest release.

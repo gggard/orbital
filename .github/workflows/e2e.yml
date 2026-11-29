@@ -2,9 +2,10 @@ name: E2E
 
 # The cluster end-to-end suite: install the chart on minikube, then drive the
 # real platform with the `orbital` CLI (real BuildKit builds, ingress, logs,
-# reboot, delete). ~20-30 minutes, so it runs on pushes to main, nightly, on
-# demand, and on PRs labelled `e2e`, not on every PR. The cluster-free local
-# e2e tier runs in ci.yml on every PR.
+# reboot, delete), and an upgrade from the latest release to this commit
+# (helm upgrade, then a backup restore). ~20-30 minutes each, in parallel, so
+# they run on pushes to main, nightly, on demand, and on PRs labelled `e2e`,
+# not on every PR. The cluster-free local e2e tier runs in ci.yml on every PR.
 
 on:
   push:
@@ -25,6 +26,9 @@ concurrency:
 env:
   MINIKUBE_VERSION: v1.38.1
   PROFILE: orbital-e2e
+  # the release the upgrade job upgrades from: the latest published one
+  # (docs/DEVELOPMENT.md, Releasing)
+  UPGRADE_FROM: 0.2.0
 
 jobs:
   cluster:
@@ -53,29 +57,11 @@ jobs:
           helm lint deploy/chart/orbital "${args[@]}"
           helm template orbital deploy/chart/orbital -n orbital-platform "${args[@]}" > /dev/null
 
-      - name: Install minikube ${{ env.MINIKUBE_VERSION }}
-        run: |
-          base=https://github.com/kubernetes/minikube/releases/download/$MINIKUBE_VERSION
-          curl -sSfLo minikube "$base/minikube-linux-amd64"
-          echo "$(curl -sSfL "$base/minikube-linux-amd64.sha256")  minikube" | sha256sum -c
-          sudo install minikube /usr/local/bin/minikube && rm minikube
-
-      - name: Start the cluster
-        run: |
-          minikube start -p "$PROFILE" --driver=docker --cpus=4 --memory=10g --wait=all
-          minikube -p "$PROFILE" addons enable registry
-          minikube -p "$PROFILE" addons enable ingress
-          minikube -p "$PROFILE" addons enable metrics-server
-          kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=5m
-          kubectl -n kube-system wait --for=condition=ready pod \
-            -l kubernetes.io/minikube-addons=registry --timeout=5m
-
-      - name: Build the control-plane image and push it to the cluster registry
-        run: |
-          docker build -t localhost:45000/orbital/control-plane:e2e .
-          kubectl -n kube-system port-forward svc/registry 45000:80 > /dev/null 2>&1 &
-          for _ in $(seq 1 30); do curl -sf http://localhost:45000/v2/ > /dev/null && break; sleep 1; done
-          docker push localhost:45000/orbital/control-plane:e2e
+      - name: Start minikube and push this commit's control-plane image
+        uses: ./.github/actions/e2e-cluster
+        with:
+          minikube-version: ${{ env.MINIKUBE_VERSION }}
+          profile: ${{ env.PROFILE }}
 
       - name: Install Orbital
         run: |
@@ -116,6 +102,184 @@ jobs:
           fi
           kubectl get pods,jobs,ingress,svc -A -o wide
           kubectl -n orbital-platform logs deploy/orbital-control-plane --tail=300
+          for ns in streamlit-builds streamlit-apps; do
+            for pod in $(kubectl -n "$ns" get pods -o name); do
+              echo "::group::$ns $pod"
+              kubectl -n "$ns" logs "$pod" --all-containers --tail=200
+              kubectl -n "$ns" describe "$pod" | tail -30
+              echo "::endgroup::"
+            done
+          done
+          kubectl get events -A --sort-by=.lastTimestamp | tail -80
+
+  # The previous release's published chart and images, upgraded to this
+  # commit, then restored from a pre-upgrade backup (e2e/test_cli_upgrade.py,
+  # docs/ADMIN.md "Backup and restore", docs/DEVELOPMENT.md "Upgrade tests").
+  upgrade:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      STATE: ${{ github.workspace }}/upgrade-state.json
+      PROBE_LOG: ${{ github.workspace }}/upgrade-probe.log
+      BACKUP: ${{ github.workspace }}/pre-upgrade.db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch the previous release's tag
+        run: git fetch --depth=1 origin tag "v$UPGRADE_FROM"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.20.2
+
+      - name: Generate a secrets-encryption key
+        run: |
+          key=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+          echo "::add-mask::$key"
+          echo "ORBITAL_E2E_ENCRYPTION_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Start minikube and push this commit's control-plane image
+        uses: ./.github/actions/e2e-cluster
+        with:
+          minikube-version: ${{ env.MINIKUBE_VERSION }}
+          profile: ${{ env.PROFILE }}
+
+      - name: Install the previous release (published chart and images)
+        run: |
+          # that release's e2e values, with its published image instead of a local build
+          git show "v$UPGRADE_FROM:e2e/minikube-values.yaml" > previous-values.yaml
+          helm install orbital oci://ghcr.io/${{ github.repository }}/charts/orbital \
+            --version "$UPGRADE_FROM" -n orbital-platform --create-namespace \
+            -f previous-values.yaml \
+            --set image.controlPlane.repository=ghcr.io/${{ github.repository }}/control-plane \
+            --set image.controlPlane.tag="$UPGRADE_FROM" \
+            --set image.controlPlane.pullPolicy=IfNotPresent \
+            --set apps.domain="$(minikube -p "$PROFILE" ip).nip.io" \
+            --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
+            --wait --wait-for-jobs --timeout 25m
+          kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+
+      - name: Install the previous and current CLIs
+        run: |
+          python3 -m venv .venv-previous
+          .venv-previous/bin/pip install --quiet "orbital-client==$UPGRADE_FROM"
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet ./cli pytest
+          cat > forward.sh <<'SH'
+          # (re)connect to the control plane: port-forwards die with the pod
+          pkill -f "port-forward svc/orbital-control-plane" || true
+          kubectl -n orbital-platform port-forward svc/orbital-control-plane 8000:8000 > /tmp/pf.log 2>&1 &
+          for _ in $(seq 1 60); do curl -sf http://127.0.0.1:8000/healthz > /dev/null && exit 0; sleep 1; done
+          echo "control plane not reachable"; exit 1
+          SH
+          {
+            echo "ORBITAL_E2E_URL=http://127.0.0.1:8000"
+            echo "ORBITAL_E2E_INGRESS=http://$(minikube -p "$PROFILE" ip)"
+            echo "ORBITAL_E2E_UPGRADE_STATE=$STATE"
+            echo "ORBITAL_E2E_UPGRADE_PROBE=$PROBE_LOG"
+            echo "ORBITAL_E2E_STATIC_BRANCH=${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          } >> "$GITHUB_ENV"
+          if [ "${{ github.event.pull_request.head.repo.full_name || github.repository }}" != "$GITHUB_REPOSITORY" ]; then
+            echo "ORBITAL_E2E_STATIC_BRANCH=main" >> "$GITHUB_ENV"  # fork branches aren't in this repo
+          fi
+
+      - name: "Phase before: deploy apps with the previous release's CLI"
+        env:
+          ORBITAL_E2E_UPGRADE_PHASE: before
+          ORBITAL_E2E_CLI: ${{ github.workspace }}/.venv-previous/bin/orbital
+        run: |
+          bash forward.sh
+          .venv/bin/pytest e2e/test_cli_upgrade.py -v -p no:cacheprovider
+
+      - name: Back up the database (docs/ADMIN.md, releases before orbital.backup)
+        run: |
+          kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -c \
+            "import sqlite3, sys; src = sqlite3.connect(sys.argv[1]); dst = sqlite3.connect(sys.argv[2]); src.backup(dst); dst.close()" \
+            /data/orbital.db /tmp/backup.db
+          pod=$(kubectl -n orbital-platform get pod -l app.kubernetes.io/component=control-plane -o name | cut -d/ -f2)
+          kubectl -n orbital-platform cp "orbital-platform/$pod:/tmp/backup.db" "$BACKUP"
+          ls -l "$BACKUP"
+
+      - name: Upgrade to this commit's chart, probing the apps meanwhile
+        run: |
+          ingress="http://$(minikube -p "$PROFILE" ip)"
+          python3 - "$STATE" > probe-targets.txt <<'PY'
+          import json, sys
+          from urllib.parse import urlsplit
+          for app in json.load(open(sys.argv[1])).values():
+              print(urlsplit(app["url"]).netloc, app.get("path", "/"))
+          PY
+          (
+            while [ ! -f stop-probing ]; do
+              while read -r host path; do
+                curl -s -o /dev/null -w '%{http_code}\n' -m 5 -H "Host: $host" "$ingress$path" >> "$PROBE_LOG"
+              done < probe-targets.txt
+              sleep 1
+            done
+          ) &
+          helm upgrade orbital deploy/chart/orbital -n orbital-platform \
+            -f e2e/minikube-values.yaml \
+            --set apps.domain="$(minikube -p "$PROFILE" ip).nip.io" \
+            --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
+            --wait --wait-for-jobs --timeout 25m
+          kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+          sleep 20  # keep probing once the new control plane reconciles
+          touch stop-probing
+          wait
+          echo "$(grep -c . "$PROBE_LOG") probes, $(grep -vc '^200$' "$PROBE_LOG") failed"
+
+      - name: Verify the pre-upgrade backup with the upgraded control plane
+        run: |
+          kubectl -n orbital-platform exec -i deploy/orbital-control-plane -- \
+            python -m orbital.backup verify - < "$BACKUP"
+
+      - name: "Phase after: the upgraded platform, with this commit's CLI"
+        env:
+          ORBITAL_E2E_UPGRADE_PHASE: after
+        run: |
+          bash forward.sh
+          .venv/bin/pytest e2e/test_cli_upgrade.py -v -p no:cacheprovider
+
+      - name: Restore the pre-upgrade backup (docs/ADMIN.md)
+        run: |
+          kubectl -n orbital-platform exec -i deploy/orbital-control-plane -- \
+            python -m orbital.backup stage - < "$BACKUP"
+          kubectl -n orbital-platform rollout restart deploy/orbital-control-plane
+          kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+
+      - name: "Phase restored: the backed-up state is back"
+        env:
+          ORBITAL_E2E_UPGRADE_PHASE: restored
+        run: |
+          bash forward.sh
+          .venv/bin/pytest e2e/test_cli_upgrade.py -v -p no:cacheprovider
+
+      - name: Keep the backup and state
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-from-${{ env.UPGRADE_FROM }}
+          path: |
+            pre-upgrade.db
+            upgrade-state.json
+            upgrade-probe.log
+          if-no-files-found: ignore
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          set +e
+          if ! kubectl cluster-info > /dev/null 2>&1; then
+            echo "no cluster was started; see the failing step above"
+            exit 0
+          fi
+          helm -n orbital-platform history orbital
+          kubectl get pods,jobs,ingress,svc,pvc -A -o wide
+          kubectl -n orbital-platform logs deploy/orbital-control-plane --tail=300
+          kubectl -n orbital-platform logs deploy/orbital-control-plane --previous --tail=100
+          kubectl -n orbital-platform exec deploy/orbital-control-plane -- ls -la /data
           for ns in streamlit-builds streamlit-apps; do
             for pod in $(kubectl -n "$ns" get pods -o name); do
               echo "::group::$ns $pod"

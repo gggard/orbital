@@ -1,0 +1,47 @@
+name: E2E cluster
+description: >-
+  Start minikube with the registry, ingress and metrics-server addons, and push
+  this commit's control-plane image to the cluster registry as
+  localhost:5000/orbital/control-plane:e2e (what e2e/minikube-values.yaml uses).
+
+inputs:
+  minikube-version:
+    description: minikube release to install
+    required: true
+  profile:
+    description: minikube profile name
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install minikube ${{ inputs.minikube-version }}
+      shell: bash
+      env:
+        MINIKUBE_VERSION: ${{ inputs.minikube-version }}
+      run: |
+        base=https://github.com/kubernetes/minikube/releases/download/$MINIKUBE_VERSION
+        curl -sSfLo minikube "$base/minikube-linux-amd64"
+        echo "$(curl -sSfL "$base/minikube-linux-amd64.sha256")  minikube" | sha256sum -c
+        sudo install minikube /usr/local/bin/minikube && rm minikube
+
+    - name: Start the cluster
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        minikube start -p "$PROFILE" --driver=docker --cpus=4 --memory=10g --wait=all
+        minikube -p "$PROFILE" addons enable registry
+        minikube -p "$PROFILE" addons enable ingress
+        minikube -p "$PROFILE" addons enable metrics-server
+        kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=5m
+        kubectl -n kube-system wait --for=condition=ready pod \
+          -l kubernetes.io/minikube-addons=registry --timeout=5m
+
+    - name: Build the control-plane image and push it to the cluster registry
+      shell: bash
+      run: |
+        docker build -t localhost:45000/orbital/control-plane:e2e .
+        kubectl -n kube-system port-forward svc/registry 45000:80 > /dev/null 2>&1 &
+        for _ in $(seq 1 30); do curl -sf http://localhost:45000/v2/ > /dev/null && break; sleep 1; done
+        docker push localhost:45000/orbital/control-plane:e2e

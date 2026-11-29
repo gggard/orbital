@@ -396,8 +396,9 @@ are `false`.
   upgrade) are also applied automatically at startup — the control plane
   checks the live schema against the current model and backfills anything
   missing before serving traffic. There's no separate migration step to run.
-- Back up either the PVC or the Postgres database; it holds app definitions,
-  build history, webhook tokens, and app secrets (encrypted, see below).
+- Back it up: it holds app definitions, build history, webhook and API
+  tokens, and app secrets (encrypted, see below). See
+  [Backup and restore](#backup-and-restore).
 
 ### Secrets encryption
 
@@ -423,9 +424,93 @@ control plane builds for the running app.
   once via `PUT /api/v1/apps/{id}/secrets` (or the console) using the new
   key; until then, apps whose secrets predate the rotation will fail to
   redeploy (decryption error surfaces in the reconciler logs).
-- **Upgrading from a version before this feature**: any `secrets_toml` rows
-  written before the key existed are plaintext and will fail to decrypt.
-  Set the key, then re-enter secrets for each affected app the same way.
+- **Upgrading from a version before this feature** (v0.1.0): set the key;
+  at startup the control plane encrypts the plaintext `secrets_toml` rows
+  that version wrote (logged as "encrypted the plaintext secrets of N
+  app(s)"). Nothing to re-enter.
+
+### Backup and restore
+
+A backup is three things, kept apart:
+
+| What | Where | Why |
+|---|---|---|
+| The database | below | apps, builds, scans, tokens, activity, encrypted secrets |
+| The secrets encryption key | your secret store, **not** next to the backups | without it the backup's app secrets can't be decrypted; with it, anyone holding a backup can |
+| Your Helm values | version control | to reinstall the same platform |
+
+Running apps don't need backing up: the reconciler recreates them from the
+database (rebuilding images if the registry was lost too).
+
+#### SQLite (the default)
+
+**Back up**, while the platform keeps serving - a consistent online copy:
+
+```bash
+kubectl -n orbital-platform exec deploy/orbital-control-plane -- \
+  python -m orbital.backup create - > orbital-$(date +%F).db
+```
+
+The manifest printed to stderr records the Orbital version, row counts, a
+checksum and the encryption key's fingerprint (`sha256:...`, which identifies
+the key without revealing it). Keep it with the backup.
+
+Releases before `orbital.backup` (v0.2.0 and earlier) use the same SQLite
+online-backup API directly:
+
+```bash
+kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -c \
+  "import sqlite3, sys; src = sqlite3.connect(sys.argv[1]); dst = sqlite3.connect(sys.argv[2]); src.backup(dst); dst.close()" \
+  /data/orbital.db /tmp/backup.db
+kubectl -n orbital-platform cp orbital-platform/$(kubectl -n orbital-platform get pod \
+  -l app.kubernetes.io/component=control-plane -o name | cut -d/ -f2):/tmp/backup.db orbital.db
+```
+
+**Verify** a backup at any time, without touching the live database. It
+checks integrity, upgrades a temporary copy to the running version, and
+checks the configured key decrypts every app's secrets:
+
+```bash
+kubectl -n orbital-platform exec -i deploy/orbital-control-plane -- \
+  python -m orbital.backup verify - < orbital-2026-11-29.db
+```
+
+**Restore** - a backup from this release or any earlier one (it's upgraded
+on the way in, like the live database on `helm upgrade`):
+
+```bash
+# 1. stage it: verified, then placed next to the live database
+kubectl -n orbital-platform exec -i deploy/orbital-control-plane -- \
+  python -m orbital.backup stage - < orbital-2026-11-29.db
+# 2. restart: the control plane swaps it in before serving
+kubectl -n orbital-platform rollout restart deploy/orbital-control-plane
+kubectl -n orbital-platform rollout status deploy/orbital-control-plane
+```
+
+- The previous database is kept on the volume as
+  `/data/orbital.db.pre-restore-<timestamp>`: to undo, stage that file the
+  same way. Delete old ones once you're satisfied.
+- A staged file that fails its integrity check at startup is set aside as
+  `orbital.db.restore-rejected` and the current database kept.
+- The restored state replaces everything since the backup. Every app with
+  an image is re-applied from the restored records (no rebuild; this also
+  resyncs its secrets), so apps deleted since come back; workloads of apps
+  created since are removed by the reconciler's orphan sweep.
+- Restoring into a fresh install (disaster recovery): install the chart with
+  the **same encryption key**, then stage and restart as above.
+- The control plane runs with the `Recreate` strategy on SQLite, so two pods
+  never share the database during the restart.
+
+**Schedule** nightly backups with a CronJob next to the release, e.g. one
+that runs `python -m orbital.backup create /data/backups/orbital-$(date +%F).db`
+in the control-plane image with the data volume mounted, then copies the
+file off the cluster. Off-cluster copies are what survive losing the volume.
+
+#### PostgreSQL
+
+Use the database's own tools - `pg_dump --format=custom` to back up,
+`pg_restore --clean` into a stopped platform (scale the control plane to 0)
+to restore. Keep the encryption key with the same care as above.
 
 ## 4. Troubleshooting
 
