@@ -173,7 +173,11 @@ class Reconciler:
             apps = session.scalars(select(App)).all()
             for app in apps:
                 try:
-                    self.step(session, app)
+                    # a savepoint per app: a step that fails halfway rolls back
+                    # its own writes (e.g. a Build whose Job couldn't be created)
+                    # and nothing else
+                    with session.begin_nested():
+                        self.step(session, app)
                 except Exception as e:
                     log.exception("reconcile failed for app %s (%s)", app.slug, app.id)
                     # surface it instead of silently leaving the app's state
@@ -186,8 +190,14 @@ class Reconciler:
                 else:
                     if app.error and app.error.startswith(_RECONCILER_ERROR_PREFIX):
                         app.error = None
+        # after the steps are committed: a failure here used to roll back the
+        # whole tick, orphaning build Jobs it had already created (found by
+        # tests/test_reconciler_model.py)
+        try:
             self._sample_metrics(apps)
             self._gc_orphaned_resources(apps)
+        except Exception:
+            log.exception("metrics sampling / orphan sweep failed; retrying next tick")
 
     def _sample_metrics(self, apps: list[App]):
         now = time.time()
@@ -274,7 +284,8 @@ class Reconciler:
                     )
 
     def step(self, session, app: App):
-        if app.pending_action == PendingAction.delete:
+        # deleting is final (SPEC §6), whatever else was requested since
+        if app.pending_action == PendingAction.delete or app.state == AppState.deleting:
             self._delete_app(session, app)
             return
 

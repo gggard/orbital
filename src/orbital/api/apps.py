@@ -75,6 +75,16 @@ def _managed(db: Session, app_id: str, user: User) -> App:
     return managed_app(user, _get_app(db, app_id))
 
 
+def _changeable(db: Session, app_id: str, user: User) -> App:
+    """A managed app that isn't being deleted. Deleting is final (SPEC §6):
+    a deploy or a rebuild-triggering change used to replace the pending
+    delete, and the app was rebuilt instead of deleted."""
+    app = _managed(db, app_id, user)
+    if app.state == AppState.deleting:
+        raise HTTPException(409, "app is being deleted")
+    return app
+
+
 def to_app_out(app: App, settings: Settings) -> AppOut:
     latest_scan = app.scan_results[-1] if app.scan_results else None
     return AppOut(
@@ -314,7 +324,7 @@ def update_app(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    app = _managed(db, app_id, user)
+    app = _changeable(db, app_id, user)
     needs_rebuild = _apply_rebuild_fields(app, payload, settings)
     _apply_access_control(app, payload, user, settings)
     _apply_lifecycle_settings(app, payload, settings)
@@ -342,7 +352,7 @@ def deploy_app(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    app = _managed(db, app_id, user)
+    app = _changeable(db, app_id, user)
     if app.state == AppState.building:
         raise HTTPException(409, "a build is already in progress")
     app.pending_action = PendingAction.deploy
@@ -356,7 +366,7 @@ def reboot_app(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    app = _managed(db, app_id, user)
+    app = _changeable(db, app_id, user)
     if app.state not in (AppState.running, AppState.deploy_failed):
         raise HTTPException(409, f"cannot reboot app in state {app.state.value}")
     app.pending_action = PendingAction.reboot
@@ -479,7 +489,7 @@ def put_secrets(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    app = _managed(db, app_id, user)
+    app = _changeable(db, app_id, user)
     _validate_toml(payload.secrets_toml)
     app.secrets_toml = (
         crypto.encrypt(payload.secrets_toml, settings) if payload.secrets_toml else None
@@ -526,7 +536,7 @@ def request_scan(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    app = _managed(db, app_id, user)
+    app = _changeable(db, app_id, user)
     if not app.current_image:
         raise HTTPException(409, "app has no deployed image yet")
     latest = app.scan_results[-1] if app.scan_results else None

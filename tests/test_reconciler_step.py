@@ -162,3 +162,12 @@ def test_pending_action_blocks_poll_git_and_scan(reconciler):
     _step(reconciler, app)
     reconciler._maybe_poll_git.assert_not_called()
     reconciler._maybe_scan.assert_not_called()
+
+
+def test_deleting_is_final_even_if_a_deploy_was_requested_since(reconciler):
+    """Found by tests/test_reconciler_model.py: create -> delete -> deploy
+    replaced the pending delete, and the app was rebuilt instead of deleted."""
+    app = make_app(state=AppState.deleting, pending_action=PendingAction.deploy)
+    _step(reconciler, app)
+    reconciler._delete_app.assert_called_once()
+    reconciler._start_build.assert_not_called()

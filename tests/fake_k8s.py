@@ -52,7 +52,8 @@ def _matches(labels: dict, selector: str | None) -> bool:
 class FakeCluster:
     def __init__(self) -> None:
         self.objects: dict[tuple[str, str, str], dict] = {}
-        self.fail_next = 0  # the next N API calls fail with HTTP 500
+        self.fail_next = 0  # N API calls fail with HTTP 500...
+        self.fail_after = 0  # ...once this many more have succeeded
         self.crashing: set[str] = set()  # app ids whose pods crash-loop
         self._api = k8s.ApiClient()
 
@@ -77,6 +78,9 @@ class FakeCluster:
     # -- API semantics ---------------------------------------------------------------
 
     def _maybe_fail(self) -> None:
+        if self.fail_after > 0:
+            self.fail_after -= 1
+            return
         if self.fail_next > 0:
             self.fail_next -= 1
             raise ApiException(status=500, reason="injected API error")
@@ -141,7 +145,9 @@ class FakeCluster:
         return [self._model("pod", pod)]
 
     def _model(self, kind: str, obj: dict):
-        return self._api.deserialize(json.dumps(obj, default=str), _MODELS[kind], "application/json")
+        return self._api.deserialize(
+            json.dumps(obj, default=str), _MODELS[kind], "application/json"
+        )
 
     # -- cluster-side outcomes, driven by the test -----------------------------------
 

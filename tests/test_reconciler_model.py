@@ -16,7 +16,8 @@ and checks after every step that:
 - `current_build_id` always names one of the app's own builds;
 - a reconciler tick only builds an app it was asked to build (so secrets
   changes, reboots and wakes never rebuild);
-- every build Job in the cluster has its Build record (none orphaned);
+- every build Job in the cluster has its Build record (none orphaned), and
+  every Build marked running has its Job;
 - an app that's gone left nothing behind in the cluster;
 
 and at the end, once the cluster cooperates, that every app settles: no
@@ -28,6 +29,7 @@ pending action left, a stable state, and a running app has its workload.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -116,10 +118,9 @@ class ReconcilerMachine(RuleBasedStateMachine):
         return apps, builds
 
     def _tick(self):
-        try:
+        # the reconcile loop logs a failed tick and retries (Reconciler._run)
+        with contextlib.suppress(ApiException):
             self.reconciler.tick()
-        except ApiException:
-            pass  # the reconcile loop logs a failed tick and retries (Reconciler._run)
 
     # -- user actions (through the API) ----------------------------------------------
 
@@ -154,32 +155,32 @@ class ReconcilerMachine(RuleBasedStateMachine):
     @rule(app=apps, value=st.sampled_from(['K = "v2"', ""]))
     def set_secrets(self, app, value):
         r = self.api.put(f"/api/v1/apps/{app}/secrets", json={"secrets_toml": value})
-        assert r.status_code in (202, 404), r.text
+        assert r.status_code in (202, 404, 409), r.text
 
     @rule(app=apps, change=st.sampled_from([
         {"tags": ["x"]}, {"public": False}, {"hibernate_enabled": False},
         {"branch": "main"}, {"branch": "release"}, {"branch": "broken"},
     ]))  # fmt: skip
     def update(self, app, change):
-        assert self.api.patch(f"/api/v1/apps/{app}", json=change).status_code in (200, 404)
+        # 409: the app is being deleted
+        assert self.api.patch(f"/api/v1/apps/{app}", json=change).status_code in (200, 404, 409)
 
     # -- cluster outcomes ------------------------------------------------------------
 
-    @rule(data=st.data(), ok=st.booleans())
-    def build_finishes(self, data, ok):
-        running = [n for n, o in self.cluster.jobs(self.settings.builds_namespace)
-                   if not o["status"]]  # fmt: skip
+    def _finish_one(self, namespace: str, pick: int, ok: bool) -> None:
+        # jobs in creation order, picked by index: the same choice on every
+        # replay (job names carry random ids)
+        running = [n for n, o in self.cluster.jobs(namespace) if not o["status"]]
         if running:
-            name = data.draw(st.sampled_from(sorted(running)))
-            self.cluster.finish_job(self.settings.builds_namespace, name, ok=ok)
+            self.cluster.finish_job(namespace, running[pick % len(running)], ok=ok)
 
-    @rule(data=st.data(), ok=st.booleans())
-    def scan_finishes(self, data, ok):
-        running = [n for n, o in self.cluster.jobs(self.settings.scans_namespace)
-                   if not o["status"]]  # fmt: skip
-        if running:
-            name = data.draw(st.sampled_from(sorted(running)))
-            self.cluster.finish_job(self.settings.scans_namespace, name, ok=ok)
+    @rule(pick=st.integers(0, 7), ok=st.booleans())
+    def build_finishes(self, pick, ok):
+        self._finish_one(self.settings.builds_namespace, pick, ok)
+
+    @rule(pick=st.integers(0, 7), ok=st.booleans())
+    def scan_finishes(self, pick, ok):
+        self._finish_one(self.settings.scans_namespace, pick, ok)
 
     @rule()
     def rollouts_become_ready(self):
@@ -189,9 +190,10 @@ class ReconcilerMachine(RuleBasedStateMachine):
     def pods_crash(self, app, crashing):
         (self.cluster.crashing.add if crashing else self.cluster.crashing.discard)(app)
 
-    @rule(n=st.integers(1, 3))
-    def kubernetes_api_fails(self, n):
-        self.cluster.fail_next = n
+    @rule(n=st.integers(1, 3), after=st.integers(0, 12))
+    def kubernetes_api_fails(self, n, after):
+        """n calls fail, after `after` more succeed: anywhere in a tick."""
+        self.cluster.fail_next, self.cluster.fail_after = n, after
 
     @rule(branch=st.sampled_from(["main", "release"]))
     def new_commit(self, branch):
@@ -262,6 +264,13 @@ class ReconcilerMachine(RuleBasedStateMachine):
         assert not orphans, f"build Jobs without a Build record: {orphans}"
 
     @invariant()
+    def every_running_build_has_its_job(self):
+        _, builds = self.rows()
+        jobs = {n for n, _ in self.cluster.jobs(self.settings.builds_namespace)}
+        stale = [b.id for b in builds if b.phase.value == "running" and f"build-{b.id}" not in jobs]
+        assert not stale, f"builds marked running with no Job: {stale}"
+
+    @invariant()
     def deleted_apps_leave_nothing(self):
         apps, _ = self.rows()
         for app_id in self.seen - apps.keys():
@@ -270,7 +279,7 @@ class ReconcilerMachine(RuleBasedStateMachine):
     def teardown(self):
         """Once the cluster cooperates, every app settles."""
         try:
-            self.cluster.fail_next = 0
+            self.cluster.fail_next = self.cluster.fail_after = 0
             self.cluster.crashing.clear()
             for _ in range(15):
                 for ns in (self.settings.builds_namespace, self.settings.scans_namespace):
@@ -340,3 +349,60 @@ def test_reconciler_state_machine(model_env):
             suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much],
         ),
     )
+
+
+# -- regressions: the failing sequences the state machine found, replayed ------------
+
+
+def _replay():
+    machine = ReconcilerMachine()
+    machine.check_all = lambda: [
+        getattr(machine, name)()
+        for name in ("transitions_follow_the_spec", "current_build_is_the_apps_own",
+                     "every_build_job_has_its_build", "every_running_build_has_its_job",
+                     "deleted_apps_leave_nothing")
+    ]  # fmt: skip
+    return machine
+
+
+def test_a_deploy_after_delete_does_not_resurrect_the_app(model_env):
+    """create -> delete -> deploy used to replace the pending delete: the
+    app was rebuilt (deleting -> building) instead of deleted."""
+    m = _replay()
+    app = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    m.delete(app)
+    assert m.api.post(f"/api/v1/apps/{app}/deploy").status_code == 409
+    m.tick()
+    m.check_all()
+    assert m.rows()[0] == {} and not m.cluster.objects_of(app)
+    m.teardown()
+
+
+def test_an_api_error_late_in_a_tick_does_not_orphan_a_build_job(model_env):
+    """create -> an API error after one successful call -> tick: the sweep at
+    the end of the tick failed and rolled the whole tick back, leaving the
+    build Job it had created without its Build record."""
+    m = _replay()
+    app = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    m.kubernetes_api_fails(n=1, after=1)
+    m.tick()
+    m.check_all()
+    apps, builds = m.rows()
+    assert apps[app].state.value == "building" and len(builds) == 1
+    m.teardown()
+
+
+def test_a_step_that_fails_halfway_rolls_back_only_its_own_writes(model_env):
+    """The Job of a new build can't be created: its Build record goes too
+    (no build left 'running' forever), and other apps' changes are kept."""
+    m = _replay()
+    first = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    second = m.create(slug="beta", static=False, branch="main", secrets=False)
+    m.kubernetes_api_fails(n=1, after=0)  # the first app's create_namespaced_job
+    m.tick()
+    m.check_all()
+    apps, builds = m.rows()
+    assert apps[first].pending_action.value == "deploy" and "API" in (apps[first].error or "")
+    assert apps[second].state.value == "building"
+    assert [b.app_id for b in builds] == [second]
+    m.teardown()

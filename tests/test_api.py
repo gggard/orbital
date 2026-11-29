@@ -449,3 +449,26 @@ def test_booleans_and_empty_strings_are_rejected(client, method, path_suffix, bo
 def test_token_ttl_rejects_boolean(client):
     r = client.post("/api/v1/me/tokens", json={"name": "t", "ttl_days": True})
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "/deploy", None),
+        ("post", "/reboot", None),
+        ("put", "/secrets", {"secrets_toml": 'k = "v"'}),
+        ("patch", "", {"branch": "other"}),
+        ("post", "/scan", None),
+    ],
+)
+def test_an_app_being_deleted_cannot_be_changed(client, method, path, body):
+    """Deleting is final (SPEC §6): a deploy or a rebuild-triggering change
+    used to replace the pending delete (found by test_reconciler_model.py)."""
+    app_id = make_app(client).json()["id"]
+    assert client.delete(f"/api/v1/apps/{app_id}").status_code == 202
+    kwargs = {"json": body} if body is not None else {}
+    r = getattr(client, method)(f"/api/v1/apps/{app_id}{path}", **kwargs)
+    assert r.status_code == 409, r.text
+    assert "being deleted" in r.json()["detail"]
+    app = client.get(f"/api/v1/apps/{app_id}").json()
+    assert (app["state"], app["pending_action"]) == ("deleting", "delete")

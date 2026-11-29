@@ -335,6 +335,29 @@ If a change needs a new deviation (say, a capability for a new component),
 add it to the exception list with the reason, and document it in the
 [Pod security levels](ADMIN.md#pod-security-levels) table.
 
+## Reconciler model test
+
+`tests/test_reconciler_model.py` is a Hypothesis state machine over the real
+API and `Reconciler`, with an in-memory Kubernetes (`tests/fake_k8s.py`). It
+interleaves random user actions (create, deploy, reboot, delete, wake,
+secrets, settings), cluster outcomes (builds and scans finishing or failing,
+rollouts, crash loops, Kubernetes API errors anywhere in a tick, idle apps,
+new commits) and reconciler ticks, and checks after every step that:
+
+- every state transition is in the [SPEC §6](../SPEC.md) diagram (parsed:
+  the diagram is the authoritative list, so changing the state machine means
+  changing the diagram);
+- `current_build_id` names one of the app's builds, every build Job has its
+  Build and every running Build its Job;
+- a tick only builds an app that was asked to build (secrets, reboots and
+  wakes never rebuild);
+- a deleted app leaves nothing in the cluster;
+
+and that once the cluster cooperates, every app settles with no pending
+action. `make test` runs a small budget; the nightly workflow
+(`.github/workflows/nightly.yml`) a large one. A failure prints the shrunk
+sequence of steps: replay it as a regression test at the bottom of the file.
+
 ## Upgrade tests
 
 Every release's database must keep working after an upgrade. Two tiers
