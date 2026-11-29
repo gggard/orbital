@@ -10,8 +10,11 @@ build.sh  - builds and pushes the image with rootless BuildKit (daemonless)
 FETCH_SH = r"""#!/bin/sh
 set -eu
 SRC_DIR="${SRC_DIR:-/workspace/src}"
+# remote transports only, and `--` so the URL is never read as an option
+# (see schemas.py, REPO_URL_RE)
+export GIT_ALLOW_PROTOCOL="https:http:ssh" GIT_TERMINAL_PROMPT=0
 echo "[fetch] cloning $REPO_URL (branch $BRANCH)"
-git clone --depth 50 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
+git clone --depth 50 --branch "$BRANCH" -- "$REPO_URL" "$SRC_DIR"
 cd "$SRC_DIR"
 if [ -n "${COMMIT_SHA:-}" ]; then
   if git -c advice.detachedHead=false checkout -q "$COMMIT_SHA" 2>/dev/null; then

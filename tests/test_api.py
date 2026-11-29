@@ -53,7 +53,7 @@ def test_invalid_slug_rejected(client):
 def test_unsupported_python_version(client):
     r = client.post(
         "/api/v1/apps",
-        json={"slug": "py", "repo_url": "https://x", "python_version": "2.7"},
+        json={"slug": "py", "repo_url": "https://x/y", "python_version": "2.7"},
     )
     assert r.status_code == 422
 
@@ -279,7 +279,7 @@ def test_tags_are_trimmed_and_deduped_case_insensitively(client):
         "/api/v1/apps",
         json={
             "slug": "dedup",
-            "repo_url": "https://x",
+            "repo_url": "https://x/y",
             "tags": [" ml ", "ML", "", "  ", "ml", "prod"],
         },
     )
@@ -291,7 +291,7 @@ def test_tags_are_trimmed_and_deduped_case_insensitively(client):
 def test_tag_too_long_rejected(client):
     r = client.post(
         "/api/v1/apps",
-        json={"slug": "longtag", "repo_url": "https://x", "tags": ["x" * 41]},
+        json={"slug": "longtag", "repo_url": "https://x/y", "tags": ["x" * 41]},
     )
     assert r.status_code == 422
 
@@ -299,7 +299,7 @@ def test_tag_too_long_rejected(client):
 def test_too_many_tags_rejected(client):
     r = client.post(
         "/api/v1/apps",
-        json={"slug": "manytags", "repo_url": "https://x", "tags": [f"t{i}" for i in range(21)]},
+        json={"slug": "manytags", "repo_url": "https://x/y", "tags": [f"t{i}" for i in range(21)]},
     )
     assert r.status_code == 422
 
@@ -394,7 +394,7 @@ def test_oversized_poll_interval_is_rejected_not_a_crash(client, value):
     """No upper bound used to overflow the SQLite INTEGER column: 500."""
     r = client.post(
         "/api/v1/apps",
-        json={"slug": "p", "repo_url": "https://x", "poll_interval_seconds": value},
+        json={"slug": "p", "repo_url": "https://x/y", "poll_interval_seconds": value},
     )
     assert r.status_code == 422, r.text
     app_id = make_app(client).json()["id"]
@@ -423,17 +423,19 @@ def test_openapi_documents_string_and_list_422_details(client):
     schema = client.get("/openapi.json").json()
     detail = schema["components"]["schemas"]["HTTPValidationError"]["properties"]["detail"]
     assert {"type": "string"} in detail["anyOf"]
-    r = client.post("/api/v1/apps", json={"slug": "p", "repo_url": "x", "python_version": "2.7"})
+    r = client.post(
+        "/api/v1/apps", json={"slug": "p", "repo_url": "https://x/y", "python_version": "2.7"}
+    )
     assert r.status_code == 422 and isinstance(r.json()["detail"], str)
 
 
 @pytest.mark.parametrize(
     ("method", "path_suffix", "body"),
     [
-        ("post", "", {"slug": "b", "repo_url": "https://x", "hibernate_after_seconds": True}),
-        ("post", "", {"slug": "b", "repo_url": "https://x", "poll_interval_seconds": True}),
+        ("post", "", {"slug": "b", "repo_url": "https://x/y", "hibernate_after_seconds": True}),
+        ("post", "", {"slug": "b", "repo_url": "https://x/y", "poll_interval_seconds": True}),
         ("post", "", {"slug": "b", "repo_url": ""}),
-        ("post", "", {"slug": "b", "repo_url": "https://x", "branch": ""}),
+        ("post", "", {"slug": "b", "repo_url": "https://x/y", "branch": ""}),
         ("patch", "/{id}", {"hibernate_after_seconds": True}),
         ("patch", "/{id}", {"branch": ""}),
     ],

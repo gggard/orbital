@@ -36,6 +36,55 @@ def _relative_path(v: str, field: str) -> str:
     return v
 
 
+def _file_path(v: str, field: str) -> str:
+    """A relative path naming a file: no '.' segment, which would name a
+    directory ("." or "app/.") - accepted before, the build then failed with
+    "main file not found" (found by tests/test_build_inputs_properties.py)."""
+    v = _relative_path(v, field)
+    if "." in v.split("/"):
+        raise ValueError(f"{field} must name a file (no '.' path segments)")
+    return v
+
+
+# repo_url and branch are passed to git (gitutil.py, and fetch.sh in build
+# pods): only remote URLs (https, http, ssh, scp-like user@host:path) and
+# git-valid branch names that can't be read as options or paths. git is also
+# called with `--` and a protocol allow-list.
+_HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?"
+_USER = r"[A-Za-z0-9_][A-Za-z0-9_.+-]*"
+REPO_URL_RE = re.compile(
+    rf"^(?:(?:https?|ssh)://(?:{_USER}(?::[^@/\s]*)?@)?{_HOST}(?::[0-9]{{1,5}})?/"
+    rf"|{_USER}@{_HOST}:(?!-))[^\s]+$"
+)
+MAX_REPO_URL_LENGTH = 2048
+MAX_BRANCH_LENGTH = 255
+_BRANCH_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//")
+
+
+def _repo_url(v: str) -> str:
+    if len(v) > MAX_REPO_URL_LENGTH or not REPO_URL_RE.match(v):
+        raise ValueError(
+            "repo_url must be a remote git URL: https://host/path, ssh://host/path "
+            "or user@host:path"
+        )
+    return v
+
+
+def _branch(v: str) -> str:
+    """A branch name git accepts (git check-ref-format --branch), that can't
+    be read as an option or a path."""
+    if (
+        len(v) > MAX_BRANCH_LENGTH
+        or v.startswith(("-", "/"))
+        or v.endswith(("/", ".", ".lock"))
+        or v == "@"
+        or _BRANCH_FORBIDDEN.search(v)
+        or any(part.startswith(".") for part in v.split("/"))
+    ):
+        raise ValueError("branch is not a valid git branch name")
+    return v
+
+
 class AppCreate(BaseModel):
     slug: str = Field(min_length=1, max_length=63)
     repo_url: str = Field(min_length=1)
@@ -57,6 +106,16 @@ class AppCreate(BaseModel):
         default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
     )
 
+    @field_validator("repo_url")
+    @classmethod
+    def repo_url_remote(cls, v: str) -> str:
+        return _repo_url(v)
+
+    @field_validator("branch")
+    @classmethod
+    def branch_valid(cls, v: str) -> str:
+        return _branch(v)
+
     @field_validator("slug")
     @classmethod
     def slug_dns_safe(cls, v: str) -> str:
@@ -67,7 +126,7 @@ class AppCreate(BaseModel):
     @field_validator("main_file")
     @classmethod
     def main_file_safe_path(cls, v: str | None) -> str | None:
-        return _relative_path(v, "main_file") if v is not None else v
+        return _file_path(v, "main_file") if v is not None else v
 
     @field_validator("output_dir")
     @classmethod
@@ -110,12 +169,19 @@ class AppUpdate(BaseModel):
         default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
     )
 
+    @field_validator("branch")
+    @classmethod
+    def branch_valid(cls, v: str | None) -> str | None:
+        return _branch(v) if v is not None else v
+
     @field_validator("main_file", "output_dir")
     @classmethod
     def safe_path(cls, v: str | None, info: ValidationInfo) -> str | None:
         if v is None:
             return v
         assert info.field_name is not None
+        if info.field_name == "main_file":
+            return _file_path(v, "main_file")
         return _relative_path(v, info.field_name)
 
 
