@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from orbital_cli import client as client_mod  # noqa: E402
 
+REPO = "https://github.com/x/y"  # the server only accepts remote git URLs
+
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
@@ -79,8 +81,8 @@ def test_create_list_get_update_delete(cli, server):
     assert r.exit_code == 0, r.output
     assert json.loads(r.stdout)["allowed_groups"] == ["sales"]
 
-    assert cli("apps", "create", "demo", "--repo", "r").exit_code == 5  # slug taken
-    assert cli("apps", "create", "Bad_Slug", "--repo", "r").exit_code == 6  # 422
+    assert cli("apps", "create", "demo", "--repo", REPO).exit_code == 5  # slug taken
+    assert cli("apps", "create", "Bad_Slug", "--repo", REPO).exit_code == 6  # 422
 
     r = cli("apps", "delete", "demo", "--yes")
     assert r.exit_code == 0, r.output
@@ -88,7 +90,7 @@ def test_create_list_get_update_delete(cli, server):
 
 
 def test_static_type_rules_enforced_by_server(cli, server):
-    r = cli("apps", "create", "site", "--repo", "r", "--type", "static", "--main-file", "a.py")
+    r = cli("apps", "create", "site", "--repo", REPO, "--type", "static", "--main-file", "a.py")
     assert r.exit_code == 6
 
 
