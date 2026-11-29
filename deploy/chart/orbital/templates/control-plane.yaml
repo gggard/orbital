@@ -34,10 +34,20 @@ spec:
         {{- include "orbital.labels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "orbital.controlPlaneName" . }}
+      # Pod Security "restricted" (tests/test_chart.py); the image runs as uid 1000
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000  # the SQLite volume stays writable
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: control-plane
-          image: "{{ .Values.image.controlPlane.repository }}:{{ .Values.image.controlPlane.tag }}"
+          image: "{{ .Values.image.controlPlane.repository }}:{{ .Values.image.controlPlane.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.controlPlane.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           ports:
             - containerPort: 8000
           env:

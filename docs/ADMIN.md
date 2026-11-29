@@ -445,7 +445,9 @@ control plane builds for the running app.
 ## 5. Security notes
 
 - App code is untrusted: pods run as non-root with read-only rootfs, no SA
-  token, dropped capabilities, and (recommended) rootless builds — see
+  token, dropped capabilities (Pod Security "restricted", enforced by the
+  test suite: see [Pod security levels](#pod-security-levels)), and
+  (recommended) rootless builds — see
   [Privileged builds](#privileged-builds) for the risk of disabling the
   latter. The chart also ships default-deny NetworkPolicies isolating
   apps/builds/scans from each other, the control plane, and cloud metadata
@@ -506,6 +508,30 @@ control plane builds for the running app.
     `nginx.ingress.kubernetes.io/limit-rps` (or `limit-rpm`/`limit-burst-multiplier`)
     annotation on the app Ingress. This is intentionally the primary
     mitigation layer for that endpoint, not a fallback.
+
+### Pod security levels
+
+Every pod Orbital creates is checked against the Kubernetes
+[Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+by the test suite (`tests/test_manifest_policy.py` for the per-app objects,
+`tests/test_chart.py` for the chart), across configurations. A change that
+weakens any of this fails CI.
+
+| Pods | Level | Notes |
+|---|---|---|
+| App pods (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits, size-limited scratch volumes, secrets as a read-only file |
+| Scan pods (`streamlit-scans`) | **restricted** | no service-account token |
+| Control plane, console | **restricted** | run as uid 1000 |
+| Build pods: `fetch` init container | **restricted** | it clones untrusted repositories, so it gets none of BuildKit's exceptions |
+| Build pods: `buildkit` container, rootless (default) | baseline, except confinement | unconfined seccomp and AppArmor, and privilege escalation for the setuid `newuidmap`: what [rootless BuildKit requires](https://github.com/moby/buildkit/blob/master/docs/rootless.md) |
+| Build pods: `buildkit` container, `builds.rootless=false` | privileged | see [Privileged builds](#privileged-builds) |
+| In-cluster registry (`registry.internal.enabled`, off by default) | **baseline** | the upstream `registry:2` image runs as root |
+
+The same build exceptions apply to the chart's base-image build Jobs. To
+enforce these levels at admission as well, label the namespaces for the
+PodSecurity admission controller, e.g. `pod-security.kubernetes.io/enforce:
+restricted` on `streamlit-apps` and `streamlit-scans` (builds need
+`privileged`, or `baseline` with an exemption, because of BuildKit).
 
 ### Network policies
 

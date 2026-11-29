@@ -2,13 +2,15 @@
 # See docs/INSTALL.md for a guided walkthrough.
 
 image:
+  # tags default to the chart's appVersion, which the release workflow sets
+  # to the release version: chart X.Y.Z deploys images X.Y.Z unless overridden
   controlPlane:
     repository: localhost:5000/orbital/control-plane
-    tag: 0.2.0
+    tag: ""
     pullPolicy: IfNotPresent
   console:
     repository: localhost:5000/orbital/console
-    tag: 0.2.0
+    tag: ""
     pullPolicy: IfNotPresent
 
 # Hosted Streamlit apps
