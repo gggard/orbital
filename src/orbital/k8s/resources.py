@@ -56,6 +56,18 @@ def secret(app: App, settings: Settings) -> dict:
     }
 
 
+# Graceful restarts (reboot, secrets change, redeploy): when a pod is replaced,
+# Kubernetes signals the container at the same time as it removes the pod
+# from the Service endpoints, and ingress-nginx takes a moment to drop it from
+# its upstreams - requests routed to it meanwhile got 502s. The preStop sleep
+# keeps the old pod serving through that window; the rollout never removes the
+# old pod before the new one is ready (maxUnavailable 0). `sleep` is an exec
+# hook rather than the native preStop sleep action, which needs Kubernetes
+# 1.30 (docs/INSTALL.md supports 1.27+); both base images ship it.
+PRE_STOP_SLEEP_SECONDS = 5
+TERMINATION_GRACE_SECONDS = 30 + PRE_STOP_SLEEP_SECONDS
+
+
 def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> dict:
     base_path = settings.base_url_path(app.slug)
     env = [{"name": "HOME", "value": "/home/appuser"}]
@@ -99,7 +111,10 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
         "spec": {
             "replicas": 1,
             "selector": {"matchLabels": {APP_ID_LABEL: app.id}},
-            "strategy": {"type": "RollingUpdate"},
+            "strategy": {
+                "type": "RollingUpdate",
+                "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
+            },
             "template": {
                 "metadata": {
                     "labels": app_labels(app),
@@ -107,6 +122,7 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
                 },
                 "spec": {
                     "automountServiceAccountToken": False,
+                    "terminationGracePeriodSeconds": TERMINATION_GRACE_SECONDS,
                     "securityContext": {
                         "runAsNonRoot": True,
                         "runAsUser": 1000,
@@ -125,6 +141,11 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
                                 "allowPrivilegeEscalation": False,
                                 "readOnlyRootFilesystem": True,
                                 "capabilities": {"drop": ["ALL"]},
+                            },
+                            "lifecycle": {
+                                "preStop": {
+                                    "exec": {"command": ["sleep", str(PRE_STOP_SLEEP_SECONDS)]}
+                                }
                             },
                             "readinessProbe": {
                                 "httpGet": {

@@ -86,6 +86,22 @@ def test_app_pods_keep_the_documented_hardening(app_type, secrets, routing):
             assert volume["emptyDir"].get("sizeLimit"), volume["name"]
 
 
+@pytest.mark.parametrize(("app_type", "secrets", "routing"), APP_CONFIGS)
+def test_app_restarts_are_graceful(app_type, secrets, routing):
+    """No 502s while a pod is replaced (reboot, secrets change, redeploy):
+    the old pod keeps serving until ingress-nginx stopped routing to it, and
+    is only removed once its replacement is ready."""
+    dep = _deployment(app_type, secrets, routing)
+    assert dep["spec"]["strategy"]["rollingUpdate"] == {"maxUnavailable": 0, "maxSurge": 1}
+    pod = pod_spec_of(dep)
+    container = pod["containers"][0]
+    command = container["lifecycle"]["preStop"]["exec"]["command"]
+    assert command[0] == "sleep" and int(command[1]) >= 3
+    # the grace period covers the preStop sleep and still leaves time to shut down
+    assert pod["terminationGracePeriodSeconds"] >= int(command[1]) + 20
+    assert container["readinessProbe"], "the new pod must prove it serves before taking traffic"
+
+
 # -- scan pods ------------------------------------------------------------------------
 
 

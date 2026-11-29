@@ -19,8 +19,11 @@ e2e/README.md.
 from __future__ import annotations
 
 import os
+import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import httpx
@@ -87,6 +90,32 @@ def eventually(check, timeout: float = 120, interval: float = 3):
     pytest.fail(f"condition not met within {timeout}s (last: {last!r})")
 
 
+@contextmanager
+def probing(app_url: str, path: str = "/") -> Iterator[list[str]]:
+    """Probe the app twice a second while the block runs (and a few seconds
+    after, while old pods terminate); yields the "<status>" list, 000 for no
+    answer."""
+    results: list[str] = []
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.is_set():
+            try:
+                results.append(str(fetch(app_url, path).status_code))
+            except httpx.HTTPError:
+                results.append("000")
+            stop.wait(0.5)
+
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+    try:
+        yield results
+    finally:
+        time.sleep(10)  # the old pod's preStop + shutdown happen after --wait returns
+        stop.set()
+        thread.join(20)
+
+
 def test_platform_reachable(orbital):
     assert orbital("health").code == 0
     version = orbital("version").json
@@ -127,9 +156,11 @@ def test_streamlit_app_lifecycle(orbital, slug, tmp_path):
     assert updated.json["restart_pending"] is False
     assert orbital("builds", "list", slug).json == builds
 
-    # reboot
-    rebooted = orbital("reboot", slug, "--wait", "--timeout", "5m")
+    # reboot, without dropping a request (pods drain before they stop)
+    with probing(app["url"], "/_stcore/health") as codes:
+        rebooted = orbital("reboot", slug, "--wait", "--timeout", "5m")
     assert rebooted.code == 0, rebooted.stderr
+    assert len(codes) >= 10 and set(codes) == {"200"}, f"requests failed during reboot: {codes}"
     eventually(lambda: fetch(app["url"], "/_stcore/health").text.strip() == "ok")
 
     # redeploy produces a new build
