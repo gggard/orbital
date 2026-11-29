@@ -1,7 +1,9 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -264,3 +266,9 @@ def get_db() -> Iterator[Session]:
     tests/test_api.py checks every route uses it that way."""
     with session_scope() as session:
         yield session
+
+
+# The one place routes get their session from. scope="function": commit
+# before the response is sent (see get_db). FastAPI added the parameter in
+# 0.120; static analyzers with older stubs don't know it yet.
+DbSession = Annotated[Session, Depends(get_db, scope="function")]  # NOSONAR

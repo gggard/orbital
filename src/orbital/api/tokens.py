@@ -5,10 +5,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
-from ..db import get_db
+from ..db import DbSession
 from ..models import ApiToken
 from ..schemas import TokenCreate, TokenCreated, TokenOut
 from .security import User, get_current_user
@@ -19,7 +18,7 @@ router = APIRouter(prefix="/api/v1/me/tokens", tags=["tokens"])
 @router.post("", response_model=TokenCreated, status_code=201)
 def create_token(
     payload: TokenCreate,
-    db: Annotated[Session, Depends(get_db, scope="function")],
+    db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -50,7 +49,7 @@ def create_token(
 
 @router.get("", response_model=list[TokenOut])
 def list_tokens(
-    db: Annotated[Session, Depends(get_db, scope="function")],
+    db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
 ):
     return db.scalars(
@@ -61,7 +60,7 @@ def list_tokens(
 @router.delete("/{token_id}", status_code=202)
 def revoke_token(
     token_id: str,
-    db: Annotated[Session, Depends(get_db, scope="function")],
+    db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
 ):
     token = db.get(ApiToken, token_id)
