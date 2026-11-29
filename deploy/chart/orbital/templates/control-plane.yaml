@@ -23,6 +23,15 @@ metadata:
   labels: {{- include "orbital.labels" . | nindent 4 }}
 spec:
   replicas: {{ if .Values.database.url }}{{ .Values.controlPlane.replicas }}{{ else }}1{{ end }}
+  {{- if not .Values.database.url }}
+  # SQLite on a ReadWriteOnce volume: never two pods on it at once (a rolling
+  # update would overlap them; a restore swaps the file at startup).
+  # rollingUpdate: null clears the field a live Deployment carries from the
+  # default strategy, or `helm upgrade` from an older chart is rejected.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/component: control-plane

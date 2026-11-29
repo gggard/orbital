@@ -30,7 +30,12 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def orbital_executable() -> str:
-    exe = shutil.which("orbital", path=str(Path(sys.executable).parent)) or shutil.which("orbital")
+    # ORBITAL_E2E_CLI: another CLI build, e.g. a previous release's (upgrade job)
+    exe = (
+        os.environ.get("ORBITAL_E2E_CLI")
+        or shutil.which("orbital", path=str(Path(sys.executable).parent))
+        or shutil.which("orbital")
+    )
     if exe is None:
         pytest.exit("the `orbital` CLI is not installed: run `make cli-install`", returncode=2)
     return exe

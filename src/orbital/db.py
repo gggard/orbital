@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -6,6 +7,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .config import get_settings
 
+log = logging.getLogger(__name__)
+
 _engine = None
 _SessionLocal: sessionmaker | None = None
 
@@ -13,14 +16,75 @@ _SessionLocal: sessionmaker | None = None
 def init_engine(database_url: str | None = None):
     global _engine, _SessionLocal
     url = database_url or get_settings().database_url
+    from .backup import apply_staged_restore, resync_after_restore, sqlite_path
+
+    path = sqlite_path(url)
+    # a backup staged with `python -m orbital.backup stage` replaces the
+    # database before anything opens it (docs/ADMIN.md, Backup and restore)
+    restored = path is not None and apply_staged_restore(path)
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     _engine = create_engine(url, connect_args=connect_args)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     from . import models
 
     models.Base.metadata.create_all(_engine)
-    _migrate_apps_table(_engine, models)
+    migrate(_engine, key=get_settings().secrets_encryption_key)
+    if restored:
+        resync_after_restore(_engine)
     return _engine
+
+
+def migrate(engine, *, key: str | None) -> None:
+    """Bring a database created by an earlier release up to date (create_all
+    only adds missing tables, never missing columns or data changes).
+    Idempotent; tests/test_db_upgrade.py restores every release's backup and
+    checks it ends up like a fresh install."""
+    from . import models
+
+    _migrate_apps_table(engine, models)
+    if key:
+        encrypt_legacy_secrets(engine, key)
+
+
+def encrypt_legacy_secrets(engine, key: str) -> int:
+    """Encrypt app secrets stored in plaintext by releases before secrets
+    encryption (v0.1.0; issue #73 added encryption without migrating existing
+    rows, so they failed to decrypt after an upgrade). A row that decrypts is
+    left alone; a plaintext row is recognised by parsing as TOML (what the API
+    always validated it as). Returns the number of rows encrypted."""
+    import tomllib
+
+    from cryptography.fernet import Fernet, InvalidToken
+
+    fernet = Fernet(key)
+    encrypted = 0
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text("SELECT id, slug, secrets_toml FROM apps WHERE secrets_toml IS NOT NULL")
+        ).all()
+        for app_id, slug, value in rows:
+            try:
+                fernet.decrypt(value.encode())
+                continue
+            except InvalidToken:
+                pass
+            try:
+                tomllib.loads(value)
+            except tomllib.TOMLDecodeError:
+                # neither ours nor plaintext: most likely encrypted with a
+                # different key - leave it for the operator (docs/ADMIN.md)
+                log.error("app %s: secrets do not decrypt with the configured key", slug)
+                continue
+            conn.execute(
+                text("UPDATE apps SET secrets_toml = :v WHERE id = :id"),
+                {"v": fernet.encrypt(value.encode()).decode(), "id": app_id},
+            )
+            encrypted += 1
+    if encrypted:
+        log.warning(
+            "encrypted the plaintext secrets of %d app(s) from an earlier release", encrypted
+        )
+    return encrypted
 
 
 # Columns added to `apps` after its initial release, as (name, DDL type,

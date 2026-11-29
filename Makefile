@@ -44,6 +44,13 @@ ui:
 cli-install: install
 	uv pip install -p $(VENV)/bin/python -e './cli[dev]'
 
+# Upgrade-test fixture: a backup of a real install of release VERSION, built
+# from REF (default: the VERSION tag; HEAD when cutting a release). See
+# tests/upgrade/make_fixture.py and docs/DEVELOPMENT.md "Releasing".
+db-fixture: $(VENV)/bin/python
+	@test -n "$(VERSION)" || (echo "usage: make db-fixture VERSION=vX.Y.Z [REF=HEAD]"; exit 2)
+	$(VENV)/bin/python tests/upgrade/make_fixture.py $(VERSION) $(REF)
+
 cli-test:
 	cd cli && ../$(VENV)/bin/pytest -q --cov=orbital_cli --cov-report=term-missing --cov-report=xml
 
@@ -88,4 +95,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc api-types cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images

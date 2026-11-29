@@ -32,8 +32,28 @@ jobs:
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           fi
 
-  build-images:
+  # tests/test_db_upgrade.py restores a backup of every release: the next
+  # release's upgrade test needs this one's (docs/DEVELOPMENT.md, Releasing)
+  upgrade-fixture:
     needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the release's database fixture is committed
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for f in "tests/fixtures/db/v$VERSION.db" "tests/fixtures/db/v$VERSION.json"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing: run 'make db-fixture VERSION=v$VERSION REF=HEAD' on the release commit and commit it (docs/DEVELOPMENT.md, Releasing)"
+              exit 1
+            fi
+          done
+
+  build-images:
+    needs: [version, upgrade-fixture]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,7 +96,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   publish-chart:
-    needs: version
+    needs: [version, upgrade-fixture]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,7 +134,7 @@ jobs:
   # The GitHub release doesn't depend on this job, so a PyPI outage or a
   # missing publisher never blocks the images and chart.
   publish-cli:
-    needs: version
+    needs: [version, upgrade-fixture]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

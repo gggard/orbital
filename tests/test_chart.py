@@ -236,3 +236,14 @@ def test_internal_registry_only_when_enabled():
     assert "Deployment/orbital-registry" in set(
         map(_name, manifests("--set", "registry.internal.enabled=true"))
     )
+
+
+def test_sqlite_control_plane_never_overlaps_two_pods():
+    """SQLite on a ReadWriteOnce volume (and the restore swap at startup):
+    Recreate, with rollingUpdate cleared so upgrading a live Deployment from
+    an older chart (default RollingUpdate) is accepted."""
+    docs = {_name(d): d for d in manifests()}
+    strategy = docs["Deployment/orbital-control-plane"]["spec"]["strategy"]
+    assert strategy == {"type": "Recreate", "rollingUpdate": None}
+    external = {_name(d): d for d in manifests(*VALUE_SETS["external-database"])}
+    assert "strategy" not in external["Deployment/orbital-control-plane"]["spec"]
