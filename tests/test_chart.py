@@ -17,18 +17,22 @@ fails instead.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.fernet import Fernet
 from pod_security import BASELINE, RESTRICTED, pod_spec_of, violations
 from test_manifest_policy import BUILDKIT_EXCEPTIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 CHART = ROOT / "deploy" / "chart" / "orbital"
-KEY = "x2bFkw0nJ5mNlZ3qOsdX3Wq6oP0bU2rY8V4c7k9t1Hc="  # valid Fernet key, test-only
+# throwaway credentials, generated per run: nothing secret-looking is committed
+KEY = Fernet.generate_key().decode()
+CLIENT_SECRET = secrets.token_urlsafe(16)
 KUBERNETES_VERSION = "1.31.0"
 
 
@@ -73,7 +77,7 @@ VALUE_SETS = {
     "console-auth": [
         "--set", "auth.console.enabled=true",
         "--set", "auth.console.issuerUrl=https://idp.example/realms/orbital",
-        "--set", "auth.console.clientSecret=test-secret",
+        "--set", f"auth.console.clientSecret={CLIENT_SECRET}",
     ],
     "viewer-auth": [
         "--set", "auth.viewer.enabled=true",
