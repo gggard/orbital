@@ -114,10 +114,16 @@ def test_before_deploy_on_the_previous_release(orbital, tmp_path):
 @phase("after")
 def test_after_apps_kept_serving_through_the_upgrade():
     assert PROBE, "the workflow probes the apps during helm upgrade"
-    codes = Path(PROBE).read_text().split()
-    assert len(codes) >= 10, f"too few probes: {codes}"
-    failures = [c for c in codes if c != "200"]
-    assert not failures, f"{len(failures)}/{len(codes)} probes failed during the upgrade: {codes}"
+    # one line per probe: "HH:MM:SS host status seconds" (status 000: no answer)
+    probes = [line.split() for line in Path(PROBE).read_text().splitlines() if line.strip()]
+    assert len(probes) >= 10, f"too few probes: {probes}"
+    failures = [p for p in probes if p[2] != "200"]
+    timeline = Path(PROBE).with_name("upgrade-timeline.txt")
+    context = timeline.read_text() if timeline.exists() else ""
+    log = "\n".join(" ".join(p) for p in probes)
+    assert not failures, (
+        f"{len(failures)}/{len(probes)} probes failed during the upgrade:\n{context}{log}"
+    )
 
 
 @phase("after")

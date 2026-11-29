@@ -216,21 +216,26 @@ jobs:
           (
             while [ ! -f stop-probing ]; do
               while read -r host path; do
-                curl -s -o /dev/null -w '%{http_code}\n' -m 5 -H "Host: $host" "$ingress$path" >> "$PROBE_LOG"
+                # one line per probe: time, app host, HTTP status (000: no answer), seconds
+                printf '%s %s ' "$(date -u +%T)" "$host" >> "$PROBE_LOG"
+                curl -s -o /dev/null -w '%{http_code} %{time_total}\n' -m 5 -H "Host: $host" "$ingress$path" >> "$PROBE_LOG"
               done < probe-targets.txt
               sleep 1
             done
           ) &
+          date -u +"%T helm upgrade starts" > upgrade-timeline.txt
           helm upgrade orbital deploy/chart/orbital -n orbital-platform \
             -f e2e/minikube-values.yaml \
             --set apps.domain="$(minikube -p "$PROFILE" ip).nip.io" \
             --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+          date -u +"%T control plane rolled out" >> upgrade-timeline.txt
           sleep 20  # keep probing once the new control plane reconciles
           touch stop-probing
           wait
-          echo "$(grep -c . "$PROBE_LOG") probes, $(grep -vc '^200$' "$PROBE_LOG") failed"
+          echo "$(grep -c . "$PROBE_LOG") probes, $(awk '$3 != 200' "$PROBE_LOG" | grep -c .) failed"
+          date -u +"%T upgrade done" >> upgrade-timeline.txt
 
       - name: Verify the pre-upgrade backup with the upgraded control plane
         run: |
@@ -267,6 +272,7 @@ jobs:
             pre-upgrade.db
             upgrade-state.json
             upgrade-probe.log
+            upgrade-timeline.txt
           if-no-files-found: ignore
 
       - name: Diagnostics
@@ -278,6 +284,12 @@ jobs:
             exit 0
           fi
           helm -n orbital-platform history orbital
+          echo "::group::upgrade timeline and probes"
+          cat upgrade-timeline.txt upgrade-probe.log
+          echo "::endgroup::"
+          echo "::group::ingress-nginx"
+          kubectl -n ingress-nginx logs deploy/ingress-nginx-controller --tail=150
+          echo "::endgroup::"
           kubectl get pods,jobs,ingress,svc,pvc -A -o wide
           kubectl -n orbital-platform logs deploy/orbital-control-plane --tail=300
           kubectl -n orbital-platform logs deploy/orbital-control-plane --previous --tail=100
