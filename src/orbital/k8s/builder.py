@@ -10,6 +10,9 @@ SUPPORT_CONFIGMAP = "orbital-build-support"
 # existing "scripts" ConfigMap volume, subPath registry-ca.crt) when
 # registry_tls_enabled - see build_job() and docs/ADMIN.md#registry-tls.
 REGISTRY_CA_CERT_PATH = "/etc/buildkit/certs/ca.crt"
+# the build pod's shared emptyDir: fetch clones into it, BuildKit builds from it
+WORKSPACE_DIR = "/workspace"
+SRC_DIR = f"{WORKSPACE_DIR}/src"
 
 
 def build_support_configmap(settings: Settings) -> dict:
@@ -80,7 +83,7 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
         config_path = "/etc/buildkit/buildkitd.toml"
         state_path = "/var/lib/buildkit"
     buildkit_volume_mounts = [
-        {"name": "workspace", "mountPath": "/workspace"},
+        {"name": "workspace", "mountPath": WORKSPACE_DIR},
         {"name": "scripts", "mountPath": "/scripts"},
         {
             "name": "scripts",
@@ -135,9 +138,9 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
                                 {"name": "BUILD_COMMAND", "value": app.build_command or ""},
                                 {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
                                 {"name": "BASE_IMAGE", "value": base_image},
-                                {"name": "SRC_DIR", "value": "/workspace/src"},
+                                {"name": "SRC_DIR", "value": SRC_DIR},
                                 # a pod-private emptyDir, not the shared /tmp
-                                {"name": "HOME", "value": "/workspace"},
+                                {"name": "HOME", "value": WORKSPACE_DIR},
                             ],
                             # clones and inspects untrusted repository content:
                             # Pod Security "restricted", whatever the build mode
@@ -147,7 +150,7 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
                                 "limits": {"cpu": "1", "memory": "1Gi"},
                             },
                             "volumeMounts": [
-                                {"name": "workspace", "mountPath": "/workspace"},
+                                {"name": "workspace", "mountPath": WORKSPACE_DIR},
                                 {"name": "scripts", "mountPath": "/scripts"},
                             ],
                         }
@@ -159,7 +162,7 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
                             "command": ["sh", "/scripts/build.sh"],
                             "env": [
                                 {"name": "IMAGE", "value": push_image},
-                                {"name": "SRC_DIR", "value": "/workspace/src"},
+                                {"name": "SRC_DIR", "value": SRC_DIR},
                                 {"name": "BUILDKITD_FLAGS", "value": buildkitd_flags},
                                 {
                                     "name": "REGISTRY_INSECURE",
