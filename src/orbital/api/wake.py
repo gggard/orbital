@@ -22,16 +22,14 @@ real, non-transient response comes back.
 
 import logging
 from datetime import UTC, datetime
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from .. import activity, analytics
 from ..config import Settings, get_settings
-from ..db import get_db, session_scope
+from ..db import DbSession, session_scope
 from ..models import App
 
 log = logging.getLogger(__name__)
@@ -98,7 +96,7 @@ INTERSTITIAL = """<!doctype html>
     response_class=Response,
     responses={200: {"description": "Recorded (always 200; empty body)", "content": {}}},
 )
-def activity_ping(app_id: str, request: Request, db: Annotated[Session, Depends(get_db)]):
+def activity_ping(app_id: str, request: Request, db: DbSession):
     app = db.get(App, app_id)
     if app is not None:
         activity.touch(app)

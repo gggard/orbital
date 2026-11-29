@@ -57,9 +57,21 @@ jobs:
           tar xzf kubeconform.tar.gz kubeconform && sudo install kubeconform /usr/local/bin/
           rm kubeconform kubeconform.tar.gz
 
+      # the runner's own PostgreSQL: server and pg_dump/pg_restore share a
+      # version; peer auth over the socket (no password)
+      - name: Start PostgreSQL
+        run: |
+          command -v pg_ctlcluster > /dev/null || sudo apt-get install -y -q postgresql
+          sudo systemctl start postgresql
+          for _ in $(seq 1 30); do pg_isready -q -h /var/run/postgresql && break; sleep 1; done
+          sudo -u postgres createuser --superuser "$USER"
+          pg_dump --version
+
       - name: Run tests
         env:
           ORBITAL_REQUIRE_CHART_TOOLS: "1"  # fail, don't skip, if helm/kubeconform are missing
+          ORBITAL_TEST_POSTGRES_URL: postgresql+psycopg:///postgres?host=/var/run/postgresql
+          ORBITAL_REQUIRE_POSTGRES: "1"  # fail, don't skip, the PostgreSQL tests
         run: make test
 
       - name: Report coverage

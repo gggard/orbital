@@ -32,9 +32,18 @@ env:
 
 jobs:
   cluster:
+    # sqlite: the default install (job name kept as "cluster"); postgres: an
+    # in-cluster PostgreSQL and 2 control-plane replicas (one reconciles)
+    name: cluster${{ matrix.database == 'postgres' && ' (postgres)' || '' }}
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'e2e')
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgres]
+    env:
+      DATABASE: ${{ matrix.database }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -65,12 +74,39 @@ jobs:
 
       - name: Install Orbital
         run: |
+          db_args=()
+          if [ "$DATABASE" = postgres ]; then
+            kubectl create namespace orbital-platform
+            kubectl apply -f e2e/postgres.yaml
+            kubectl -n orbital-platform rollout status deploy/orbital-postgres --timeout=5m
+            db_args=(--set database.url=postgresql+psycopg://postgres@orbital-postgres:5432/orbital
+                     --set controlPlane.replicas=2)
+          fi
           helm install orbital deploy/chart/orbital -n orbital-platform --create-namespace \
             -f e2e/minikube-values.yaml \
             --set apps.domain="$(minikube -p "$PROFILE" ip).nip.io" \
             --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
+            "${db_args[@]}" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+
+      # fail fast (with the replicas' logs) if no replica takes the
+      # reconciler lock, instead of every deploy waiting out its timeout
+      - name: A replica runs the reconciler
+        if: matrix.database == 'postgres'
+        run: |
+          for _ in $(seq 1 90); do
+            if kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
+                 --prefix --tail=-1 | grep "this replica now runs the reconciler"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "no replica took the reconciler lock within 3 minutes"
+          kubectl -n orbital-platform get pods -o wide
+          kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
+            --prefix --tail=200
+          exit 1
 
       - name: Install the CLI and test tools
         run: |
@@ -90,7 +126,41 @@ jobs:
           if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
             export ORBITAL_E2E_STATIC_BRANCH=main   # fork branches aren't in this repo
           fi
-          .venv/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider
+          extra=()
+          if [ "$DATABASE" = postgres ]; then
+            # stop at the first failure, so its output and the diagnostics
+            # show up long before the job's time limit
+            export ORBITAL_E2E_DEPLOY_TIMEOUT=8m
+            extra=(-x)
+          fi
+          .venv/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider "${extra[@]}"
+
+      # with 2 replicas, exactly one runs the reconciler; deleting its pod
+      # hands over to the other (orbital.leader)
+      - name: One reconciler at a time, and failover
+        if: matrix.database == 'postgres'
+        run: |
+          # (if, not &&: under bash -e a non-leader last in the list made the
+          # function fail, which ended the step silently)
+          leaders() {
+            for pod in $(kubectl -n orbital-platform get pod -l app.kubernetes.io/component=control-plane \
+                           --field-selector=status.phase=Running -o name); do
+              if kubectl -n orbital-platform logs "$pod" | grep -q "this replica now runs the reconciler"; then
+                echo "$pod"
+              fi
+            done
+          }
+          current=$(leaders)
+          echo "reconciler runs on: $current"
+          [ "$(echo "$current" | grep -c .)" = 1 ] || { echo "expected exactly one reconciler"; exit 1; }
+          kubectl -n orbital-platform delete "$current" --wait=true
+          for _ in $(seq 1 60); do
+            next=$(leaders | grep -v "^$current$" || true)
+            [ -n "$next" ] && break
+            sleep 2
+          done
+          echo "took over: ${next:-nobody}"
+          [ -n "$next" ] || { echo "no replica took over the reconciler"; exit 1; }
 
       - name: Diagnostics
         if: failure()
@@ -101,7 +171,8 @@ jobs:
             exit 0
           fi
           kubectl get pods,jobs,ingress,svc -A -o wide
-          kubectl -n orbital-platform logs deploy/orbital-control-plane --tail=300
+          kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
+            --prefix --tail=300
           for ns in streamlit-builds streamlit-apps; do
             for pod in $(kubectl -n "$ns" get pods -o name); do
               echo "::group::$ns $pod"

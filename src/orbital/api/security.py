@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
-from ..db import get_db
+from ..db import DbSession
 from ..models import ApiToken, App, ensure_aware
 
 
@@ -58,7 +58,7 @@ def _user_from_token(token: str, db: Session, settings: Settings) -> User:
 
 def get_current_user(
     request: Request,
-    db: Session = Depends(get_db),
+    db: DbSession,
     settings: Settings = Depends(get_settings),
 ) -> User:
     if not settings.ui_auth_enabled:

@@ -3,11 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from .. import logbuffer
 from ..config import Settings, get_settings
-from ..db import get_db
+from ..db import DbSession
 from ..k8s import metrics
 from ..models import App, AppState, Event, ScanResult
 from ..schemas import (
@@ -35,7 +34,7 @@ MAX_ACTIVITY_LIMIT = 100
 
 @router.get("/overview", response_model=AdminOverviewOut)
 def overview(
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
@@ -78,7 +77,7 @@ def overview(
 
 @router.get("/activity", response_model=list[EventOut])
 def list_activity(
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
     limit: int = DEFAULT_ACTIVITY_LIMIT,
 ):
@@ -93,7 +92,7 @@ def list_activity(
 
 @router.get("/scans", response_model=list[AdminScanOut])
 def scans(
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
 ):
     require_admin(user)
@@ -112,7 +111,7 @@ def scans(
 )
 def scan_vulnerabilities(
     scan_id: str,
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
 ):
     require_admin(user)

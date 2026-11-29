@@ -390,8 +390,15 @@ are `false`.
 ### Database
 
 - Default: SQLite on a PVC — fine for small teams, single replica.
-- Production: set `database.url` to PostgreSQL. Migration: the schema is
-  created automatically at startup; copy rows with any SQLite→Postgres tool.
+- Production: set `database.url` to PostgreSQL
+  (`postgresql+psycopg://user:password@host:5432/db`; images up to v0.2.0
+  lacked the psycopg driver, so PostgreSQL needs a later release). The schema is
+  created at startup; copy rows from SQLite with any SQLite→Postgres tool.
+- With PostgreSQL, `controlPlane.replicas` can be above 1 for API
+  availability. One replica at a time runs the reconciler (it holds a
+  PostgreSQL advisory lock; the others stand by and take over within a
+  reconcile interval if it goes away), so builds and state changes never
+  happen twice. Each replica still samples metrics for its own API.
 - Schema changes to existing tables (e.g. new columns added by a platform
   upgrade) are also applied automatically at startup — the control plane
   checks the live schema against the current model and backfills anything
@@ -508,9 +515,30 @@ file off the cluster. Off-cluster copies are what survive losing the volume.
 
 #### PostgreSQL
 
-Use the database's own tools - `pg_dump --format=custom` to back up,
-`pg_restore --clean` into a stopped platform (scale the control plane to 0)
-to restore. Keep the encryption key with the same care as above.
+Use the database's own tools; the control plane can keep serving while you
+back up. Run them wherever `pg_dump`/`pg_restore` (same major version as the
+server, or newer) can reach the database:
+
+```bash
+# back up: a consistent snapshot, while the platform serves
+pg_dump --format=custom --no-owner --no-privileges \
+  --file=orbital-$(date +%F).dump "postgresql://user@db.example.com/orbital"
+
+# restore: stop the control plane, restore, start it, then resync
+kubectl -n orbital-platform scale deploy/orbital-control-plane --replicas=0
+pg_restore --clean --if-exists --no-owner --no-privileges \
+  --dbname="postgresql://user@db.example.com/orbital" orbital-2026-11-29.dump
+kubectl -n orbital-platform scale deploy/orbital-control-plane --replicas=<your replicas>
+kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbital.backup resync
+```
+
+- A dump from an earlier release restores too: the control plane upgrades
+  the schema at startup, as on `helm upgrade`.
+- `resync` has the reconciler re-apply every deployed app from the restored
+  records (no rebuild; it also resyncs their secrets), so apps deleted since
+  the backup come back. A SQLite restore does this by itself; a restore made
+  outside the control plane needs the command.
+- Keep the encryption key with the same care as above.
 
 ## 4. Troubleshooting
 

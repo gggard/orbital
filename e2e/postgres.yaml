@@ -1,0 +1,38 @@
+# A throwaway PostgreSQL for the e2e cluster job's `postgres` variant
+# (.github/workflows/e2e.yml): no persistence, trust auth inside the cluster.
+# Not for production - use a managed or properly secured PostgreSQL there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orbital-postgres
+  namespace: orbital-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orbital-postgres}
+  template:
+    metadata:
+      labels: {app: orbital-postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_DB, value: orbital}
+            - {name: POSTGRES_HOST_AUTH_METHOD, value: trust}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "orbital"]
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orbital-postgres
+  namespace: orbital-platform
+spec:
+  selector: {app: orbital-postgres}
+  ports:
+    - port: 5432

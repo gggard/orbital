@@ -40,8 +40,17 @@ jobs:
       - name: Install dependencies
         run: make install
 
-      - name: Model-based reconciler test (large budget)
+      - name: Start PostgreSQL
+        run: |
+          command -v pg_ctlcluster > /dev/null || sudo apt-get install -y -q postgresql
+          sudo systemctl start postgresql
+          for _ in $(seq 1 30); do pg_isready -q -h /var/run/postgresql && break; sleep 1; done
+          sudo -u postgres createuser --superuser "$USER"
+
+      - name: Model-based reconciler test (large budget, SQLite and PostgreSQL)
         env:
+          ORBITAL_TEST_POSTGRES_URL: postgresql+psycopg:///postgres?host=/var/run/postgresql
+          ORBITAL_REQUIRE_POSTGRES: "1"
           ORBITAL_MODEL_EXAMPLES: ${{ inputs.examples || '1000' }}
           ORBITAL_MODEL_STEPS: ${{ inputs.steps || '100' }}
         run: .venv/bin/pytest tests/test_reconciler_model.py -p no:cacheprovider -q

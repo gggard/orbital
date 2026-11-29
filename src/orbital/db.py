@@ -1,7 +1,9 @@
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -25,13 +27,41 @@ def init_engine(database_url: str | None = None):
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     _engine = create_engine(url, connect_args=connect_args)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
-    from . import models
-
-    models.Base.metadata.create_all(_engine)
-    migrate(_engine, key=get_settings().secrets_encryption_key)
+    prepare_schema(_engine, key=get_settings().secrets_encryption_key)
     if restored:
         resync_after_restore(_engine)
     return _engine
+
+
+def prepare_schema(engine, *, key: str | None) -> None:
+    """Create missing tables and migrate, safely from several replicas at once."""
+    from . import models
+
+    with schema_lock(engine):
+        models.Base.metadata.create_all(engine)
+        migrate(engine, key=key)
+
+
+# arbitrary, fixed; distinct from orbital.leader.RECONCILER_LOCK_KEY
+SCHEMA_LOCK_KEY = 0x0B17A2
+
+
+@contextmanager
+def schema_lock(engine):
+    """Serialize startup schema work across control-plane replicas: on
+    PostgreSQL with several replicas, concurrent create_all/migrations race
+    (duplicate CREATE TYPE/TABLE) and crash all but one. A session-level
+    advisory lock on its own connection, so the schema work itself runs on
+    ordinary connections and commits normally. No-op on SQLite (one replica)."""
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": SCHEMA_LOCK_KEY})
+        try:
+            yield
+        finally:
+            conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": SCHEMA_LOCK_KEY})
 
 
 def migrate(engine, *, key: str | None) -> None:
@@ -229,6 +259,16 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_db() -> Iterator[Session]:
-    """FastAPI dependency."""
+    """FastAPI dependency. Always declare it with `scope="function"`: FastAPI's
+    default ("request") runs this commit *after* the response is sent, so a
+    client could get a 201 and its next request (on another connection or
+    replica) still not see the row - found by the PostgreSQL e2e job.
+    tests/test_api.py checks every route uses it that way."""
     with session_scope() as session:
         yield session
+
+
+# The one place routes get their session from. scope="function": commit
+# before the response is sent (see get_db). FastAPI added the parameter in
+# 0.120; static analyzers with older stubs don't know it yet.
+DbSession = Annotated[Session, Depends(get_db, scope="function")]  # NOSONAR

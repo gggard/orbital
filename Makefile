@@ -49,7 +49,7 @@ cli-install: install
 # tests/upgrade/make_fixture.py and docs/DEVELOPMENT.md "Releasing".
 db-fixture: $(VENV)/bin/python
 	@test -n "$(VERSION)" || (echo "usage: make db-fixture VERSION=vX.Y.Z [REF=HEAD]"; exit 2)
-	$(VENV)/bin/python tests/upgrade/make_fixture.py $(VERSION) $(REF)
+	$(VENV)/bin/python tests/upgrade/make_fixture.py $(VERSION) $(REF) --db $(or $(DB),sqlite)
 
 cli-test:
 	cd cli && ../$(VENV)/bin/pytest -q --cov=orbital_cli --cov-report=term-missing --cov-report=xml

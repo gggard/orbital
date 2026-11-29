@@ -365,7 +365,8 @@ check it, both built on the [backup and restore](ADMIN.md#backup-and-restore)
 procedure:
 
 - `tests/test_db_upgrade.py` (every CI run): restores a backup of each
-  earlier release (`tests/fixtures/db/<version>.db`) the documented way, then
+  earlier release, on SQLite (`tests/fixtures/db/<version>.db`) and on
+  PostgreSQL (`<version>.postgres.dump`), the documented way, then
   checks the schema matches a fresh install's table by table, every seeded
   row survives and is served by the API (secrets decrypt, the old API token
   authenticates), the platform keeps working on the old data, and a second
@@ -383,11 +384,30 @@ dependencies, starts its control plane, seeds it through its own API
 (`tests/upgrade/seed_release.py`) and backs it up while it serves.
 `tests/fixtures/db/encryption-key.txt` is the fixtures' test-only key.
 
+### PostgreSQL tests
+
+Tests that need PostgreSQL (`tests/test_leader.py`, the PostgreSQL cases of
+`tests/test_db_upgrade.py` and `tests/test_backup.py`) take a fresh database
+per test on the server `ORBITAL_TEST_POSTGRES_URL` points at, and use
+`pg_dump`/`pg_restore` from your `PATH`. They're skipped without it; CI runs
+them against a real PostgreSQL with `ORBITAL_REQUIRE_POSTGRES=1`.
+
+```bash
+docker run -d --name orbital-pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
+ORBITAL_TEST_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1/postgres make test
+```
+
 ## Releasing
 
-1. Build the release's upgrade fixture from the release commit and commit
-   it: `make db-fixture VERSION=vX.Y.Z REF=HEAD`. The release workflow
-   refuses a tag without `tests/fixtures/db/vX.Y.Z.{db,json}`.
+1. Build the release's upgrade fixtures from the release commit and commit
+   them, on both databases (the PostgreSQL one needs a server, as above):
+   ```bash
+   make db-fixture VERSION=vX.Y.Z REF=HEAD
+   ORBITAL_FIXTURE_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1/postgres \
+     make db-fixture VERSION=vX.Y.Z REF=HEAD DB=postgres
+   ```
+   The release workflow refuses a tag without
+   `tests/fixtures/db/vX.Y.Z.{db,json}` and `vX.Y.Z.postgres.{dump,json}`.
 2. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release
    workflow builds the images, the chart and the CLI, then the GitHub
    release with its changelog (from PR labels, see CONTRIBUTING.md).

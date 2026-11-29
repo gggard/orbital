@@ -472,3 +472,36 @@ def test_an_app_being_deleted_cannot_be_changed(client, method, path, body):
     assert "being deleted" in r.json()["detail"]
     app = client.get(f"/api/v1/apps/{app_id}").json()
     assert (app["state"], app["pending_action"]) == ("deleting", "delete")
+
+
+def test_every_route_commits_before_it_responds():
+    """get_db commits in its exit code. With FastAPI's default dependency
+    scope that runs after the response is sent: a client got 201 for a new
+    app and its next request, on another connection, a 404 (found by the
+    PostgreSQL e2e job). Every route must declare it with scope="function"."""
+    from fastapi.routing import APIRoute
+
+    from orbital.db import get_db
+    from orbital.main import app
+
+    def db_dependencies(dependant):
+        for sub in dependant.dependencies:
+            if sub.call is get_db:
+                yield sub
+            yield from db_dependencies(sub)
+
+    def api_routes(routes):
+        for route in routes:
+            if hasattr(route, "original_router"):  # an included router
+                yield from api_routes(route.original_router.routes)
+            elif isinstance(route, APIRoute):
+                yield route
+
+    checked, wrong = 0, []
+    for route in api_routes(app.routes):
+        for dep in db_dependencies(route.dependant):
+            checked += 1
+            if dep.scope != "function":
+                wrong.append(f"{sorted(route.methods)} {route.path}: scope={dep.scope!r}")
+    assert checked > 20, checked
+    assert not wrong, "\n".join(wrong)

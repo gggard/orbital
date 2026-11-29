@@ -6,6 +6,7 @@ restore"):
     python -m orbital.backup create - > orbital.db       # consistent online copy
     python -m orbital.backup verify orbital.db           # check a copy, offline
     python -m orbital.backup stage - < orbital.db        # restore on next start
+    python -m orbital.backup resync                      # after a pg_restore
 
 - `create` uses SQLite's online backup API: a consistent snapshot taken while
   the control plane keeps serving. A manifest (Orbital version, row counts,
@@ -18,7 +19,9 @@ restore"):
   (`apply_staged_restore`, called by db.init_engine) and keeps the previous
   database as `<db>.pre-restore-<timestamp>`, so a restore can be undone.
 
-PostgreSQL deployments use pg_dump / pg_restore instead (docs/ADMIN.md).
+PostgreSQL deployments use pg_dump / pg_restore instead (docs/ADMIN.md),
+then `resync`: a restore done outside the control plane doesn't trigger the
+re-apply that a staged SQLite restore does at startup.
 """
 
 from __future__ import annotations
@@ -291,7 +294,8 @@ def resync_after_restore(engine) -> int:
 
     with engine.begin() as conn:
         result = conn.execute(
-            text("UPDATE apps SET secrets_dirty = 1 WHERE current_image IS NOT NULL")
+            text("UPDATE apps SET secrets_dirty = :dirty WHERE current_image IS NOT NULL"),
+            {"dirty": True},  # a bound bool: PostgreSQL rejects 1 for a boolean
         )
     return result.rowcount
 
@@ -310,6 +314,20 @@ def _settings_db_path() -> Path:
             "(PostgreSQL: pg_dump), see docs/ADMIN.md"
         )
     return path
+
+
+def _resync() -> int:
+    from sqlalchemy import create_engine
+
+    from .config import get_settings
+
+    engine = create_engine(get_settings().database_url)
+    try:
+        queued = resync_after_restore(engine)
+    finally:
+        engine.dispose()
+    print(f"{queued} app(s) queued to be re-applied by the reconciler", file=sys.stderr)
+    return 0
 
 
 def _key_from_env() -> str | None:
@@ -340,7 +358,14 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None,
     p.add_argument("backup", help="backup file, or '-' for stdin")
     p = sub.add_parser("stage", help="verify a backup and restore it on the next start")
     p.add_argument("backup", help="backup file, or '-' for stdin")
+    sub.add_parser(
+        "resync",
+        help="after restoring the database outside the control plane (pg_restore): "
+        "re-apply every deployed app from the restored records",
+    )
     args = parser.parse_args(argv)
+    if args.command == "resync":
+        return _resync()
 
     try:
         with tempfile.TemporaryDirectory() as tmp:

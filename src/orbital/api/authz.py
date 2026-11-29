@@ -13,11 +13,10 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy.orm import Session
 
 from .. import activity, analytics
 from ..config import Settings, get_settings
-from ..db import get_db
+from ..db import DbSession
 from ..models import App
 
 log = logging.getLogger(__name__)
@@ -57,7 +56,7 @@ def check_session(auth_url: str, cookie: str) -> tuple[bool, str, list[str]]:
 def authz(
     app_id: str,
     request: Request,
-    db: Annotated[Session, Depends(get_db)],
+    db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
 ):
     app = db.get(App, app_id)
