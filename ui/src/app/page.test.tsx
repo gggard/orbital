@@ -24,6 +24,7 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     tags: [],
     state: "running",
     pending_action: "none",
+    restart_pending: false,
     error: null,
     current_build_id: null,
     latest_scan: null,
