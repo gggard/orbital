@@ -358,6 +358,32 @@ action. `make test` runs a small budget; the nightly workflow
 (`.github/workflows/nightly.yml`) a large one. A failure prints the shrunk
 sequence of steps: replay it as a regression test at the bottom of the file.
 
+## Concurrency tests
+
+The model test runs one thing at a time. `tests/test_concurrency.py` runs
+them at once, as production does: the API served by uvicorn in a thread (so
+sync endpoints run in its threadpool), the real `Reconciler` ticking every
+20 ms in another, a thread playing the cluster (finishing builds and
+rollouts), and bursts of requests released together by a barrier. On SQLite
+and PostgreSQL it checks that no request gets a 5xx and the control plane
+logs no error (`database is locked` shows up there), that concurrent
+deploys start exactly one build, that concurrent settings changes are all
+kept, and that a delete wins over anything requested at the same moment.
+
+The rules they hold the code to:
+
+- a reconciler step runs in its own short transaction and re-reads its app
+  under a row lock (`FOR UPDATE`); a request that changes an app loads it
+  with the same lock (`_managed` in `src/orbital/api/apps.py`), so the two
+  run one after the other and neither writes over the other with a stale
+  read;
+- on SQLite every transaction begins `IMMEDIATE` (`src/orbital/db.py`):
+  a deferred transaction that reads, then writes after another connection
+  wrote, fails at once with `database is locked`.
+
+`make test` runs 5 rounds per scenario, the nightly workflow 100
+(`ORBITAL_CONCURRENCY_ROUNDS`).
+
 ## Upgrade tests
 
 Every release's database must keep working after an upgrade. Two tiers

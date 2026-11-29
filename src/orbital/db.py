@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import Depends
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import get_settings
@@ -26,6 +26,8 @@ def init_engine(database_url: str | None = None):
     restored = path is not None and apply_staged_restore(path)
     connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
     _engine = create_engine(url, connect_args=connect_args)
+    if url.startswith("sqlite"):
+        _begin_immediate(_engine)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     prepare_schema(_engine, key=get_settings().secrets_encryption_key)
     if restored:
@@ -233,6 +235,24 @@ def _sqlite_rebuild_apps_table(engine, models) -> None:
         apps_table.create(conn)
         conn.execute(text(f"INSERT INTO apps ({insert_cols}) SELECT {select_cols} FROM apps_old"))
         conn.execute(text("DROP TABLE apps_old"))
+
+
+def _begin_immediate(engine) -> None:
+    """Every SQLite transaction takes the write lock when it begins. With the
+    driver's default deferred BEGIN, a transaction that reads and then writes
+    (most API requests, every reconciler step) fails at once with `database
+    is locked` when another connection wrote in between - no busy timeout
+    applies to that upgrade (tests/test_concurrency.py). SQLite runs a single
+    replica, and transactions here are short, so serializing them is cheap.
+    The recipe from SQLAlchemy's SQLite dialect docs."""
+
+    @event.listens_for(engine, "connect")
+    def _no_driver_begin(dbapi_connection, _record):
+        dbapi_connection.isolation_level = None  # SQLAlchemy emits BEGIN itself
+
+    @event.listens_for(engine, "begin")
+    def _begin(conn):
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def get_engine():

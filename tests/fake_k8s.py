@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import threading
 from types import SimpleNamespace
 
 from kubernetes import client as k8s
@@ -56,6 +57,8 @@ class FakeCluster:
         self.fail_after = 0  # ...once this many more have succeeded
         self.crashing: set[str] = set()  # app ids whose pods crash-loop
         self._api = k8s.ApiClient()
+        # the reconciler and a test's "cluster" thread may use it at once
+        self._lock = threading.RLock()
 
     # -- what orbital.k8s.client returns ---------------------------------------------
 
@@ -86,6 +89,10 @@ class FakeCluster:
             raise ApiException(status=500, reason="injected API error")
 
     def _call(self, op: str, kind: str, *args, **kwargs):
+        with self._lock:
+            return self._call_locked(op, kind, *args, **kwargs)
+
+    def _call_locked(self, op: str, kind: str, *args, **kwargs):
         self._maybe_fail()
         if op == "list":
             (namespace,) = args
@@ -152,9 +159,15 @@ class FakeCluster:
     # -- cluster-side outcomes, driven by the test -----------------------------------
 
     def jobs(self, namespace: str) -> list[tuple[str, dict]]:
-        return [(n, o) for (k, ns, n), o in self.objects.items() if k == "job" and ns == namespace]
+        with self._lock:
+            return [(n, o) for (k, ns, n), o in self.objects.items()
+                    if k == "job" and ns == namespace]  # fmt: skip
 
     def finish_job(self, namespace: str, name: str, *, ok: bool) -> None:
+        with self._lock:
+            self._finish_job(namespace, name, ok=ok)
+
+    def _finish_job(self, namespace: str, name: str, *, ok: bool) -> None:
         condition = {"type": "Complete" if ok else "Failed", "status": "True"}
         if not ok:
             condition["message"] = "BackoffLimitExceeded"
@@ -165,6 +178,10 @@ class FakeCluster:
 
     def finish_rollouts(self) -> None:
         """Every Deployment scaled up becomes ready (unless its pods crash)."""
+        with self._lock:
+            self._finish_rollouts()
+
+    def _finish_rollouts(self) -> None:
         for (kind, _, _), obj in self.objects.items():
             app_id = obj["metadata"].get("labels", {}).get(APP_ID_LABEL)
             if kind == "deployment" and app_id not in self.crashing:
@@ -172,6 +189,10 @@ class FakeCluster:
                 obj["status"] = {"readyReplicas": ready, "updatedReplicas": ready}
 
     def objects_of(self, app_id: str) -> list[tuple[str, str, str]]:
+        with self._lock:
+            return self._objects_of(app_id)
+
+    def _objects_of(self, app_id: str) -> list[tuple[str, str, str]]:
         return [
             key
             for key, obj in self.objects.items()

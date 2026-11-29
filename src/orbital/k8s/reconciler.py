@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 from kubernetes.client import ApiException, V1Job, V1Service
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 
 from .. import activity, db
@@ -190,27 +191,25 @@ class Reconciler:
     # -- reconcile ---------------------------------------------------------
 
     def tick(self):
+        """One short transaction per app, each re-reading its app under a row
+        lock. The tick used to load every app up front and commit once at the
+        end, writing decisions made on a snapshot that could be seconds old:
+        a delete committed mid-tick was overwritten (PostgreSQL) or failed the
+        tick with `database is locked` (SQLite) - tests/test_concurrency.py."""
         with session_scope() as session:
-            apps = session.scalars(select(App)).all()
-            for app in apps:
-                try:
-                    # a savepoint per app: a step that fails halfway rolls back
-                    # its own writes (e.g. a Build whose Job couldn't be created)
-                    # and nothing else
-                    with session.begin_nested():
-                        self.step(session, app)
-                except Exception as e:
-                    log.exception("reconcile failed for app %s (%s)", app.slug, app.id)
-                    # surface it instead of silently leaving the app's state
-                    # (and updated_at) frozen with no visible explanation.
-                    # str(e), not repr(e): ApiException overrides __str__ with the
-                    # HTTP status/reason/body but not __repr__, which would otherwise
-                    # collapse to a useless "ApiException()".
-                    detail = str(e).strip() or repr(e)
-                    app.error = f"{_RECONCILER_ERROR_PREFIX} {type(e).__name__}: {detail}"
-                else:
-                    if app.error and app.error.startswith(_RECONCILER_ERROR_PREFIX):
-                        app.error = None
+            app_ids = session.scalars(select(App.id).order_by(App.created_at, App.id)).all()
+        apps: list[App] = []
+        for app_id in app_ids:
+            with session_scope() as session:
+                # FOR UPDATE: an API change to this app waits for this step,
+                # and this step sees any change committed before it
+                app = session.get(App, app_id, with_for_update=True)
+                if app is None:  # deleted since the list was read
+                    continue
+                self._reconcile(session, app)
+                session.flush()
+                if sa_inspect(app).persistent:  # not deleted by its step
+                    apps.append(app)
         # after the steps are committed: a failure here used to roll back the
         # whole tick, orphaning build Jobs it had already created (found by
         # tests/test_reconciler_model.py)
@@ -219,6 +218,25 @@ class Reconciler:
             self._gc_orphaned_resources(apps)
         except Exception:
             log.exception("metrics sampling / orphan sweep failed; retrying next tick")
+
+    def _reconcile(self, session, app: App) -> None:
+        try:
+            # a savepoint: a step that fails halfway rolls back its own
+            # writes (e.g. a Build whose Job couldn't be created) and nothing else
+            with session.begin_nested():
+                self.step(session, app)
+        except Exception as e:
+            log.exception("reconcile failed for app %s (%s)", app.slug, app.id)
+            # surface it instead of silently leaving the app's state
+            # (and updated_at) frozen with no visible explanation.
+            # str(e), not repr(e): ApiException overrides __str__ with the
+            # HTTP status/reason/body but not __repr__, which would otherwise
+            # collapse to a useless "ApiException()".
+            detail = str(e).strip() or repr(e)
+            app.error = f"{_RECONCILER_ERROR_PREFIX} {type(e).__name__}: {detail}"
+        else:
+            if app.error and app.error.startswith(_RECONCILER_ERROR_PREFIX):
+                app.error = None
 
     def _sample_metrics(self, apps: list[App]):
         now = time.time()
