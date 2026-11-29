@@ -86,7 +86,7 @@ VALUE_SETS = {
     "no-network-policies": ["--set", "networkPolicy.enabled=false"],
     "no-console": ["--set", "console.enabled=false"],
     "external-database": [
-        "--set", "database.url=postgresql://orbital:pw@db/orbital",
+        "--set", "database.url=postgresql://orbital@db/orbital",
         "--set", "controlPlane.replicas=2",
     ],
     "path-routing": ["--set", "apps.routing=path"],
