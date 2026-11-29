@@ -84,6 +84,7 @@ spec:
           securityContext:
             {{- if $.Values.builds.rootless }}
             seccompProfile: {type: Unconfined}
+            runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
             {{- else }}
@@ -180,6 +181,7 @@ spec:
           securityContext:
             {{- if .Values.builds.rootless }}
             seccompProfile: {type: Unconfined}
+            runAsNonRoot: true
             runAsUser: 1000
             runAsGroup: 1000
             {{- else }}

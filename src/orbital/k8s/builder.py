@@ -36,6 +36,16 @@ def build_support_configmap(settings: Settings) -> dict:
     }
 
 
+_FETCH_SECURITY = {
+    "runAsNonRoot": True,
+    "runAsUser": 1000,
+    "runAsGroup": 1000,
+    "allowPrivilegeEscalation": False,
+    "capabilities": {"drop": ["ALL"]},
+    "seccompProfile": {"type": "RuntimeDefault"},
+}
+
+
 def build_job(app: App, build: Build, settings: Settings) -> dict:
     push_image = settings.app_image(app.id, build.id, pull=False)
     if app.app_type == AppType.static:
@@ -50,8 +60,13 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
     }
     if settings.buildkit_rootless:
         pod_annotations = {"container.apparmor.security.beta.kubernetes.io/buildkit": "unconfined"}
+        # rootless BuildKit's documented requirements (seccomp and AppArmor
+        # unconfined, setuid newuidmap -> privilege escalation): the only
+        # deviations from Pod Security "restricted" in the build pod, pinned
+        # by tests/test_manifest_policy.py
         buildkit_security = {
             "seccompProfile": {"type": "Unconfined"},
+            "runAsNonRoot": True,
             "runAsUser": 1000,
             "runAsGroup": 1000,
         }
@@ -121,7 +136,15 @@ def build_job(app: App, build: Build, settings: Settings) -> dict:
                                 {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
                                 {"name": "BASE_IMAGE", "value": base_image},
                                 {"name": "SRC_DIR", "value": "/workspace/src"},
+                                {"name": "HOME", "value": "/tmp"},
                             ],
+                            # clones and inspects untrusted repository content:
+                            # Pod Security "restricted", whatever the build mode
+                            "securityContext": _FETCH_SECURITY,
+                            "resources": {
+                                "requests": {"cpu": "100m", "memory": "128Mi"},
+                                "limits": {"cpu": "1", "memory": "1Gi"},
+                            },
                             "volumeMounts": [
                                 {"name": "workspace", "mountPath": "/workspace"},
                                 {"name": "scripts", "mountPath": "/scripts"},

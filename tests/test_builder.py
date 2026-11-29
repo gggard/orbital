@@ -67,6 +67,7 @@ def test_build_job_buildkit_rootless_vs_privileged():
     privileged_ctx = privileged["spec"]["template"]["spec"]["containers"][0]["securityContext"]
     assert rootless_ctx == {
         "seccompProfile": {"type": "Unconfined"},
+        "runAsNonRoot": True,
         "runAsUser": 1000,
         "runAsGroup": 1000,
     }

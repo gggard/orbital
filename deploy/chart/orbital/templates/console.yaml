@@ -20,10 +20,21 @@ spec:
       # the console only ever talks to the control plane over HTTP - it
       # never touches the Kubernetes API, so it doesn't need a token mounted
       automountServiceAccountToken: false
+      # Pod Security "restricted" (tests/test_chart.py). The image's `node`
+      # user is uid 1000, set numerically: runAsNonRoot can't verify a named
+      # image user
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: console
-          image: "{{ .Values.image.console.repository }}:{{ .Values.image.console.tag }}"
+          image: "{{ .Values.image.console.repository }}:{{ .Values.image.console.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.console.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
           ports:
             - containerPort: 3000
           env:
