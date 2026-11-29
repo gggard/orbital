@@ -24,6 +24,12 @@ setup-minikube:
 setup-auth:
 	bash deploy/auth/setup-auth.sh
 
+# Console API types: snapshot the control plane's OpenAPI schema into the UI
+# and regenerate the TypeScript types from it (see src/orbital/openapi.py)
+api-types: $(VENV)/bin/python
+	$(VENV)/bin/python -m orbital.openapi
+	cd ui && npm run api-types
+
 ui-install:
 	cd ui && npm install
 
@@ -82,4 +88,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc api-types cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images

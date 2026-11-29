@@ -24,6 +24,7 @@ from ..schemas import (
     RestartInfo,
     ScanOut,
     SecretsIn,
+    TagsOut,
     VulnerabilityOut,
 )
 from .security import (
@@ -203,7 +204,7 @@ def list_apps(
     return [to_app_out(a, settings) for a in apps if can_see(user, a)]
 
 
-@router.get("/tags")
+@router.get("/tags", response_model=TagsOut)
 def list_tags(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_current_user)],

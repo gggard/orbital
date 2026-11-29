@@ -33,6 +33,7 @@ make typecheck    # control plane (mypy)
 make cli-install cli-test cli-lint cli-typecheck   # CLI, if you touched cli/ or the API
 make e2e-local     # end-to-end: real CLI binary vs. a real control plane
 make access-doc    # if you added/changed an endpoint's access in src/orbital/access.py
+make api-types     # if you changed the API: regenerate the console's types
 cd ui && npm run build   # console (Next.js build)
 cd ui && npm run lint    # console (eslint)
 ```
