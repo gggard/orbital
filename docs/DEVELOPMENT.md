@@ -239,6 +239,12 @@ twice: with random path ids, and with ids of seeded rows (an app with a build
 and a scan, and a token) so the handlers behind the lookups get exercised.
 Kubernetes and the viewer-auth proxy are stubbed.
 
+A third tier turns **authentication on** and fuzzes every operation as an
+authenticated creator of *another* team, aimed at a team's app, builds, scans
+and tokens. A custom check fails the run if that caller ever gets a 2xx on the
+other team's resources or on an admin endpoint, whatever the parameters, body
+or method.
+
 It runs as part of `make test` with 25 examples per operation. For a deeper
 search before touching API code, raise the budget:
 
@@ -250,3 +256,13 @@ A failure prints a `curl` command that reproduces it against the test app.
 Checks deliberately left out (undocumented 4xx status codes, schema-valid
 requests rejected by business rules, Starlette's `Allow` header on 405s) are
 listed with their reasons at the top of the file.
+
+## Authorization matrix
+
+`tests/test_authz_matrix.py` calls every API operation as six kinds of caller
+(anonymous, a token whose groups map to no role, admin, owner, read-only
+viewer, and an outsider from another team) through real personal API tokens,
+and checks each gets the outcome its role implies (401, 403, 404 for apps it
+can't see, or access). Every operation must be classified in its `MATRIX`
+(or `PUBLIC`) table: **adding an endpoint fails the test until you classify
+it**, which is the moment to decide who may call it.
