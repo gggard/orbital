@@ -132,3 +132,18 @@ def test_cronjob_and_job_pods_are_found():
     bad = _mutate("spec.hostNetwork", True)["spec"]["template"]
     assert violations(job, RESTRICTED) == [] and violations(cron, RESTRICTED) == []
     assert violations({"kind": "Job", "spec": {"template": bad}}, BASELINE)
+
+
+def test_apparmor_annotation_prefix_matches_exactly():
+    """Only "<prefix>/<container>" keys are AppArmor annotations; a key that
+    merely contains the prefix string is not."""
+    lookalike = _mutate(
+        "metadata.annotations",
+        {"example.com/container.apparmor.security.beta.kubernetes.io/app": "unconfined"},
+    )
+    assert violations(lookalike, BASELINE) == []
+    allowed = _mutate(
+        "metadata.annotations",
+        {"container.apparmor.security.beta.kubernetes.io/app": "localhost/custom"},
+    )
+    assert violations(allowed, BASELINE) == []

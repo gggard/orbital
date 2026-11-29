@@ -31,6 +31,7 @@ _SAFE_SYSCTLS = {
     "net.ipv4.tcp_keepalive_time", "net.ipv4.tcp_fin_timeout",
     "net.ipv4.tcp_keepalive_intvl", "net.ipv4.tcp_keepalive_probes",
 }  # fmt: skip
+_APPARMOR_ANNOTATION_PREFIX = "container.apparmor.security.beta.kubernetes.io"
 _SELINUX_TYPES = {"", "container_t", "container_init_t", "container_kvm_t", "container_engine_t"}
 # restricted: allowed volume types
 _RESTRICTED_VOLUMES = {
@@ -92,9 +93,11 @@ def _baseline(pod: dict[str, Any], annotations: dict[str, str]) -> list[str]:
         if sysctl.get("name") not in _SAFE_SYSCTLS:
             out.append(f"pod: sysctl {sysctl.get('name')} is not in the safe set")
     for key, value in annotations.items():
-        if key.startswith("container.apparmor.security.beta.kubernetes.io/") and not (
-            value in ("runtime/default",) or value.startswith("localhost/")
-        ):
+        # per-container AppArmor annotations: "<prefix>/<container name>"
+        prefix, _, container = key.partition("/")
+        if prefix != _APPARMOR_ANNOTATION_PREFIX or not container:
+            continue
+        if value != "runtime/default" and not value.startswith("localhost/"):
             out.append(f"annotation {key}: AppArmor profile {value!r} is not allowed")
 
     for where, c in containers(pod):
