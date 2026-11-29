@@ -126,7 +126,14 @@ jobs:
           if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
             export ORBITAL_E2E_STATIC_BRANCH=main   # fork branches aren't in this repo
           fi
-          .venv/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider
+          extra=()
+          if [ "$DATABASE" = postgres ]; then
+            # stop at the first failure, so its output and the diagnostics
+            # show up long before the job's time limit
+            export ORBITAL_E2E_DEPLOY_TIMEOUT=8m
+            extra=(-x)
+          fi
+          .venv/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider "${extra[@]}"
 
       # with 2 replicas, exactly one runs the reconciler; deleting its pod
       # hands over to the other (orbital.leader)

@@ -93,7 +93,7 @@ class ReconcilerMachine(RuleBasedStateMachine):
         from orbital.k8s.reconciler import Reconciler
         from orbital.main import app as api
 
-        url = f"sqlite:///{CURRENT['tmp'].mktemp('model')}/orbital.db"
+        url = CURRENT["new_database"]()
         os.environ["ORBITAL_DATABASE_URL"] = url
         get_settings.cache_clear()
         db.init_engine(url)
@@ -320,7 +320,7 @@ def model_env(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(reconciler, "scan_log", lambda *a, **k: "")
     monkeypatch.setattr(reconciler, "_GC_INTERVAL_SECONDS", -1)  # sweep every tick
     monkeypatch.setattr(reconciler.Reconciler, "_sample_metrics", lambda self, apps: None)
-    CURRENT["tmp"] = tmp_path_factory
+    CURRENT["new_database"] = lambda: f"sqlite:///{tmp_path_factory.mktemp('model')}/orbital.db"
     CURRENT["transitions"] = []
 
     from sqlalchemy import event
@@ -339,7 +339,16 @@ def model_env(tmp_path_factory, monkeypatch):
     get_settings.cache_clear()
 
 
-def test_reconciler_state_machine(model_env):
+@pytest.fixture(params=["sqlite", "postgres"])
+def backend(request, model_env):
+    """The state machine runs on both databases (PostgreSQL: a fresh one per
+    example, on the ORBITAL_TEST_POSTGRES_URL server)."""
+    if request.param == "postgres":
+        CURRENT["new_database"] = request.getfixturevalue("postgres_databases")
+    return request.param
+
+
+def test_reconciler_state_machine(backend):
     run_state_machine_as_test(
         ReconcilerMachine,
         settings=settings(
