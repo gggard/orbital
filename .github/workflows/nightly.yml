@@ -1,0 +1,47 @@
+name: Nightly
+
+# Long-running randomized tests, with budgets too large for every PR:
+# the model-based reconciler test (tests/test_reconciler_model.py) explores
+# far more interleavings of user actions, cluster outcomes and ticks than
+# `make test` does. A failure prints the shrunk failing sequence; add it as a
+# regression test next to the others in that file when you fix it.
+
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      examples:
+        description: "State machine runs"
+        default: "1000"
+      steps:
+        description: "Steps per run"
+        default: "100"
+
+permissions:
+  contents: read
+
+jobs:
+  reconciler-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Model-based reconciler test (large budget)
+        env:
+          ORBITAL_MODEL_EXAMPLES: ${{ inputs.examples || '1000' }}
+          ORBITAL_MODEL_STEPS: ${{ inputs.steps || '100' }}
+        run: .venv/bin/pytest tests/test_reconciler_model.py -p no:cacheprovider -q
