@@ -12,10 +12,11 @@ from typing import cast
 from kubernetes.client import ApiException, V1Job, V1Service
 from sqlalchemy import select
 
-from .. import activity
+from .. import activity, db
 from ..config import get_settings
 from ..db import session_scope
 from ..gitutil import GitError, resolve_branch_head
+from ..leader import LeaderLock
 from ..models import (
     RESTARTABLE_STATES,
     App,
@@ -112,6 +113,7 @@ class Reconciler:
         self._thread: threading.Thread | None = None
         self._last_sample = 0.0
         self._last_gc = 0.0
+        self._leader: LeaderLock | None = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -124,15 +126,34 @@ class Reconciler:
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=10)
+        if self._leader is not None:
+            self._leader.release()
 
     def _run(self):
         log.info("reconciler started (interval=%ss)", self.settings.reconcile_interval)
+        # with several replicas (PostgreSQL), only the lock holder reconciles
+        # (orbital.leader); the others keep sampling metrics for their API
+        self._leader = LeaderLock(db.get_engine())
+        standby_logged = False
         while not self._stop.is_set():
             try:
-                self.tick()
+                if self._leader.acquire():
+                    standby_logged = False
+                    self.tick()
+                else:
+                    if not standby_logged:
+                        log.info("another replica runs the reconciler; standing by")
+                        standby_logged = True
+                    self.sample_only()
             except Exception:
                 log.exception("reconcile tick failed")
             self._stop.wait(self.settings.reconcile_interval)
+
+    def sample_only(self):
+        """A standby replica's tick: no changes, just this replica's metrics
+        (served by its own API, see docs/ADMIN.md)."""
+        with session_scope() as session:
+            self._sample_metrics(session.scalars(select(App)).all())
 
     def ensure_setup(self):
         client.ensure_namespace(self.settings.apps_namespace)

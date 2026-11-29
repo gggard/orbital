@@ -264,3 +264,70 @@ def test_plaintext_secrets_from_v0_1_are_encrypted_at_startup(tmp_path, monkeypa
         stored = dict(conn.execute(text("SELECT id, secrets_toml FROM apps")).all())
     assert Fernet(KEY).decrypt(stored["p1"].encode()).decode() == SECRETS
     assert stored["p2"] == "gAAAA-not-ours-not-toml ==="  # left for the operator
+
+
+# -- PostgreSQL: the documented pg_dump / pg_restore / resync procedure ----------------
+
+
+def _pg_tool(name: str) -> str:
+    import os
+    import shutil
+
+    exe = os.environ.get(f"{name.upper()}_BIN") or shutil.which(name)
+    if not exe:
+        if os.environ.get("ORBITAL_REQUIRE_POSTGRES") == "1":
+            pytest.fail(f"{name} is required (ORBITAL_REQUIRE_POSTGRES=1)")
+        pytest.skip(f"{name} not installed")
+    return exe
+
+
+def test_postgres_backup_and_restore_round_trip(postgres_url, tmp_path, monkeypatch):
+    """docs/ADMIN.md, Backup and restore > PostgreSQL: pg_dump while serving,
+    pg_restore over a changed database, then resync: the backed-up state is
+    back and every deployed app is queued to be re-applied."""
+    import subprocess
+
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    from orbital import db
+    from orbital.models import App
+
+    libpq = make_url(postgres_url).set(drivername="postgresql").render_as_string(False)
+    monkeypatch.setenv("ORBITAL_DATABASE_URL", postgres_url)
+    monkeypatch.setenv("ORBITAL_SECRETS_ENCRYPTION_KEY", KEY)
+    get_settings.cache_clear()
+    db.init_engine(postgres_url)
+    with db.session_scope() as s:
+        s.add(App(id="p1", slug="kept", repo_url="https://x/y", current_image="img:1",
+                  secrets_toml=Fernet(KEY).encrypt(SECRETS.encode()).decode()))  # fmt: skip
+        s.add(App(id="p2", slug="never-deployed", repo_url="https://x/z"))
+
+    dump = tmp_path / "orbital.dump"
+    subprocess.run([_pg_tool("pg_dump"), "--format=custom", "--no-owner", "--no-privileges",
+                    f"--file={dump}", libpq], check=True)  # fmt: skip
+    with db.session_scope() as s:  # changes after the backup...
+        s.delete(s.get(App, "p1"))
+        s.add(App(id="p3", slug="created-later", repo_url="https://x/w"))
+    db.get_engine().dispose()
+
+    subprocess.run([_pg_tool("pg_restore"), "--clean", "--if-exists", "--no-owner",
+                    "--no-privileges", f"--dbname={libpq}", str(dump)], check=True)  # fmt: skip
+    db.init_engine(postgres_url)
+    assert backup.main(["resync"]) == 0
+
+    engine = create_engine(postgres_url)
+    with engine.connect() as conn:
+        rows = dict(conn.execute(text("SELECT slug, secrets_dirty FROM apps")).all())
+        secret = conn.execute(text("SELECT secrets_toml FROM apps WHERE id = 'p1'")).scalar()
+    engine.dispose()
+    assert rows == {"kept": True, "never-deployed": False}  # ...are undone
+    assert Fernet(KEY).decrypt(secret.encode()).decode() == SECRETS
+
+
+def test_sqlite_only_commands_point_postgres_users_to_pg_dump(monkeypatch, capsys):
+    monkeypatch.setenv("ORBITAL_DATABASE_URL", "postgresql+psycopg://db/orbital")
+    get_settings.cache_clear()
+    for command in (["create", "-"], ["stage", "-"]):
+        assert backup.main(command, stdin=io.BytesIO(b""), stdout=io.BytesIO()) == 1
+        assert "pg_dump" in capsys.readouterr().err

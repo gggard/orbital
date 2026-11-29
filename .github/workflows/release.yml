@@ -45,9 +45,10 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          for f in "tests/fixtures/db/v$VERSION.db" "tests/fixtures/db/v$VERSION.json"; do
+          for f in "tests/fixtures/db/v$VERSION.db" "tests/fixtures/db/v$VERSION.json" \
+                   "tests/fixtures/db/v$VERSION.postgres.dump" "tests/fixtures/db/v$VERSION.postgres.json"; do
             if [ ! -f "$f" ]; then
-              echo "::error::$f is missing: run 'make db-fixture VERSION=v$VERSION REF=HEAD' on the release commit and commit it (docs/DEVELOPMENT.md, Releasing)"
+              echo "::error::$f is missing: build the release's fixtures on the release commit and commit them (docs/DEVELOPMENT.md, Releasing)"
               exit 1
             fi
           done
