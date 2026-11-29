@@ -150,10 +150,10 @@ jobs:
         run: |
           # that release's e2e values, with its published image instead of a local build
           git show "v$UPGRADE_FROM:e2e/minikube-values.yaml" > previous-values.yaml
-          helm install orbital oci://ghcr.io/${{ github.repository }}/charts/orbital \
+          helm install orbital "oci://ghcr.io/$GITHUB_REPOSITORY/charts/orbital" \
             --version "$UPGRADE_FROM" -n orbital-platform --create-namespace \
             -f previous-values.yaml \
-            --set image.controlPlane.repository=ghcr.io/${{ github.repository }}/control-plane \
+            --set image.controlPlane.repository="ghcr.io/$GITHUB_REPOSITORY/control-plane" \
             --set image.controlPlane.tag="$UPGRADE_FROM" \
             --set image.controlPlane.pullPolicy=IfNotPresent \
             --set apps.domain="$(minikube -p "$PROFILE" ip).nip.io" \
@@ -162,6 +162,8 @@ jobs:
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
 
       - name: Install the previous and current CLIs
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           python3 -m venv .venv-previous
           .venv-previous/bin/pip install --quiet "orbital-client==$UPGRADE_FROM"
@@ -181,7 +183,7 @@ jobs:
             echo "ORBITAL_E2E_UPGRADE_PROBE=$PROBE_LOG"
             echo "ORBITAL_E2E_STATIC_BRANCH=${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
           } >> "$GITHUB_ENV"
-          if [ "${{ github.event.pull_request.head.repo.full_name || github.repository }}" != "$GITHUB_REPOSITORY" ]; then
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
             echo "ORBITAL_E2E_STATIC_BRANCH=main" >> "$GITHUB_ENV"  # fork branches aren't in this repo
           fi
 
