@@ -415,3 +415,26 @@ def test_a_step_that_fails_halfway_rolls_back_only_its_own_writes(model_env):
     assert apps[second].state.value == "building"
     assert [b.app_id for b in builds] == [second]
     m.teardown()
+
+
+def test_deleting_an_app_whose_builds_were_scanned(backend):
+    """Scan results reference the build they scanned: deleting the app used
+    to violate that foreign key on PostgreSQL (the cascade deleted builds
+    first) and the app stayed deleting forever. Found by the e2e cluster job
+    on PostgreSQL; SQLite doesn't enforce foreign keys."""
+    m = _replay()
+    app = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    m.tick()  # build started
+    m.build_finishes(pick=0, ok=True)
+    m.tick()  # deploying
+    m.rollouts_become_ready()
+    m.tick()  # running, scan started
+    m.scan_finishes(pick=0, ok=True)
+    m.tick()  # scan recorded
+    apps, _ = m.rows()
+    assert apps[app].last_scan_id, "the app has a scan of its build"
+    m.delete(app)
+    m.tick()
+    m.check_all()
+    assert m.rows()[0] == {}, f"still there: {m.rows()[0]}"
+    m.teardown()
