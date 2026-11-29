@@ -140,10 +140,14 @@ jobs:
       - name: One reconciler at a time, and failover
         if: matrix.database == 'postgres'
         run: |
+          # (if, not &&: under bash -e a non-leader last in the list made the
+          # function fail, which ended the step silently)
           leaders() {
             for pod in $(kubectl -n orbital-platform get pod -l app.kubernetes.io/component=control-plane \
                            --field-selector=status.phase=Running -o name); do
-              kubectl -n orbital-platform logs "$pod" | grep -q "this replica now runs the reconciler" && echo "$pod"
+              if kubectl -n orbital-platform logs "$pod" | grep -q "this replica now runs the reconciler"; then
+                echo "$pod"
+              fi
             done
           }
           current=$(leaders)
