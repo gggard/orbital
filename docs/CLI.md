@@ -213,6 +213,12 @@ The CLI is designed so an agent can drive it without scraping text:
 - `apply --dry-run -o json` describes what *would* change, so an agent
   can propose a change and get it reviewed before applying it.
 
+- `--wait` survives the control plane being briefly unreachable (a
+  restart, an upgrade, a failover): it reports the outage on stderr and keeps
+  polling until its `--timeout`, since the operation goes on server-side.
+  Only if the control plane is still unreachable at the deadline does it exit
+  7, saying so.
+
 Example agent loop:
 
 ```bash

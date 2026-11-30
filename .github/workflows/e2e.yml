@@ -117,9 +117,17 @@ jobs:
         env:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
-          kubectl -n orbital-platform port-forward svc/orbital-control-plane 8000:8000 > /tmp/pf.log 2>&1 &
+          # in a loop: the failure-injection tests restart the control plane,
+          # and a port-forward dies with the pod it was forwarding to
+          (while true; do
+             kubectl -n orbital-platform port-forward svc/orbital-control-plane 8000:8000 >> /tmp/pf.log 2>&1
+             sleep 1
+           done) &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8000/healthz > /dev/null && break; sleep 1; done
           export ORBITAL_E2E_URL=http://127.0.0.1:8000
+          # e2e/test_cluster_failures.py: kubectl is pointed at this cluster
+          export ORBITAL_E2E_FAULTS=1
+          export ORBITAL_E2E_RECONNECT="pkill -f 'port-forward svc/orbital-control-plane' || true"
           export ORBITAL_E2E_INGRESS="http://$(minikube -p "$PROFILE" ip)"
           # deploy this commit's e2e/fixtures/static-site as the static site
           export ORBITAL_E2E_STATIC_BRANCH="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
@@ -133,7 +141,8 @@ jobs:
             export ORBITAL_E2E_DEPLOY_TIMEOUT=8m
             extra=(-x)
           fi
-          .venv/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider "${extra[@]}"
+          .venv/bin/pytest e2e/test_cli_cluster.py e2e/test_cluster_failures.py -v \
+            -p no:cacheprovider "${extra[@]}"
 
       # with 2 replicas, exactly one runs the reconciler; deleting its pod
       # hands over to the other (orbital.leader)

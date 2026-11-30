@@ -87,10 +87,8 @@ def builds_logs(
     poller = waiting.Poller(timeout, f"build {build} to finish", maximum=2.0)
     while True:
         follower.update(build)
-        phase = next(
-            (b["phase"] for b in s.client.get(f"/apps/{target['id']}/builds") if b["id"] == build),
-            None,
-        )
+        builds = poller.get(s.client, f"/apps/{target['id']}/builds")
+        phase = next((b["phase"] for b in builds if b["id"] == build), None)
         if phase not in ("pending", "running"):
             follower.update(build)  # flush the final lines
             if phase == "failed":
