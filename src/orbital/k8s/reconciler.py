@@ -200,7 +200,7 @@ class Reconciler:
             app_ids = session.scalars(select(App.id).order_by(App.created_at, App.id)).all()
         apps: list[App] = []
         for app_id in app_ids:
-            with session_scope() as session:
+            with session_scope(write=True) as session:
                 # FOR UPDATE: an API change to this app waits for this step,
                 # and this step sees any change committed before it
                 app = session.get(App, app_id, with_for_update=True)

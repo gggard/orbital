@@ -1,6 +1,6 @@
 [project]
 name = "orbital"
-version = "0.3.0"
+version = "0.3.1"
 description = "Self-hosted Streamlit hosting platform on Kubernetes"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"

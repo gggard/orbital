@@ -68,6 +68,10 @@ And by habit:
   (PostgreSQL only), one holds a PostgreSQL advisory lock (`leader.py`).
   Keep side effects inside `Reconciler.tick()`/`step()`, where each app's
   step runs in its own savepoint.
+- **Sessions that write say so.** Outside a route, use
+  `session_scope(write=True)` for a transaction that writes: on SQLite it
+  takes the write lock up front. Reads stay deferred so they never wait
+  behind a reconciler step (docs/DEVELOPMENT.md, "Concurrency tests").
 - **Deleting rows:** SQLite doesn't enforce foreign keys, but PostgreSQL
   does. Test delete paths on PostgreSQL too.
 - **PR labels:** give every PR exactly one of `bug`, `enhancement` or

@@ -134,7 +134,7 @@ async def hibernation_middleware(request: Request, call_next):
     if slug is None:
         return await call_next(request)
 
-    with session_scope() as session:
+    with session_scope(write=True) as session:  # records the wake request
         app = session.scalar(select(App).where(App.slug == slug))
         if app is None:
             app_slug = None

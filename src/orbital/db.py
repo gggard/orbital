@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,10 +13,14 @@ log = logging.getLogger(__name__)
 
 _engine = None
 _SessionLocal: sessionmaker | None = None
+_WriteSessionLocal: sessionmaker | None = None
+# requests that only read: their session's transaction never takes SQLite's
+# write lock up front (see _begin_immediate)
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def init_engine(database_url: str | None = None):
-    global _engine, _SessionLocal
+    global _engine, _SessionLocal, _WriteSessionLocal
     url = database_url or get_settings().database_url
     from .backup import apply_staged_restore, resync_after_restore, sqlite_path
 
@@ -24,11 +28,17 @@ def init_engine(database_url: str | None = None):
     # a backup staged with `python -m orbital.backup stage` replaces the
     # database before anything opens it (docs/ADMIN.md, Backup and restore)
     restored = path is not None and apply_staged_restore(path)
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    # timeout: how long SQLite waits for another connection's write lock (a
+    # reconciler step holds it while it calls Kubernetes, which can take
+    # seconds on a real cluster); the driver's default is 5 s
+    connect_args = {"check_same_thread": False, "timeout": 30} if url.startswith("sqlite") else {}
     _engine = create_engine(url, connect_args=connect_args)
     if url.startswith("sqlite"):
         _begin_immediate(_engine)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+    _WriteSessionLocal = sessionmaker(
+        bind=_engine.execution_options(orbital_writes=True), expire_on_commit=False
+    )
     prepare_schema(_engine, key=get_settings().secrets_encryption_key)
     if restored:
         resync_after_restore(_engine)
@@ -238,13 +248,19 @@ def _sqlite_rebuild_apps_table(engine, models) -> None:
 
 
 def _begin_immediate(engine) -> None:
-    """Every SQLite transaction takes the write lock when it begins. With the
-    driver's default deferred BEGIN, a transaction that reads and then writes
-    (most API requests, every reconciler step) fails at once with `database
-    is locked` when another connection wrote in between - no busy timeout
-    applies to that upgrade (tests/test_concurrency.py). SQLite runs a single
-    replica, and transactions here are short, so serializing them is cheap.
-    The recipe from SQLAlchemy's SQLite dialect docs."""
+    """On SQLite, a session that will write (session_scope(write=True)) takes
+    the write lock when its transaction begins. With the driver's default
+    deferred BEGIN, a transaction that reads and then writes (an API change,
+    a reconciler step) fails at once with `database is locked` when another
+    connection wrote in between - no busy timeout applies to that upgrade
+    (tests/test_concurrency.py).
+
+    Read-only sessions keep a deferred BEGIN: they are never blocked by a
+    writer's lock, only for the moment it commits. Taking the write lock for
+    them too made every GET wait behind a reconciler step - a step deleting
+    an app on a real cluster held it past the busy timeout, and the CLI's
+    `apps delete --wait` polling got a 500 (found by the cluster e2e job;
+    tests/test_sqlite_locking.py)."""
 
     @event.listens_for(engine, "connect")
     def _no_driver_begin(dbapi_connection, _record):
@@ -252,7 +268,8 @@ def _begin_immediate(engine) -> None:
 
     @event.listens_for(engine, "begin")
     def _begin(conn):
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        writes = conn.get_execution_options().get("orbital_writes", False)
+        conn.exec_driver_sql("BEGIN IMMEDIATE" if writes else "BEGIN")
 
 
 def get_engine():
@@ -263,11 +280,14 @@ def get_engine():
 
 
 @contextmanager
-def session_scope() -> Iterator[Session]:
-    if _SessionLocal is None:
+def session_scope(*, write: bool = False) -> Iterator[Session]:
+    """A session committed on exit. write=True for one that will write: on
+    SQLite it takes the write lock when it begins (see _begin_immediate)."""
+    if _SessionLocal is None or _WriteSessionLocal is None:
         init_engine()
-    assert _SessionLocal is not None
-    session: Session = _SessionLocal()
+    factory = _WriteSessionLocal if write else _SessionLocal
+    assert factory is not None
+    session: Session = factory()
     try:
         yield session
         session.commit()
@@ -278,13 +298,16 @@ def session_scope() -> Iterator[Session]:
         session.close()
 
 
-def get_db() -> Iterator[Session]:
+def get_db(request: Request) -> Iterator[Session]:
     """FastAPI dependency. Always declare it with `scope="function"`: FastAPI's
     default ("request") runs this commit *after* the response is sent, so a
     client could get a 201 and its next request (on another connection or
     replica) still not see the row - found by the PostgreSQL e2e job.
-    tests/test_api.py checks every route uses it that way."""
-    with session_scope() as session:
+    tests/test_api.py checks every route uses it that way.
+
+    A GET reads (any write it makes is incidental, like an activity
+    timestamp); other methods change things and get a writing session."""
+    with session_scope(write=request.method not in READ_METHODS) as session:
         yield session
 
 
