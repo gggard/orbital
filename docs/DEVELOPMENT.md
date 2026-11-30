@@ -407,9 +407,12 @@ The rules they hold the code to:
   with the same lock (`_managed` in `src/orbital/api/apps.py`), so the two
   run one after the other and neither writes over the other with a stale
   read;
-- on SQLite every transaction begins `IMMEDIATE` (`src/orbital/db.py`):
-  a deferred transaction that reads, then writes after another connection
-  wrote, fails at once with `database is locked`.
+- on SQLite a session that writes (`session_scope(write=True)`: reconciler
+  steps, and every request but GET/HEAD/OPTIONS) begins `IMMEDIATE`
+  (`src/orbital/db.py`): a deferred transaction that reads, then writes after
+  another connection wrote, fails at once with `database is locked`. Reads
+  stay deferred so they never wait for a writer: a reconciler step holds the
+  lock while it calls Kubernetes (`tests/test_sqlite_locking.py`).
 
 `make test` runs 5 rounds per scenario, the nightly workflow 100
 (`ORBITAL_CONCURRENCY_ROUNDS`).
