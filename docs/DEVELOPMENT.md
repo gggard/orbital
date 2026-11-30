@@ -340,6 +340,45 @@ run serially. CI runs them on every PR in the `build-ui` job; when they
 fail, the `playwright-report` artifact has the HTML report plus a trace of
 each failed test (`npx playwright show-trace <trace.zip>`).
 
+## Documentation screenshots
+
+The screenshots in the user manual, the README and the landing page
+(`docs/images`) are taken from the real console by
+`ui/screenshots/docs.spec.ts`, not by hand. It runs the built console against
+the local platform in **demo mode** (`e2e/local_platform.py --demo`, which
+serves [`e2e/demo_app.py`](../e2e/demo_app.py)). With no cluster behind it,
+demo mode fills in what a real install shows:
+
+- a named user;
+- realistic commits and build durations;
+- build and app logs;
+- CPU and memory history;
+- `orbital.example.com` and `apps.example.com` as the platform's addresses.
+
+The spec seeds a small fleet of apps and saves each picture under a fixed
+name that the docs reference.
+
+```bash
+make docs-screenshots        # npm run build, then npm run screenshots
+```
+
+To add a picture, add a `shot(...)` to the spec and reference
+`images/<name>.png` from the docs. Keep the existing names, since they're
+linked from the README and `docs/index.html`.
+
+**In CI:**
+
+- The `build-ui` job runs the spec on every PR so it can't silently break when
+  the console changes, but it discards the images.
+- To refresh the committed images, run the **Screenshots** workflow
+  (`.github/workflows/screenshots.yml`) from the Actions tab. It regenerates
+  them and opens a PR when any changed. This needs Settings → Actions →
+  "Allow GitHub Actions to create and approve pull requests"; without it the
+  workflow still pushes the branch.
+
+Timestamps in the pictures are the time they were taken, so every
+regeneration rewrites them. Review the diff for real changes.
+
 ## Kubernetes manifest policy
 
 Two test files check the security of everything Orbital deploys, against the

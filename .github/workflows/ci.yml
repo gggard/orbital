@@ -204,6 +204,12 @@ jobs:
       - name: Browser end-to-end tests (Playwright)
         run: npm run e2e
 
+      # the documentation screenshots (ui/screenshots) still render: the spec
+      # breaks when the console changes under it. The images are discarded
+      # here; the Screenshots workflow commits them.
+      - name: Documentation screenshots render
+        run: npm run screenshots
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

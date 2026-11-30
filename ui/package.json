@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "e2e": "playwright test",
     "api-types": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts",
-    "api-types:check": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts --check"
+    "api-types:check": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts --check",
+    "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

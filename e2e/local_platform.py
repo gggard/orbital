@@ -8,12 +8,15 @@ run as a script, by the console's browser tests (ui/playwright.config.ts):
 
     python e2e/local_platform.py --port 8765
 
-serves until interrupted (SIGINT/SIGTERM).
+serves until interrupted (SIGINT/SIGTERM). With `--demo`, the documentation
+screenshots' platform (ui/screenshots/): realistic commits, build durations,
+logs, metrics and a named user (demo_app.py).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import signal
 import socket
@@ -48,8 +51,9 @@ class SimulatedReconciler(threading.Thread):
     --wait timeouts).
     """
 
-    def __init__(self, db_url: str, tick: float = 0.3):
+    def __init__(self, db_url: str, tick: float = 0.3, demo: bool = False):
         super().__init__(daemon=True)
+        self.demo = demo
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
 
@@ -67,11 +71,11 @@ class SimulatedReconciler(threading.Thread):
                 self.errors.append(e)
 
     def step(self) -> None:
-        from datetime import UTC, datetime
+        from datetime import UTC, datetime, timedelta
 
         from sqlalchemy import select
 
-        from orbital.models import App, AppState, Build, BuildPhase, PendingAction
+        from orbital.models import App, AppState, Build, BuildPhase, PendingAction, ensure_aware
 
         with self.Session.begin() as session:
             for app in session.scalars(select(App)).all():
@@ -80,7 +84,9 @@ class SimulatedReconciler(threading.Thread):
                 if app.pending_action == PendingAction.delete:
                     session.delete(app)
                 elif app.pending_action == PendingAction.deploy and app.state != AppState.building:
-                    build = Build(app_id=app.id, commit_sha="0" * 40, phase=BuildPhase.running)
+                    build = Build(
+                        app_id=app.id, commit_sha=self._commit(app), phase=BuildPhase.running
+                    )
                     session.add(build)
                     session.flush()
                     app.current_build_id = build.id
@@ -92,6 +98,10 @@ class SimulatedReconciler(threading.Thread):
                 elif app.state == AppState.building:
                     build = session.get(Build, app.current_build_id)
                     build.finished_at = datetime.now(UTC)
+                    if self.demo:  # as long as a real build takes
+                        build.finished_at = ensure_aware(build.created_at) + timedelta(
+                            seconds=40 + int(self._commit(app)[:2], 16) % 60
+                        )
                     if app.branch == "broken":
                         build.phase, build.error = (
                             BuildPhase.failed,
@@ -114,6 +124,11 @@ class SimulatedReconciler(threading.Thread):
                 elif app.state == AppState.sleeping and app.wake_requested_at is not None:
                     app.state, app.wake_requested_at = AppState.deploying, None
 
+    def _commit(self, app) -> str:
+        if not self.demo:
+            return "0" * 40
+        return hashlib.sha1(f"{app.repo_url}@{app.branch}".encode()).hexdigest()
+
 
 @dataclass
 class LocalPlatform:
@@ -135,7 +150,7 @@ class LocalPlatform:
 
 @contextmanager
 def local_platform(
-    workdir: Path, port: int | None = None, log_to_file: bool = True
+    workdir: Path, port: int | None = None, log_to_file: bool = True, demo: bool = False
 ) -> Iterator[LocalPlatform]:
     """Start a control plane on `port` (a free one by default) with its
     database in `workdir`, plus the simulated reconciler; stop both on exit.
@@ -153,10 +168,18 @@ def local_platform(
         "ORBITAL_UI_AUTH_ENABLED": "false",
         "ORBITAL_SECRETS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
     }
+    if demo:  # what the screenshots show as the platform's addresses
+        env |= {
+            "ORBITAL_APPS_DOMAIN": "apps.example.com",
+            "ORBITAL_UI_BASE_URL": "http://orbital.example.com",
+        }
     log_path = workdir / "control-plane.log"
     log = log_path.open("w") if log_to_file else None
+    target = (
+        ["--app-dir", str(Path(__file__).parent), "demo_app:app"] if demo else ["orbital.main:app"]
+    )
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "orbital.main:app", "--port", str(port)],
+        [sys.executable, "-m", "uvicorn", *target, "--port", str(port)],
         env=env,
         cwd=workdir,  # keep the repo's .env out of it
         stdout=log,
@@ -176,7 +199,7 @@ def local_platform(
             time.sleep(0.1)
         else:
             raise RuntimeError("control plane did not become healthy")
-        reconciler = SimulatedReconciler(db_url)
+        reconciler = SimulatedReconciler(db_url, demo=demo)
         reconciler.start()
         try:
             yield LocalPlatform(url, db_url, reconciler)
@@ -193,6 +216,7 @@ def local_platform(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--demo", action="store_true", help="demo data, for screenshots")
     args = parser.parse_args()
 
     stop = threading.Event()
@@ -200,7 +224,9 @@ def main() -> int:
         signal.signal(sig, lambda *_: stop.set())
 
     with tempfile.TemporaryDirectory(prefix="orbital-local-") as workdir:
-        with local_platform(Path(workdir), args.port, log_to_file=False) as platform:
+        with local_platform(
+            Path(workdir), args.port, log_to_file=False, demo=args.demo
+        ) as platform:
             print(f"control plane on {platform.url} (simulated reconciler)", flush=True)
             stop.wait()
         if platform.reconciler.errors:
