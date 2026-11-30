@@ -139,9 +139,7 @@ intersection with `allowed_groups` (empty list = any signed-in user).
 Unauthenticated users are redirected to Keycloak; authenticated users outside
 the allowed groups get 403.
 
-<p align="center">
-  <img src="images/console-sharing.png" width="600" alt="App Sharing tab: toggling an app private and restricting it to OIDC groups">
-</p>
+![App Sharing tab: toggling an app private and restricting it to OIDC groups](images/console-sharing.png)
 
 ## Console RBAC (group-based)
 
@@ -362,8 +360,10 @@ name that the docs reference.
 make docs-screenshots        # npm run build, then npm run screenshots
 ```
 
-To add a picture, add a `shot(...)` to the spec and reference
-`images/<name>.png` from the docs. Keep the existing names, since they're
+To add a picture, add a `shot(...)` to the spec and reference it from the
+docs as `![alt text](images/<name>.png)`. Use Markdown image syntax, not
+`<img>`: the site rewrites only Markdown image paths for its page URLs, so
+an `<img src>` breaks there (`tests/test_docs_images.py` checks). Keep the existing names, since they're
 linked from the README and `docs/index.html`.
 
 **In CI:**
