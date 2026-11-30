@@ -118,9 +118,11 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
         run: |
           # in a loop: the failure-injection tests restart the control plane,
-          # and a port-forward dies with the pod it was forwarding to
+          # and a port-forward dies with the pod it was forwarding to. `|| true`:
+          # the subshell inherits bash -e, and the first exit ended the loop
           (while true; do
-             kubectl -n orbital-platform port-forward svc/orbital-control-plane 8000:8000 >> /tmp/pf.log 2>&1
+             kubectl -n orbital-platform port-forward svc/orbital-control-plane 8000:8000 \
+               >> /tmp/pf.log 2>&1 || true
              sleep 1
            done) &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8000/healthz > /dev/null && break; sleep 1; done
@@ -182,6 +184,7 @@ jobs:
           kubectl get pods,jobs,ingress,svc -A -o wide
           kubectl -n orbital-platform logs -l app.kubernetes.io/component=control-plane \
             --prefix --tail=300
+          echo "::group::port-forward log"; tail -50 /tmp/pf.log; echo "::endgroup::"
           for ns in streamlit-builds streamlit-apps; do
             for pod in $(kubectl -n "$ns" get pods -o name); do
               echo "::group::$ns $pod"
