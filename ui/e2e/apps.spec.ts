@@ -1,0 +1,121 @@
+import { expect, test } from "@playwright/test";
+import { card, createAppViaApi, expectRunning, openTab, stateChip, uniqueSlug } from "./helpers";
+
+test.describe("New app dialog", () => {
+  test("deploys a Streamlit app", async ({ page }) => {
+    const slug = uniqueSlug("st");
+    await page.goto("/");
+    await page.getByRole("button", { name: "New app", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/dashboard");
+    await expect(dialog.getByRole("combobox", { name: "App type" })).toHaveText("Streamlit");
+    await dialog.getByLabel("Main file").fill("app.py");
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+
+    // the dialog takes us to the new app's page, which follows it to running
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/apps\/[0-9a-f]+$/);
+    await expect(page.getByRole("heading", { name: slug })).toBeVisible();
+    await expect(stateChip(page)).toBeVisible();
+    await expectRunning(page);
+
+    await openTab(page, "Builds");
+    await expect(page.getByRole("row").filter({ hasText: "succeeded" })).toHaveCount(1);
+
+    // and it's listed on the apps page
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: slug })).toBeVisible();
+  });
+
+  test("deploys a static site", async ({ page }) => {
+    const slug = uniqueSlug("site");
+    await page.goto("/");
+    await page.getByRole("button", { name: "New app", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/site");
+    await dialog.getByRole("combobox", { name: "App type" }).click();
+    await page.getByRole("option", { name: "Static site" }).click();
+    // static sites have no Python or secrets, but a build command and output dir
+    await expect(dialog.getByLabel("Main file")).toBeHidden();
+    await expect(dialog.getByText("Secrets (optional)")).toBeHidden();
+    await dialog.getByLabel("Build command (optional)").fill("npm run build");
+    await dialog.getByLabel("Output directory").fill("dist");
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: slug })).toBeVisible();
+    await expectRunning(page);
+    // no Secrets tab for a static site
+    await expect(page.getByRole("tab", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Secrets" })).toHaveCount(0);
+
+    await openTab(page, "Settings");
+    await expect(card(page, "Source").getByLabel("Build command (optional)")).toHaveValue(
+      "npm run build",
+    );
+    await expect(card(page, "Source").getByLabel("Output directory")).toHaveValue("dist");
+  });
+});
+
+test.describe("app settings", () => {
+  test("settings persist across a reload", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("cfg"),
+      repo_url: "https://github.com/acme/cfg",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+
+    await openTab(page, "Settings");
+    const source = card(page, "Source");
+    await source.getByLabel("Branch").fill("develop");
+    await source.getByLabel("Main file").fill("src/app.py");
+    await source.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("settings saved — rebuild scheduled")).toBeVisible();
+
+    const hibernation = card(page, "Hibernation");
+    await hibernation.getByLabel("Idle timeout (hours)").fill("2");
+    await hibernation.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("hibernation settings saved")).toBeVisible();
+
+    // a source change rebuilds the app: a second build, then running again
+    await expect
+      .poll(async () => (await (await request.get(`/api/v1/apps/${app.id}/builds`)).json()).length)
+      .toBe(2);
+
+    await page.reload();
+    await expectRunning(page);
+    await expect(page.getByText("sleeps after 2.0h idle")).toBeVisible();
+    await openTab(page, "Settings");
+    await expect(card(page, "Source").getByLabel("Branch")).toHaveValue("develop");
+    await expect(card(page, "Source").getByLabel("Main file")).toHaveValue("src/app.py");
+    await expect(card(page, "Hibernation").getByLabel("Idle timeout (hours)")).toHaveValue("2");
+    await expect(card(page, "Source").getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  test("secrets persist across a reload", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("sec"),
+      repo_url: "https://github.com/acme/sec",
+    });
+    const secrets = 'api_key = "s3cret"\n\n[db]\nhost = "db.internal"\n';
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+
+    await openTab(page, "Secrets");
+    const editor = page.getByRole("textbox");
+    await expect(editor).toHaveValue("");
+    await editor.fill(secrets);
+    await page.getByRole("button", { name: "Save & restart app" }).click();
+    await expect(page.getByText("secrets saved — app restarting")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save & restart app" })).toBeDisabled();
+
+    await page.reload();
+    await openTab(page, "Secrets");
+    await expect(page.getByRole("textbox")).toHaveValue(secrets);
+  });
+});

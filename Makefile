@@ -39,6 +39,13 @@ ui-dev:
 ui:
 	cd ui && npm run build && npm run start -- --port 3000
 
+# Browser end-to-end tests of the built console (Playwright) against a local
+# control plane with a simulated reconciler; needs `make install ui-install`
+# and Chromium (`cd ui && npx playwright install chromium`). See
+# docs/DEVELOPMENT.md, "Console end-to-end tests".
+ui-e2e:
+	cd ui && npm run build && npm run e2e
+
 # CLI (cli/): installed into the same venv as the control plane so the
 # contract tests can run CLI commands against the real API in-process
 cli-install: install
@@ -95,4 +102,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-install docs-serve docs-build images push-images

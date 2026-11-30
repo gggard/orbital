@@ -36,6 +36,7 @@ make access-doc    # if you added/changed an endpoint's access in src/orbital/ac
 make api-types     # if you changed the API: regenerate the console's types
 cd ui && npm run build   # console (Next.js build)
 cd ui && npm run lint    # console (eslint)
+make ui-e2e              # console in a browser (Playwright), if you touched ui/
 ```
 
 The `test-python`, `test-cli` and `build-ui` jobs in
