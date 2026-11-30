@@ -23,6 +23,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from .client import Client
 from .errors import CliError, ExitCode
@@ -46,17 +47,41 @@ class Poller:
         self.what = what
         self.interval = initial
         self.maximum = maximum
+        self.outage: CliError | None = None  # the control plane is unreachable
 
     def tick(self) -> None:
         remaining = self.deadline - monotonic()
         if remaining <= 0:
+            unreachable = (
+                f" (the control plane is unreachable: {self.outage.message})" if self.outage else ""
+            )
             raise CliError(
-                f"timed out after {_fmt_duration(self.timeout)} waiting for {self.what}; "
-                "the operation continues server-side",
+                f"timed out after {_fmt_duration(self.timeout)} waiting for {self.what}"
+                f"{unreachable}; the operation continues server-side",
                 ExitCode.TIMEOUT,
             )
         sleep(min(self.interval, remaining))
         self.interval = min(self.interval * 1.5, self.maximum)
+
+    def get(self, client: Client, path: str) -> Any:
+        """GET `path`, waiting out a control plane that is briefly unreachable
+        (a restart, an upgrade, a failover) until the deadline: the operation
+        goes on server-side meanwhile. Other errors are raised as usual."""
+        while True:
+            try:
+                result = client.get(path)
+            except CliError as e:
+                if not e.transient:
+                    raise
+                if self.outage is None:
+                    info(f"control plane unreachable ({e.message}); still waiting")
+                self.outage = e
+                self.tick()
+                continue
+            if self.outage is not None:
+                info("control plane reachable again")
+                self.outage = None
+            return result
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -170,7 +195,7 @@ def wait_for_rollout(
     reporter = _Progress(slug, progress)
     follower = BuildLogFollower(client, app_id) if follow else None
     while True:
-        app = client.get(f"/apps/{app_id}")
+        app = poller.get(client, f"/apps/{app_id}")
         reporter.report(app)
         state, build = app["state"], app.get("current_build_id")
         started = build is not None and build != previous_build
@@ -199,7 +224,7 @@ def wait_for_reboot(client: Client, before: dict, *, timeout: float, progress: b
     reporter = _Progress(slug, progress)
     left_running = False
     while True:
-        app = client.get(f"/apps/{app_id}")
+        app = poller.get(client, f"/apps/{app_id}")
         reporter.report(app)
         state = app["state"]
         picked_up = not _pending(app, "reboot") if "pending_action" in app else left_running
@@ -228,7 +253,7 @@ def wait_for_state(
     reporter = _Progress(slug, progress)
     while True:
         try:
-            current = client.get(f"/apps/{app_id}")
+            current = poller.get(client, f"/apps/{app_id}")
         except CliError as e:
             if target == "deleted" and e.code == ExitCode.NOT_FOUND:
                 if progress:
@@ -252,7 +277,7 @@ def wait_for_scan(
     poller = Poller(timeout, f"{app['slug']} scan to finish")
     last_status = None
     while True:
-        scans = client.get(f"/apps/{app['id']}/scans")  # newest first
+        scans = poller.get(client, f"/apps/{app['id']}/scans")  # newest first
         latest = scans[0] if scans else None
         if latest is not None and latest["id"] != previous_scan_id:
             if progress and latest["status"] != last_status:

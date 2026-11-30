@@ -1,3 +1,4 @@
+import httpx
 import pytest
 from conftest import make_app
 
@@ -258,3 +259,55 @@ def test_follow_survives_log_fetch_errors(api, capsys):
     assert result["state"] == "running"
     err = capsys.readouterr().err
     assert err.count("build log unavailable") == 1 and "ok" in err
+
+
+# -- the control plane restarting while --wait polls (#304) -------------------------
+
+
+def _refused(request):
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+def test_wait_rides_out_a_control_plane_restart(api, capsys):
+    """Connection refused, then a proxy's 502/503 while the new pod starts:
+    the build goes on server-side, so --wait keeps polling until the deadline
+    instead of failing with exit 1 (found by the failure-injection e2e)."""
+    api.on(
+        "GET",
+        APP,
+        make_app(state="building", current_build_id="b2"),
+        _refused,
+        _refused,
+        (502, {"detail": "bad gateway"}),
+        (503, {"detail": "unavailable"}),
+        make_app(state="running", current_build_id="b2"),
+    )
+    result = wait.wait_for_rollout(client(), make_app(), timeout=600, progress=False)
+    assert result["state"] == "running"
+    err = capsys.readouterr().err
+    assert err.count("control plane unreachable") == 1, err  # said once per outage
+    assert "control plane reachable again" in err
+
+
+def test_an_unreachable_control_plane_times_out_with_the_reason(api):
+    api.on("GET", APP, make_app(state="building", current_build_id="b2"), _refused)
+    with pytest.raises(CliError) as e:
+        wait.wait_for_rollout(client(), make_app(), timeout=30, progress=False)
+    assert e.value.code == ExitCode.TIMEOUT
+    assert "control plane is unreachable" in e.value.message
+    assert "connection refused" in e.value.message
+
+
+@pytest.mark.parametrize(("status", "code"), [(500, ExitCode.ERROR), (403, ExitCode.AUTH)])
+def test_other_errors_still_end_the_wait(api, status, code):
+    """Only "can't reach it" is waited out: a 500 or a 403 is an answer."""
+    api.on("GET", APP, (status, {"detail": "no"}))
+    with pytest.raises(CliError) as e:
+        wait.wait_for_rollout(client(), make_app(), timeout=600, progress=False)
+    assert e.value.code == code
+
+
+def test_deleted_still_means_deleted_after_an_outage(api):
+    api.on("GET", APP, _refused, (404, {"detail": "app not found"}))
+    result = wait.wait_for_state(client(), make_app(), target="deleted", timeout=60, progress=False)
+    assert result["state"] == "deleted"

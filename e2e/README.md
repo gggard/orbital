@@ -8,6 +8,7 @@ variables, config file, stdout/stderr split and exit codes.
 |---|---|---|---|
 | Local | `test_cli_local.py` | A real control plane (uvicorn, SQLite, real HTTP). Kubernetes is replaced by a simulated reconciler that writes the same state transitions to the database (`conftest.py`) | Every PR (`test-cli` job in `ci.yml`), ~35 s |
 | Cluster | `test_cli_cluster.py` | A real Orbital install: reconciler, in-cluster BuildKit builds from GitHub, ingress | `e2e.yml`: pushes to `main`, nightly, on demand, and PRs labelled `e2e`. ~20–30 min |
+| Cluster, failure injection | `test_cluster_failures.py` | The same install, with failures injected through `kubectl` while the CLI waits | With the cluster tier, in the same jobs |
 
 ## Local tier
 
@@ -52,3 +53,22 @@ repositories, branches, timeouts and an optional vulnerability scan are
 configurable: see the docstring of `test_cli_cluster.py`. On minikube, the
 first build of each Python version also waits for the chart's base-image
 jobs.
+
+### Failure injection
+
+`test_cluster_failures.py` (issue #304) breaks things while
+`orbital ... --wait` runs, and checks that the reconciler recovers or fails
+cleanly with a useful `error`, that no app is left with a pending action, and
+that the CLI exits with the documented code:
+
+| Failure | Injected by | Expected |
+|---|---|---|
+| The control plane restarts mid-build | deleting its pods | the build completes; `--wait` rides out the outage, exit 0 |
+| The build pod disappears | deleting it | exit 8 with a `build_failed` app and an error (or exit 0 if the build still completes); a redeploy works |
+| The registry is unreachable during a build | pointing its Service at no pods | exit 8, `build_failed`; a redeploy works once it's back |
+| The app crash-loops | `e2e/fixtures/crashing-app` (a main file `streamlit run` rejects) | exit 8, `deploy_failed` with `CrashLoopBackOff` |
+
+It needs `kubectl` pointed at the cluster, so it only runs with
+`ORBITAL_E2E_FAULTS=1`; the namespaces, the registry Service and a command to
+reconnect after the restart (CI restarts its `kubectl port-forward`) are
+configurable, see its docstring.

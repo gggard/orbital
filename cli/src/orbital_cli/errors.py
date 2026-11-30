@@ -34,16 +34,30 @@ def code_for_status(status: int) -> ExitCode:
     return _STATUS_TO_CODE.get(status, ExitCode.ERROR)
 
 
+# a proxy or load balancer in front of a control plane that is restarting
+TRANSIENT_STATUSES = frozenset({502, 503, 504})
+
+
 class CliError(Exception):
-    """An error reported to the user with a specific exit code."""
+    """An error reported to the user with a specific exit code.
+
+    `transient`: the control plane couldn't be reached (connection refused,
+    timeout, a 502/503/504 from a proxy in front of it), as while it
+    restarts; `--wait` keeps polling through those (wait.Poller.get)."""
 
     def __init__(
-        self, message: str, code: ExitCode = ExitCode.ERROR, *, http_status: int | None = None
+        self,
+        message: str,
+        code: ExitCode = ExitCode.ERROR,
+        *,
+        http_status: int | None = None,
+        transient: bool = False,
     ):
         super().__init__(message)
         self.message = message
         self.code = code
         self.http_status = http_status
+        self.transient = transient or http_status in TRANSIENT_STATUSES
 
     def to_dict(self) -> dict:
         err: dict = {"code": int(self.code), "message": self.message}

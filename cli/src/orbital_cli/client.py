@@ -97,9 +97,13 @@ class Client:
         try:
             response = self._http.request(method, url, **kwargs)
         except httpx.TimeoutException as e:
-            raise CliError(f"request to {self.base_url} timed out: {e}", ExitCode.ERROR) from e
+            raise CliError(
+                f"request to {self.base_url} timed out: {e}", ExitCode.ERROR, transient=True
+            ) from e
         except httpx.TransportError as e:
-            raise CliError(f"cannot reach {self.base_url}: {e}", ExitCode.ERROR) from e
+            raise CliError(
+                f"cannot reach {self.base_url}: {e}", ExitCode.ERROR, transient=True
+            ) from e
         self._log(method, url, response.status_code)
         return self._check(response)
 
