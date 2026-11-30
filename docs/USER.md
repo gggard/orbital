@@ -1,6 +1,8 @@
 # Orbital — User Manual
 
 Audience: developers deploying Streamlit apps (creator role) and app viewers.
+The screenshots come from the real console (regenerated with
+`make docs-screenshots`, see docs/DEVELOPMENT.md).
 If something in the console is missing for you (no "New app" button, no
 Settings tab), your role doesn't include it — see your platform admin.
 
@@ -18,9 +20,14 @@ Settings tab), your role doesn't include it — see your platform admin.
    - **Python version**.
    - **Public / Private** and, for private apps, the viewer groups.
    - Optional **secrets** (TOML).
+
+   <img src="images/user-new-app-dialog.png" width="480" alt="The New app dialog with a slug, repository, branch, main file and Python version filled in">
+
 3. Click **Deploy**. You land on the app page; the state chip walks through
    *queued → building → deploying → running*. The Builds tab streams the
    build log. First builds typically take 1–3 minutes.
+
+<img src="images/app-detail.png" width="720" alt="An app's Overview tab: its definition and the build it runs">
 
 ### Dependencies
 
@@ -75,6 +82,8 @@ Notes:
 - Changing branch / main file / Python version in **Settings** triggers a
   rebuild.
 
+<img src="images/user-app-settings.png" width="720" alt="The Settings tab: tags, source, deploy webhook, polling, hibernation">
+
 ## 3. Secrets
 
 The **Secrets** tab holds TOML that your app reads via `st.secrets` —
@@ -91,6 +100,8 @@ password = "..."
 Saving restarts the app (no rebuild). Never commit secrets to your repo; a
 committed `secrets.toml` is shadowed and a warning is logged.
 
+<img src="images/user-app-secrets.png" width="720" alt="The Secrets tab: the app's secrets as TOML">
+
 ## 4. Sharing your app
 
 **Sharing** tab, *Viewer access*:
@@ -104,6 +115,8 @@ committed `secrets.toml` is shadowed and a warning is logged.
 
 Private-app viewers hitting the URL are redirected to the login page; users
 outside the allowed groups get a 403.
+
+<img src="images/console-sharing.png" width="720" alt="The Sharing tab of a private app: allowed viewer groups and owner groups">
 
 ## 5. Ownership (who can manage the app)
 
@@ -122,6 +135,12 @@ belong to — transferring an app entirely to another team is done by an admin.
   higher tier. (Requires the cluster's metrics-server; if it's absent the tab
   says so.)
 - **Overview**: current state, commit, build times, ownership, visibility.
+
+<img src="images/user-app-builds.png" width="720" alt="The Builds tab with a build's log expanded">
+
+<img src="images/console-metrics.png" width="720" alt="The Metrics tab: CPU and memory over the last 30 minutes, against the app's limits">
+
+<img src="images/user-app-logs.png" width="720" alt="The Logs tab: the app's runtime log">
 
 ## 7. Hibernation
 

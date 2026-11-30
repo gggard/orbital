@@ -7,8 +7,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./vitest.setup.ts"],
-    // e2e/: Playwright browser tests (playwright.config.ts), not vitest
-    exclude: [...configDefaults.exclude, "e2e/**"],
+    // e2e/, screenshots/: Playwright (playwright*.config.ts), not vitest
+    exclude: [...configDefaults.exclude, "e2e/**", "screenshots/**"],
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov", "json-summary"],

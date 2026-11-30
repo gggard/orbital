@@ -1,0 +1,149 @@
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { createAppViaApi, openTab, stateChip } from "../e2e/helpers";
+import { CONSOLE_URL } from "../playwright.screenshots.config";
+
+// Screenshots for docs/USER.md, the README and the landing page
+// (docs/index.html), taken from the real console on the demo platform
+// (playwright.screenshots.config.ts). Regenerate with `make docs-screenshots`;
+// the file names are referenced from the docs, so keep them stable.
+
+const OUT = "../docs/images";
+
+async function shot(
+  target: Page | Locator,
+  name: string,
+  opts: { fullPage?: boolean } = {},
+) {
+  await target.screenshot({
+    path: `${OUT}/${name}.png`,
+    animations: "disabled",
+    caret: "hide",
+    ...("goto" in target ? { fullPage: opts.fullPage ?? false } : {}),
+  });
+}
+
+async function allRunning(request: APIRequestContext) {
+  await expect
+    .poll(async () => {
+      const apps: { state: string }[] = await (
+        await request.get("/api/v1/apps")
+      ).json();
+      return apps.length > 0 && apps.every((a) => a.state === "running");
+    })
+    .toBe(true);
+}
+
+/** Waits for the app page to show `running` and the data its tabs load. */
+async function openApp(page: Page, id: string, tab?: string) {
+  await page.goto(`/apps/${id}`);
+  await expect(stateChip(page)).toHaveText("running");
+  if (tab) await openTab(page, tab);
+  await page.waitForLoadState("networkidle");
+}
+
+test("documentation screenshots", async ({ page, playwright }) => {
+  // the API directly (the browser's console address only resolves in the browser)
+  const request = await playwright.request.newContext({ baseURL: CONSOLE_URL });
+  // a small, realistic fleet
+  const sales = await createAppViaApi(request, {
+    slug: "sales-dashboard",
+    repo_url: "https://github.com/acme/sales-dashboard",
+    main_file: "dashboard.py",
+    tags: ["finance", "weekly"],
+    secrets_toml:
+      '[database]\nhost = "warehouse.internal"\nuser = "reporting"\npassword = "s3cr3t"\n',
+  });
+  await createAppViaApi(request, {
+    slug: "handbook",
+    repo_url: "https://github.com/acme/handbook",
+    app_type: "static",
+    build_command: "npm run build",
+    output_dir: "dist",
+    tags: ["docs"],
+  });
+  const churn = await createAppViaApi(request, {
+    slug: "churn-model",
+    repo_url: "https://github.com/acme/churn-model",
+    public: false,
+    allowed_groups: ["data-science", "customer-success"],
+    tags: ["ml"],
+  });
+  await createAppViaApi(request, {
+    slug: "pipeline-health",
+    repo_url: "https://github.com/acme/pipeline-health",
+    tags: ["ops"],
+  });
+  await allRunning(request);
+
+  // -- the apps page ---------------------------------------------------------------
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "sales-dashboard" }),
+  ).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await shot(page, "console-apps");
+  await page.getByRole("button", { name: "table", exact: true }).click();
+  await shot(page, "apps-dashboard-mixed-types");
+  await page.getByRole("button", { name: "cards", exact: true }).click();
+
+  // -- USER.md §1: deploying ---------------------------------------------------------
+  await page.getByRole("button", { name: "New app", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+  await dialog.getByLabel("Slug").fill("forecast");
+  await dialog
+    .getByLabel("Git repository URL")
+    .fill("https://github.com/acme/forecast");
+  await dialog.getByLabel("Main file").fill("app.py");
+  await dialog.getByLabel("Main file").blur(); // no field highlighted in the picture
+  await shot(dialog, "user-new-app-dialog");
+  await dialog.getByRole("combobox", { name: "App type" }).click();
+  await page.getByRole("option", { name: "Static site" }).click();
+  await dialog.getByLabel("Slug").fill("handbook-v2");
+  await dialog
+    .getByLabel("Git repository URL")
+    .fill("https://github.com/acme/handbook");
+  await dialog.getByLabel("Build command (optional)").fill("npm run build");
+  await dialog.getByLabel("Output directory").fill("dist");
+  await dialog.getByLabel("Output directory").blur();
+  await shot(page, "static-app-create-dialog");
+  await page.keyboard.press("Escape");
+
+  await openApp(page, sales.id);
+  await shot(page, "app-detail");
+
+  await openApp(page, sales.id, "Builds");
+  await page.getByRole("row").filter({ hasText: "succeeded" }).first().click();
+  await expect(page.locator(".MuiCollapse-entered")).toBeVisible(); // fully expanded
+  await expect(page.getByText("[build] pushed")).toBeInViewport();
+  await shot(page, "user-app-builds");
+
+  // -- §2 settings, §3 secrets, §4 sharing ---------------------------------------------
+  await openApp(page, sales.id, "Settings");
+  await shot(page, "user-app-settings", { fullPage: true });
+  await openApp(page, sales.id, "Secrets");
+  await shot(page, "user-app-secrets");
+  await openApp(page, churn.id, "Sharing");
+  await shot(page, "console-sharing");
+
+  // -- §6 observing --------------------------------------------------------------------
+  await openApp(page, sales.id, "Metrics");
+  await expect(
+    page
+      .locator("svg")
+      .filter({ has: page.locator("path") })
+      .first(),
+  ).toBeVisible();
+  await shot(page, "console-metrics");
+  await openApp(page, sales.id, "Logs");
+  await expect(
+    page.getByText("You can now view your Streamlit app"),
+  ).toBeVisible();
+  await shot(page, "user-app-logs");
+  await request.dispose();
+});
