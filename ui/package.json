@@ -41,5 +41,10 @@
     "openapi-typescript": "^7.13.0",
     "typescript": "~6.0.3",
     "vitest": "^5.1.1"
+  },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
   }
 }
