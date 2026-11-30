@@ -145,6 +145,9 @@ def test_streamlit_app_lifecycle(orbital, slug, tmp_path):
     assert orbital("builds", "logs", slug).stdout.strip()
     builds = orbital("builds", "list", slug).json
     assert builds[0]["phase"] == "succeeded" and builds[0]["commit_sha"]
+    # deployed by the digest the build reported, built on a pinned base image
+    assert "@sha256:" in builds[0]["image"], builds[0]
+    assert "streamlit-base@sha256:" in orbital("builds", "logs", slug).stdout
     eventually(lambda: orbital("logs", slug, "--tail", "50").stdout.strip(), timeout=60)
 
     # secrets restart the app without a rebuild
@@ -200,6 +203,8 @@ def test_static_site(orbital, slug):
     url = created.json["url"]
     page = eventually(lambda: (r := fetch(url)).status_code == 200 and r)
     assert STATIC_MARKER in page.text
+    assert "@sha256:" in orbital("builds", "list", slug).json[0]["image"]
+    assert "static-base@sha256:" in orbital("builds", "logs", slug).stdout
 
 
 def test_static_site_ignores_the_repos_dockerignore(orbital, slug):

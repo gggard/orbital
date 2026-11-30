@@ -12,6 +12,7 @@ the test.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 import threading
@@ -139,7 +140,10 @@ class FakeCluster:
         return SimpleNamespace(items=items)
 
     def _pods(self, namespace: str, selector: str | None) -> list:
-        app_id = (selector or "").partition("=")[2]
+        key, _, value = (selector or "").partition("=")
+        if key == "app.orbital.io/build-id":
+            return self._build_pods(namespace, value)
+        app_id = value
         if app_id not in self.crashing:
             return []
         pod = {
@@ -150,6 +154,26 @@ class FakeCluster:
             }]},
         }  # fmt: skip
         return [self._model("pod", pod)]
+
+    def _build_pods(self, namespace: str, build_id: str) -> list:
+        """A finished build Job's pod; one that succeeded reports the digest
+        it pushed in its termination message, as scripts.BUILD_SH does."""
+        job = self.objects.get(("job", namespace, f"build-{build_id}"))
+        if job is None or not job["status"].get("succeeded"):
+            return []
+        pod = {
+            "metadata": {"name": f"build-{build_id}-pod",
+                         "labels": {"app.orbital.io/build-id": build_id}},
+            "status": {"phase": "Succeeded", "containerStatuses": [{
+                "name": "buildkit", "ready": False, "restartCount": 0, "image": "bk", "imageID": "",
+                "state": {"terminated": {"exitCode": 0, "message": self.digest_of(build_id)}},
+            }]},
+        }  # fmt: skip
+        return [self._model("pod", pod)]
+
+    @staticmethod
+    def digest_of(build_id: str) -> str:
+        return "sha256:" + hashlib.sha256(build_id.encode()).hexdigest()
 
     def _model(self, kind: str, obj: dict):
         return self._api.deserialize(

@@ -55,10 +55,14 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 1
-  ttlSecondsAfterFinished: 86400
+  # no ttlSecondsAfterFinished: the control plane reads the digest this Job
+  # reported for as long as it's the latest one (until the next upgrade's
+  # hook replaces it) - see src/orbital/k8s/digests.py
   template:
     metadata:
-      labels: {{- include "orbital.labels" $ | nindent 8 }}
+      labels:
+        {{- include "orbital.labels" $ | nindent 8 }}
+        app.orbital.io/base-image: python-{{ . }}
       {{- if $.Values.builds.rootless }}
       annotations:
         container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
@@ -77,7 +81,9 @@ spec:
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
                 --opt build-arg:PYTHON_VERSION={{ . }} \
+                --metadata-file /tmp/metadata.json \
                 --output type=image,name={{ $.Values.registry.pushUrl }}/streamlit-base:py{{ . }},push=true,registry.insecure={{ if $.Values.registry.tls.enabled }}false{{ else }}true{{ end }}
+{{ include "orbital.reportDigest" $ | indent 14 }}
           env:
             - name: BUILDKITD_FLAGS
               value: {{ if $.Values.builds.rootless }}--oci-worker-no-process-sandbox{{ else }}""{{ end }}
@@ -153,10 +159,12 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 1
-  ttlSecondsAfterFinished: 86400
+  # no ttlSecondsAfterFinished: see the Python base images above
   template:
     metadata:
-      labels: {{- include "orbital.labels" . | nindent 8 }}
+      labels:
+        {{- include "orbital.labels" . | nindent 8 }}
+        app.orbital.io/base-image: static
       {{- if .Values.builds.rootless }}
       annotations:
         container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
@@ -174,7 +182,9 @@ spec:
               buildctl-daemonless.sh build \
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
+                --metadata-file /tmp/metadata.json \
                 --output type=image,name={{ .Values.registry.pushUrl }}/{{ .Values.baseImages.staticTag }},push=true,registry.insecure={{ if .Values.registry.tls.enabled }}false{{ else }}true{{ end }}
+{{ include "orbital.reportDigest" . | indent 14 }}
           env:
             - name: BUILDKITD_FLAGS
               value: {{ if .Values.builds.rootless }}--oci-worker-no-process-sandbox{{ else }}""{{ end }}

@@ -567,6 +567,14 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
   endpoints (SPEC §8) — see [Network policies](#network-policies) below.
   This requires a NetworkPolicy-enforcing CNI; without one these are
   silently unenforced.
+- Images are used by digest, not by tag. Each build reports the digest it
+  pushed, and the app is deployed (and rebooted, woken, scanned) as
+  `<repo>@sha256:...`. Builds use the chart-built base images
+  (`baseImages.build`/`buildStatic`) by the digest their Job reported, so
+  those Jobs are kept until the next upgrade replaces them. Base images you
+  provide yourself are used as configured: pin `baseImages.staticTag` with
+  `@sha256:...`. Apps deployed before 0.3.2 keep their tag reference until
+  their next deploy: redeploy them after upgrading.
 - The in-cluster registry is plaintext HTTP by default (dev/minikube
   quick-start); enable `registry.tls.enabled` for TLS-protected build
   push/pull, and see [Registry TLS](#registry-tls) for the tradeoffs and the

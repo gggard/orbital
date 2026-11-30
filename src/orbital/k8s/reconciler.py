@@ -31,7 +31,7 @@ from ..models import (
     Severity,
     ensure_aware,
 )
-from . import builder, client, metrics, resources, scanner
+from . import builder, client, digests, metrics, resources, scanner
 from .inspect import build_log_tail, scan_log
 
 log = logging.getLogger(__name__)
@@ -385,12 +385,31 @@ class Reconciler:
             app.requested_by = None
             return
 
+        kind = digests.base_image_kind(
+            None if app.app_type == AppType.static else app.python_version
+        )
+        try:
+            base_image = digests.base_image(
+                kind, builder.configured_base_image(app, self.settings), self.settings
+            )
+        except digests.BaseImageNotReady as e:
+            app.state = AppState.build_failed
+            app.pending_action = PendingAction.none
+            app.error = str(e)
+            log.warning("build not started for %s: %s", app.slug, e)
+            activity.record(
+                session, app.slug, _BUILD_FAILED_EVENT, "error", app.requested_by or "reconciler"
+            )
+            app.requested_by = None
+            return
+
         build = Build(app_id=app.id, commit_sha=sha, phase=BuildPhase.running)
         session.add(build)
         session.flush()
+        # by tag until the build reports what it pushed (_succeed_build)
         build.image = self.settings.app_image(app.id, build.id, pull=True)
 
-        job = builder.build_job(app, build, self.settings)
+        job = builder.build_job(app, build, self.settings, base_image)
         client.batch().create_namespaced_job(self.settings.builds_namespace, cast(V1Job, job))
 
         app.state = AppState.building
@@ -449,6 +468,17 @@ class Reconciler:
     def _succeed_build(self, build: Build, app: App):
         build.phase = BuildPhase.succeeded
         build.finished_at = datetime.now(UTC)
+        # deploy what this build pushed, by digest (digests.py)
+        digest = digests.build_digest(build.id, self.settings)
+        if digest:
+            build.image = digests.pinned(build.image or "", digest)
+        else:
+            log.warning(
+                "build %s reported no image digest (started before this version?); "
+                "deploying %s by tag",
+                build.id,
+                build.image,
+            )
         app.current_image = build.image
         app.error = None
         log.info("build %s succeeded; deploying %s", build.id, app.slug)

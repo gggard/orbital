@@ -19,6 +19,8 @@ and checks after every step that:
 - every build Job in the cluster has its Build record (none orphaned), and
   every Build marked running has its Job;
 - an app that's gone left nothing behind in the cluster;
+- every workload runs its app's image by the digest its build reported, not
+  by tag (k8s/digests.py);
 
 and at the end, once the cluster cooperates, that every app settles: no
 pending action left, a stable state, and a running app has its workload.
@@ -53,6 +55,7 @@ from sqlalchemy import select
 
 from orbital.config import get_settings
 from orbital.gitutil import GitError
+from orbital.k8s.digests import pinned
 
 SPEC = Path(__file__).resolve().parent.parent / "SPEC.md"
 SPEC_NAMES = {
@@ -265,10 +268,46 @@ class ReconcilerMachine(RuleBasedStateMachine):
 
     @invariant()
     def every_running_build_has_its_job(self):
-        _, builds = self.rows()
+        apps, builds = self.rows()
         jobs = {n for n, _ in self.cluster.jobs(self.settings.builds_namespace)}
-        stale = [b.id for b in builds if b.phase.value == "running" and f"build-{b.id}" not in jobs]
+        # an app being deleted may have lost its Jobs before its rows: a
+        # teardown that fails halfway rolls the rows back, and the next tick
+        # finishes it (deleted_apps_leave_nothing checks the end result)
+        deleting = {a.id for a in apps.values() if a.state.value == "deleting"}
+        stale = [
+            b.id
+            for b in builds
+            if b.phase.value == "running"
+            and f"build-{b.id}" not in jobs
+            and b.app_id not in deleting
+        ]
         assert not stale, f"builds marked running with no Job: {stale}"
+
+    @invariant()
+    def workloads_run_what_their_build_pushed(self):
+        apps, builds = self.rows()
+        for b in builds:
+            if b.phase.value == "succeeded":
+                assert b.image.endswith("@" + FakeCluster.digest_of(b.id)), (b.id, b.image)
+        for app in apps.values():
+            # the digest one of the app's builds reported, whatever that build's
+            # phase now (a step that deployed it, then failed, rolled it back)
+            reported = {
+                pinned(
+                    self.settings.app_image(app.id, b.id, pull=True), FakeCluster.digest_of(b.id)
+                )
+                for b in builds
+                if b.app_id == app.id
+            }
+            assert app.current_image is None or app.current_image in reported, (
+                app.slug,
+                app.current_image,
+            )
+            for (kind, _, _), obj in list(self.cluster.objects.items()):
+                labels = obj["metadata"].get("labels", {})
+                if kind == "deployment" and labels.get("app.orbital.io/app-id") == app.id:
+                    image = obj["spec"]["template"]["spec"]["containers"][0]["image"]
+                    assert image in reported, (app.slug, image)
 
     @invariant()
     def deleted_apps_leave_nothing(self):
@@ -369,7 +408,7 @@ def _replay():
         getattr(machine, name)()
         for name in ("transitions_follow_the_spec", "current_build_is_the_apps_own",
                      "every_build_job_has_its_build", "every_running_build_has_its_job",
-                     "deleted_apps_leave_nothing")
+                     "deleted_apps_leave_nothing", "workloads_run_what_their_build_pushed")
     ]  # fmt: skip
     return machine
 
@@ -393,7 +432,8 @@ def test_an_api_error_late_in_a_tick_does_not_orphan_a_build_job(model_env):
     build Job it had created without its Build record."""
     m = _replay()
     app = m.create(slug="alpha", static=False, branch="main", secrets=False)
-    m.kubernetes_api_fails(n=1, after=1)
+    # after the base-image lookup and the Job's creation
+    m.kubernetes_api_fails(n=1, after=2)
     m.tick()
     m.check_all()
     apps, builds = m.rows()
@@ -407,7 +447,8 @@ def test_a_step_that_fails_halfway_rolls_back_only_its_own_writes(model_env):
     m = _replay()
     first = m.create(slug="alpha", static=False, branch="main", secrets=False)
     second = m.create(slug="beta", static=False, branch="main", secrets=False)
-    m.kubernetes_api_fails(n=1, after=0)  # the first app's create_namespaced_job
+    # the first app's create_namespaced_job (after its base-image lookup)
+    m.kubernetes_api_fails(n=1, after=1)
     m.tick()
     m.check_all()
     apps, builds = m.rows()
@@ -437,4 +478,26 @@ def test_deleting_an_app_whose_builds_were_scanned(backend):
     m.tick()
     m.check_all()
     assert m.rows()[0] == {}, f"still there: {m.rows()[0]}"
+    m.teardown()
+
+
+def test_an_app_runs_its_image_by_the_digest_its_build_reported(model_env):
+    """The app is deployed, and stays deployed through a reboot, by the
+    digest its own build reported, not by tag."""
+    m = _replay()
+    app = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    m.tick()  # build started
+    m.build_finishes(pick=0, ok=True)
+    m.tick()  # deploying
+    m.rollouts_become_ready()
+    m.tick()
+    m.check_all()
+    apps, builds = m.rows()
+    expected = pinned(
+        m.settings.app_image(app, builds[0].id, pull=True), FakeCluster.digest_of(builds[0].id)
+    )
+    assert apps[app].current_image == expected
+    m.reboot(app)
+    m.tick()
+    m.check_all()
     m.teardown()
