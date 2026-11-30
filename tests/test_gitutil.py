@@ -18,7 +18,9 @@ def test_resolve_branch_head_returns_sha():
         sha = resolve_branch_head("https://github.com/x/y", "main")
     assert sha == "aaa111"
     args, kwargs = mock_run.call_args
-    assert args[0] == ["git", "ls-remote", "https://github.com/x/y", "refs/heads/main"]
+    # `--`: the URL is never read as an option; remote transports only
+    assert args[0] == ["git", "ls-remote", "--", "https://github.com/x/y", "refs/heads/main"]
+    assert kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "https:http:ssh"
     assert kwargs["timeout"] == 30
 
 
