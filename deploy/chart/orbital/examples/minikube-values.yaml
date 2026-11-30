@@ -5,10 +5,10 @@
 image:
   controlPlane:
     repository: localhost:5000/orbital/control-plane
-    tag: 0.3.0
+    tag: 0.3.1
   console:
     repository: localhost:5000/orbital/console
-    tag: 0.3.0
+    tag: 0.3.1
 
 apps:
   domain: 127.0.0.1.nip.io
