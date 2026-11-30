@@ -49,13 +49,18 @@ _FETCH_SECURITY = {
 }
 
 
-def build_job(app: App, build: Build, settings: Settings) -> dict:
-    push_image = settings.app_image(app.id, build.id, pull=False)
+def configured_base_image(app: App, settings: Settings) -> str:
+    """The app's base image as configured (by tag, normally); builds use it
+    pinned by digest (digests.base_image)."""
     if app.app_type == AppType.static:
-        base_image = settings.static_base_image_ref()
-    else:
-        assert app.python_version is not None
-        base_image = settings.base_image_for(app.python_version)
+        return settings.static_base_image_ref()
+    assert app.python_version is not None
+    return settings.base_image_for(app.python_version)
+
+
+def build_job(app: App, build: Build, settings: Settings, base_image: str | None = None) -> dict:
+    push_image = settings.app_image(app.id, build.id, pull=False)
+    base_image = base_image or configured_base_image(app, settings)
     labels = {
         "app.orbital.io/managed-by": "control-plane",
         "app.orbital.io/app-id": app.id,

@@ -190,14 +190,25 @@ cat "$DF"
 BUILD_SH = r"""#!/bin/sh
 set -eu
 SRC_DIR="${SRC_DIR:-/workspace/src}"
+METADATA="$(dirname "$SRC_DIR")/build-metadata.json"
 echo "[build] building and pushing $IMAGE"
 buildctl-daemonless.sh build \
   --frontend dockerfile.v0 \
   --local context="$SRC_DIR" \
   --local dockerfile="$SRC_DIR" \
   --opt filename=Dockerfile.orbital \
+  --metadata-file "$METADATA" \
   --output type=image,name="$IMAGE",push=true,registry.insecure=${REGISTRY_INSECURE:-true}
-echo "[build] pushed $IMAGE"
+# The digest just pushed, as this container's termination message: the
+# control plane deploys the image by digest (k8s/digests.py).
+DIGEST=$(grep -o '"containerimage.digest": *"sha256:[0-9a-f]*"' "$METADATA" \
+  | grep -o 'sha256:[0-9a-f]*' || true)
+if [ -z "$DIGEST" ]; then
+  echo "[build] ERROR: BuildKit reported no image digest"
+  exit 1
+fi
+printf '%s' "$DIGEST" > /dev/termination-log
+echo "[build] pushed $IMAGE ($DIGEST)"
 """
 
 

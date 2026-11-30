@@ -51,3 +51,15 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "orbital.registryServiceFQDN" -}}
 {{ include "orbital.fullname" . }}-registry.{{ .Release.Namespace }}.svc.cluster.local
 {{- end -}}
+
+{{/*
+After a base-image buildctl run with --metadata-file /tmp/metadata.json: the
+digest it pushed, as the container's termination message. Builds use the
+base image by that digest (src/orbital/k8s/digests.py).
+*/}}
+{{- define "orbital.reportDigest" -}}
+digest=$(grep -o '"containerimage.digest": *"sha256:[0-9a-f]*"' /tmp/metadata.json | grep -o 'sha256:[0-9a-f]*' || true)
+[ -n "$digest" ] || { echo "BuildKit reported no image digest"; exit 1; }
+printf '%s' "$digest" > /dev/termination-log
+echo "pushed $digest"
+{{- end }}
