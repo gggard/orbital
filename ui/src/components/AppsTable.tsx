@@ -78,17 +78,19 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
               <TableCell>
                 <SeverityChip scan={app.latest_scan} />
               </TableCell>
-              <TableCell align="right" sx={{ fontFamily: mono }}>
+              <TableCell align="right" sx={{ fontFamily: mono, whiteSpace: "nowrap" }}>
                 {app.cpu === null ? "—" : fmtCpu(app.cpu)}
               </TableCell>
-              <TableCell align="right" sx={{ fontFamily: mono }}>
+              <TableCell align="right" sx={{ fontFamily: mono, whiteSpace: "nowrap" }}>
                 {app.mem === null ? "—" : fmtMem(app.mem)}
               </TableCell>
-              <TableCell align="right" sx={{ fontFamily: mono }}>
+              <TableCell align="right" sx={{ fontFamily: mono, whiteSpace: "nowrap" }}>
                 {app.restarts === null ? (
                   "—"
                 ) : app.restarts > 0 ? (
-                  <Tooltip title={`${app.restarts} container restart${app.restarts === 1 ? "" : "s"}`}>
+                  <Tooltip
+                    title={`${app.restarts} container restart${app.restarts === 1 ? "" : "s"}`}
+                  >
                     <Typography component="span" color="warning" sx={{ fontFamily: mono }}>
                       {app.restarts}
                     </Typography>
@@ -97,7 +99,7 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
                   app.restarts
                 )}
               </TableCell>
-              <TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
                 <Typography variant="body2" color="text.secondary">
                   {new Date(app.updated_at).toLocaleString()}
                 </Typography>

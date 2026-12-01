@@ -240,7 +240,9 @@ export default function AppsOverview() {
       <Box
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "1fr 300px" },
+          // the activity rail goes beside the apps only on wide screens: next
+          // to it on a laptop, the table's last columns needed a sideways scroll
+          gridTemplateColumns: { xs: "1fr", xl: "1fr 300px" },
           gap: 3,
           alignItems: "start",
         }}
