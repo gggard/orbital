@@ -190,6 +190,7 @@ def _fresh(tmp_path_factory) -> Path:
 @example(main_file='app.py", "--server.port=1')
 @example(main_file="app.py\nRUN id")
 @example(main_file="/abs/app.py")
+@example(main_file="-/0")
 def test_an_accepted_main_file_is_the_streamlit_entrypoint_and_nothing_more(
     main_file, tmp_path_factory
 ):
@@ -197,7 +198,7 @@ def test_an_accepted_main_file_is_the_streamlit_entrypoint_and_nothing_more(
     assert (app is None) == (_accepted(lambda: AppUpdate(main_file=main_file)) is None)
     if app is None:
         return
-    assert not main_file.startswith("/") and ".." not in main_file.split("/")
+    assert not main_file.startswith(("/", "-")) and ".." not in main_file.split("/")
     src = _fresh(tmp_path_factory)
     entry = src / main_file
     entry.parent.mkdir(parents=True, exist_ok=True)

@@ -109,7 +109,7 @@ if [ ! -f "$MAIN_FILE" ]; then
   echo "[detect] ERROR: main file '$MAIN_FILE' not found in repository"
   exit 1
 fi
-MAIN_DIR=$(dirname "$MAIN_FILE")
+MAIN_DIR=$(dirname -- "$MAIN_FILE")
 
 DEP_TYPE=""
 DEP_DIR=""
