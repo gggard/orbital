@@ -1,9 +1,41 @@
-# CI only (.github/workflows/e2e.yml): lets minikube's nodes pull app images
+# CI only (.github/workflows/e2e.yml): lets minikube's node pull app images
 # from the chart's internal registry as localhost:5001 (registry.pullPrefix in
-# minikube-values.yaml), the way the minikube registry addon's own proxy
-# serves its registry as localhost:5000. It forwards everything, credentials
-# included: the registry's gateway does the checking (docs/ADMIN.md,
-# "Registry access").
+# minikube-values.yaml). An nginx on the node's own network (hostNetwork, so
+# no hostPort mapping is involved) listens on localhost:5001 and forwards
+# everything, credentials included, to the registry's Service: the registry's
+# gateway does the checking (docs/ADMIN.md, "Registry access"). localhost is
+# a registry the container runtime trusts over plain HTTP.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orbital-registry-proxy
+  namespace: kube-system
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    events { worker_connections 256; }
+    http {
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      access_log /dev/stdout;
+      error_log /dev/stderr;
+      client_max_body_size 0;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      server {
+        listen 127.0.0.1:5001;
+        location / {
+          proxy_pass http://orbital-registry.orbital-platform.svc.cluster.local:5000;
+          proxy_set_header Host $http_host;
+          proxy_read_timeout 900;
+        }
+      }
+    }
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -16,14 +48,17 @@ spec:
     metadata:
       labels: {app: orbital-registry-proxy}
     spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet  # resolve the registry's Service name
       containers:
-        - name: registry-proxy
-          image: registry.k8s.io/minikube/kube-registry-proxy:v0.0.11
-          env:
-            - name: REGISTRY_HOST
-              value: orbital-registry.orbital-platform.svc.cluster.local
-            - name: REGISTRY_PORT
-              value: "5000"
-          ports:
-            - containerPort: 80
-              hostPort: 5001
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.27-alpine
+          args: ["nginx", "-g", "daemon off;", "-c", "/etc/orbital/nginx.conf"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/orbital}
+          readinessProbe:
+            tcpSocket: {host: 127.0.0.1, port: 5001}
+            periodSeconds: 2
+      volumes:
+        - name: config
+          configMap: {name: orbital-registry-proxy}
