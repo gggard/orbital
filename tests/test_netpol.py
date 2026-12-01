@@ -94,6 +94,15 @@ def test_being_blocked_means_enforced():
     assert result.isolated is True
 
 
+def test_probe_script_retries_a_refused_connection():
+    """Refused may only mean no ready endpoint yet (the control plane
+    starting): seen as a false "enforced" in the cluster e2e."""
+    assert "*refused*" in netpol.PROBE_SCRIPT
+    retry_window = (netpol.REFUSED_ATTEMPTS - 1) * netpol.REFUSED_RETRY_SECONDS
+    assert retry_window >= 60
+    assert retry_window + netpol.REFUSED_ATTEMPTS * 10 < netpol.PROBE_DEADLINE_SECONDS
+
+
 @pytest.mark.parametrize("code", [1, 126, 127, 137])
 def test_any_other_exit_is_an_error_not_a_verdict(code):
     result = netpol.interpret(_pod("Failed", exit_code=code))
@@ -142,6 +151,13 @@ class Clock:
         return self.now
 
 
+def _started_probe(settings, clock):
+    """A probe whose startup delay is over."""
+    probe = netpol.NetworkPolicyProbe(settings, clock)
+    clock.now += netpol.STARTUP_DELAY_SECONDS
+    return probe
+
+
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     monkeypatch.setenv("ORBITAL_DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
@@ -178,7 +194,10 @@ def test_probe_runs_at_startup_then_every_interval(db, cluster, caplog):
     probe = netpol.NetworkPolicyProbe(settings, clock)
     assert _stored(db, settings).status == NetworkPolicyStatus.pending
 
-    probe.tick()  # the first tick creates the pod
+    probe.tick()  # the control plane is still starting
+    assert KEY not in cluster.objects
+    clock.now += netpol.STARTUP_DELAY_SECONDS
+    probe.tick()  # then the pod is created
     assert KEY in cluster.objects
     probe.tick()  # still running: nothing changes
     assert KEY in cluster.objects
@@ -209,7 +228,7 @@ def test_probe_runs_at_startup_then_every_interval(db, cluster, caplog):
 def test_probe_gives_up_on_a_pod_that_never_finishes(db, cluster):
     settings = _settings()
     clock = Clock()
-    probe = netpol.NetworkPolicyProbe(settings, clock)
+    probe = _started_probe(settings, clock)
     probe.tick()
     clock.now += netpol.PROBE_DEADLINE_SECONDS + 61
     probe.tick()
@@ -225,7 +244,7 @@ def test_a_leftover_probe_pod_is_replaced_not_trusted(db, cluster):
     settings = _settings()
     cluster.create_namespaced_pod(NS, netpol.probe_pod(settings))
     _finish(cluster, "Failed", netpol.EXIT_REACHABLE)
-    probe = netpol.NetworkPolicyProbe(settings, Clock())
+    probe = _started_probe(settings, Clock())
     probe.tick()  # 409: delete the old one
     assert KEY not in cluster.objects
     assert _stored(db, settings).status == NetworkPolicyStatus.pending
@@ -236,7 +255,7 @@ def test_a_leftover_probe_pod_is_replaced_not_trusted(db, cluster):
 def test_failing_to_create_the_pod_is_reported(db, cluster):
     settings = _settings()
     cluster.fail_next = 1
-    netpol.NetworkPolicyProbe(settings, Clock()).tick()
+    _started_probe(settings, Clock()).tick()
     stored = _stored(db, settings)
     assert stored.status == NetworkPolicyStatus.error
     assert "could not create the probe pod" in stored.detail
@@ -247,7 +266,7 @@ def test_failing_to_create_the_pod_is_reported(db, cluster):
 )
 def test_no_probe_when_disabled_or_opted_out(db, cluster, overrides):
     settings = _settings(**overrides)
-    netpol.NetworkPolicyProbe(settings, Clock()).tick()
+    _started_probe(settings, Clock()).tick()
     assert cluster.objects == {}
 
 

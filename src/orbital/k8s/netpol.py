@@ -41,24 +41,41 @@ EXIT_BLOCKED = 0
 EXIT_REACHABLE = 3
 # wget's own timeout, and an outer bound in case it hangs elsewhere (DNS)
 CONNECT_TIMEOUT_SECONDS = 5
+# "Connection refused" is ambiguous: a CNI that rejects instead of dropping,
+# or a Service with no ready endpoint yet (kube-proxy rejects, e.g. while the
+# control plane starts - seen in the cluster e2e). So the probe retries a
+# refused connection for about a minute: if the control plane comes up, it
+# gets through; a policy that rejects keeps refusing.
+REFUSED_ATTEMPTS = 7
+REFUSED_RETRY_SECONDS = 10
 # The pod's activeDeadlineSeconds: time to pull the image, start, and probe.
-PROBE_DEADLINE_SECONDS = 120
+PROBE_DEADLINE_SECONDS = 180
 # On top of the deadline, before the reconciler gives up on the pod itself
 # (e.g. it never got scheduled, so the deadline never started).
 _GIVE_UP_GRACE_SECONDS = 60
 # How soon to try again after a probe error (an image pull failure, RBAC
 # missing...) instead of waiting a whole check interval.
 ERROR_RETRY_SECONDS = 300
+# The first probe waits this long after the reconciler starts, for the
+# control plane to be ready behind its Service.
+STARTUP_DELAY_SECONDS = 30
 
 # $1: the control plane's /healthz URL. Writes what happened to the
 # termination message, which the reconciler reads from the pod status.
 PROBE_SCRIPT = f"""\
-if out=$(timeout {CONNECT_TIMEOUT_SECONDS * 2} wget -q -T {CONNECT_TIMEOUT_SECONDS} \
+i=1
+while :; do
+  if out=$(timeout {CONNECT_TIMEOUT_SECONDS * 2} wget -q -T {CONNECT_TIMEOUT_SECONDS} \
 -O /dev/null "$1" 2>&1); then
-  echo "reached $1" > /dev/termination-log
-  exit {EXIT_REACHABLE}
-fi
-echo "could not reach $1: $out" | head -c 500 > /dev/termination-log
+    echo "reached $1" > /dev/termination-log
+    exit {EXIT_REACHABLE}
+  fi
+  case "$out" in *refused*) ;; *) break ;; esac
+  [ "$i" -ge {REFUSED_ATTEMPTS} ] && break
+  i=$((i + 1))
+  sleep {REFUSED_RETRY_SECONDS}
+done
+echo "could not reach $1 (attempt $i): $out" | head -c 500 > /dev/termination-log
 exit {EXIT_BLOCKED}
 """
 
@@ -246,13 +263,14 @@ def current(session: Session, settings: Settings) -> CheckResult:
 class NetworkPolicyProbe:
     """Runs one probe pod at a time, across reconciler ticks, never blocking
     a tick: create the pod, then on later ticks read it until it finishes,
-    record the result and delete it. The first probe starts on the first
-    tick (so at startup), the next one a check interval after a result."""
+    record the result and delete it. The first probe starts shortly after
+    the reconciler (STARTUP_DELAY_SECONDS), the next one a check interval
+    after a result."""
 
     def __init__(self, settings: Settings, clock: Callable[[], float] = time.time):
         self.settings = settings
         self._clock = clock
-        self._next_run = 0.0
+        self._next_run = clock() + STARTUP_DELAY_SECONDS
         self._started: float | None = None
 
     def tick(self) -> None:

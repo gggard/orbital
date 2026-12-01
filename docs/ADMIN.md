@@ -696,7 +696,10 @@ reconciler starts a short-lived probe pod, `orbital-netpol-probe`, in
 `streamlit-apps`. The apps namespace's policy applies to it as to any app;
 it tries an HTTP request to the control-plane Service
 (`ORBITAL_CONTROL_PLANE_SERVICE_HOST`/`_PORT`, `/healthz`) with a 5-second
-timeout, and the connection must be refused or time out. The pod is then
+timeout, and the connection must time out or be refused. A refused
+connection is retried for about a minute first, because a Service with no
+ready endpoint (the control plane still starting) refuses too. The first
+probe runs 30 seconds after the reconciler starts. The pod is then
 deleted. It meets Pod Security "restricted", mounts no service-account
 token, and uses the git image (`alpine/git`, for its busybox `wget`) unless
 `networkPolicy.check.image` names another image with `sh`, `timeout` and
