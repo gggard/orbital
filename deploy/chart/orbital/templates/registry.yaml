@@ -95,6 +95,7 @@ data:
           proxy_set_header Content-Length "";
           proxy_set_header X-Original-URI $request_uri;
           proxy_set_header X-Original-Method $request_method;
+          proxy_set_header X-Original-Content-Type $content_type;
           proxy_set_header Authorization $http_authorization;
         }
         location @unauthorized {

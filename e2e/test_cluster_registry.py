@@ -118,6 +118,10 @@ def test_a_build_can_only_reach_its_own_apps_images(two_apps, registry):
     # nothing of another app's
     assert status("GET", f"/v2/apps/{other}/tags/list") == 403
     assert status("POST", f"/v2/apps/{other}/blobs/uploads/") == 403
+    # nor copying another app's blobs in with a mount whose source is in a
+    # form body (where the gateway can't see it)
+    form = {**auth, "Content-Type": "application/x-www-form-urlencoded"}
+    assert status("POST", f"/v2/apps/{mine}/blobs/uploads/", headers=form) == 403
     # no listing, no writing the base images
     assert status("GET", "/v2/_catalog") == 403
     assert status("POST", "/v2/static-base/blobs/uploads/") == 403

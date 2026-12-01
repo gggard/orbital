@@ -87,6 +87,26 @@ def test_access(who, method, uri, expected):
 
 
 @pytest.mark.parametrize(
+    ("content_type", "expected"),
+    [
+        ("", 200),
+        ("application/octet-stream", 200),
+        ("application/x-www-form-urlencoded", 403),
+        ("Application/X-WWW-Form-Urlencoded; charset=utf-8", 403),
+        ("multipart/form-data; boundary=x", 403),
+    ],
+)
+def test_writes_with_a_form_body_are_refused(content_type, expected):
+    """The registry reads `from`/`mount` from a form body too (Go's FormValue),
+    where the gateway can't see them: `mount=...&from=apps/B` in the body of
+    a POST to A's uploads would otherwise copy B's blobs into A."""
+    for method, uri in (("POST", UPLOAD_A), ("PATCH", f"{UPLOAD_A}u"), ("PUT", f"{UPLOAD_A}u")):
+        assert ra.check(method, uri, build(A), KEY, ADMIN_PW, NOW, content_type) == expected
+    # reads have no body to worry about
+    assert ra.check("GET", MANIFEST_A, build(A), KEY, ADMIN_PW, NOW, content_type) == 200
+
+
+@pytest.mark.parametrize(
     "auth",
     [
         None,
@@ -123,8 +143,8 @@ def test_the_gateway_server_answers_nginx_auth_requests():
     url = f"http://127.0.0.1:{server.server_address[1]}/authz"
     try:
 
-        def ask(method, uri, auth=None):
-            headers = {"X-Original-Method": method, "X-Original-URI": uri}
+        def ask(method, uri, auth=None, extra=None):
+            headers = {"X-Original-Method": method, "X-Original-URI": uri, **(extra or {})}
             if auth:
                 headers["Authorization"] = auth
             return httpx.get(url, headers=headers).status_code
@@ -132,6 +152,8 @@ def test_the_gateway_server_answers_nginx_auth_requests():
         assert ask("GET", MANIFEST_A, build(A, ttl=10**9)) == 200
         assert ask("GET", MANIFEST_B, build(A, ttl=10**9)) == 403
         assert ask("GET", MANIFEST_A) == 401
+        form = {"X-Original-Content-Type": "application/x-www-form-urlencoded"}
+        assert ask("POST", UPLOAD_A, build(A, ttl=10**9), form) == 403
     finally:
         server.shutdown()
 

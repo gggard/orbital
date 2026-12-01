@@ -47,6 +47,10 @@ _REPO_PATH = re.compile(r"^/v2/(?P<name>.+?)/(?P<kind>manifests|blobs|tags|refer
 _APP_ID = re.compile(r"[0-9a-f]{12}")
 _PULL_METHODS = {"GET", "HEAD"}
 _PUSH_METHODS = {"PUT", "POST", "PATCH"}
+# Body types the registry (Go's Request.FormValue) parses as form fields: a
+# `from`/`mount` sent in such a body would never reach `check`, which sees
+# the URL only (nginx passes it no body). Docker clients never send them.
+_FORM_TYPES = {"application/x-www-form-urlencoded", "multipart/form-data"}
 
 
 def sign(key: str, user: str) -> str:
@@ -119,6 +123,7 @@ def check(
     key: str,
     admin_password: str,
     now: float | None = None,
+    content_type: str = "",
 ) -> int:
     """The gateway's verdict on one registry request: 200 (pass it on), 401
     (no valid credential) or 403 (valid, but not allowed this)."""
@@ -141,6 +146,8 @@ def check(
         return 200 if principal.name == ADMIN else 403
     if method not in _PUSH_METHODS or not principal.may_push(repo):
         return 403
+    if content_type.split(";")[0].strip().lower() in _FORM_TYPES:
+        return 403  # parameters in the body that this check can't see
     # a cross-repository blob mount reads the source repository
     source = query.get("from", [None])[0]
     if source is not None and not (_NAME.fullmatch(source) and principal.may_pull(source)):
@@ -159,6 +166,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.headers.get("Authorization"),
             self.key,
             self.admin_password,
+            content_type=self.headers.get("X-Original-Content-Type", ""),
         )
         self.send_response(status)
         self.send_header("Content-Length", "0")

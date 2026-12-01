@@ -329,7 +329,10 @@ default `true`). The gateway is nginx asking a small sidecar
 
 Anything else gets 401, and a valid credential reaching outside its scope
 gets 403. That includes another app's images, a cross-repository mount from
-one, and the catalog.
+one, and the catalog. The gateway checks the request line, not the body, so
+it also refuses writes with a form body
+(`application/x-www-form-urlencoded`, `multipart/form-data`): the registry
+reads a mount's source from those too. Docker clients never send them.
 
 Credentials are signed with a key in the `<release>-registry-auth` Secret
 (kept across upgrades), so the gateway holds no state and never calls the
@@ -338,7 +341,7 @@ restart the control plane) invalidates every credential in use.
 
 Nodes pull through `registry.pullPrefix`. Point it at an address the nodes'
 container runtime can reach that leads to the registry Service: a node-local
-proxy such as minikube's (see `e2e/registry-proxy.yaml`), or an
+proxy (CI uses one: `e2e/registry-proxy.yaml`), or an
 ingress/LoadBalancer with TLS.
 
 **A registry you provide** (`registry.internal.enabled: false`). Orbital
