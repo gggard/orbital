@@ -38,6 +38,7 @@ export type AnalyticsOut = Schemas["AnalyticsOut"];
 export type AdminAppOut = Schemas["AdminAppOut"];
 export type AdminTotals = Schemas["AdminTotals"];
 export type AdminOverviewOut = Schemas["AdminOverviewOut"];
+export type NetworkPolicyCheckOut = Schemas["NetworkPolicyCheckOut"];
 
 export type TokenCreate = Schemas["TokenCreate"];
 export type TokenCreated = Schemas["TokenCreated"];

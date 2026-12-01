@@ -19,6 +19,17 @@ rules:
   - apiGroups: [""]
     resources: [pods, pods/log]
     verbs: [get, list, watch]
+  {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.check.enabled }}
+  # the NetworkPolicy self-check's probe pod (docs/ADMIN.md, "Network
+  # policies"); delete is limited to that pod by name (create can't be)
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames: [orbital-netpol-probe]
+    verbs: [delete]
+  {{- end }}
   # per-app CPU/memory usage (requires metrics-server; absent = feature off)
   - apiGroups: [metrics.k8s.io]
     resources: [pods]

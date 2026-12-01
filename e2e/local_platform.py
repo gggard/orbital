@@ -165,6 +165,8 @@ def local_platform(
         **os.environ,
         "ORBITAL_DATABASE_URL": db_url,
         "ORBITAL_RECONCILER_ENABLED": "false",  # replaced by SimulatedReconciler
+        # no cluster network to check (and no banner in the screenshots)
+        "ORBITAL_NETWORK_POLICY_CHECK_ENABLED": "false",
         "ORBITAL_UI_AUTH_ENABLED": "false",
         "ORBITAL_SECRETS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
     }

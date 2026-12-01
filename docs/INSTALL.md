@@ -14,7 +14,7 @@ development setup on minikube, see [DEVELOPMENT.md](DEVELOPMENT.md) instead.
 | Ingress controller | NGINX Ingress recommended; must support websockets |
 | DNS | subdomain routing: wildcard `*.<apps-domain>` → ingress; **path routing** (`apps.routing=path`): a single apps host suffices | 
 | Container registry | reachable by build pods (push) and by cluster nodes (pull) |
-| NetworkPolicy-enforcing CNI | **required** for the chart's default-deny NetworkPolicies (`networkPolicy.enabled`, default `true`) to actually isolate the `streamlit-apps`/`streamlit-builds`/`streamlit-scans` namespaces — e.g. Calico, Cilium, AKS with "Azure/Calico" networking, GKE with "Dataplane V2" (Cilium). Not every default CNI enforces `NetworkPolicy` (e.g. plain kubenet/AWS VPC CNI without add-ons, or minikube's default driver, silently ignore them). If yours doesn't, either enable enforcement or set `networkPolicy.enabled=false` — shipping policies your CNI won't enforce is a false sense of isolation. |
+| NetworkPolicy-enforcing CNI | **required** for the chart's default-deny NetworkPolicies (`networkPolicy.enabled`, default `true`) to actually isolate the `streamlit-apps`/`streamlit-builds`/`streamlit-scans` namespaces — e.g. Calico, Cilium, AKS with "Azure/Calico" networking, GKE with "Dataplane V2" (Cilium). Not every default CNI enforces `NetworkPolicy` (e.g. plain kubenet/AWS VPC CNI without add-ons, or minikube's default driver, silently ignore them). If yours doesn't, either enable enforcement or set `networkPolicy.enabled=false` — shipping policies your CNI won't enforce is a false sense of isolation. The control plane checks this itself and warns in its log and the console if they aren't enforced ([ADMIN.md](ADMIN.md#network-policies)). |
 | OIDC identity provider | Keycloak, Entra ID, Okta, Dex… — required for console RBAC and private apps |
 | Helm ≥ 3.12, Docker | on the machine performing the install |
 | TLS on the console host | **required** if `auth.console.enabled=true` and `auth.console.sessionCookieSecure` is left at its default (`true`): the console session cookie is marked `Secure` and browsers won't return it over plain HTTP. cert-manager (or any ingress-terminated TLS) covers this; a wildcard certificate for the apps domain is optional beyond that. |
@@ -237,6 +237,9 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 | `networkPolicy.enabled` | `true` | default-deny NetworkPolicies for apps/builds/scans/control-plane namespaces (needs a NetworkPolicy-enforcing CNI) |
 | `networkPolicy.ingressNamespaceSelector` | `{}` (deny all) | **must be set** to your ingress controller's namespace selector, or ingress is denied entirely |
 | `networkPolicy.apps.egressAllowlist` | `[]` | extra CIDRs apps may reach beyond DNS (see [ADMIN.md](ADMIN.md#network-policies)) |
+| `networkPolicy.check.enabled` | `true` | probe that the policies are enforced and warn if not (see [ADMIN.md](ADMIN.md#network-policies)); `false` for clusters isolated another way |
+| `networkPolicy.check.intervalMinutes` | `60` | how often the probe runs (also once at startup) |
+| `networkPolicy.check.image` | `""` (the git image) | probe image; needs `sh`, `timeout` and `wget` |
 
 ## 7. Uninstall
 

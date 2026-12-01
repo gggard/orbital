@@ -11,12 +11,14 @@ import NextLink from "next/link";
 import { useState } from "react";
 import FleetLogsTab from "@/components/admin/FleetLogsTab";
 import FleetScansTab from "@/components/admin/FleetScansTab";
-import { useMe } from "@/lib/api";
+import NetworkPolicyBanner from "@/components/admin/NetworkPolicyBanner";
+import { useAdminOverview, useMe } from "@/lib/api";
 
 const TABS = ["Logs", "Vulnerabilities"] as const;
 
 export default function AdminDashboard() {
   const { data: me, isLoading } = useMe();
+  const { data: overview } = useAdminOverview(me?.role === "admin");
   const [tab, setTab] = useState(0);
 
   if (isLoading || !me) return <Skeleton variant="rounded" height={320} />;
@@ -31,6 +33,7 @@ export default function AdminDashboard() {
   return (
     <Stack spacing={1}>
       <Typography variant="h5">Fleet admin</Typography>
+      <NetworkPolicyBanner check={overview?.network_policy} />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         Reconciler logs and vulnerability scan results across all apps. Fleet-wide app status and
         resource usage are on the{" "}

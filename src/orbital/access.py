@@ -155,6 +155,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     # -- unauthenticated by design -------------------------------------------------------
     ("GET", "/"): Rule(Access.PUBLIC, "console landing page"),
     ("GET", "/healthz"): Rule(Access.PUBLIC, "liveness probe"),
+    ("GET", "/metrics"): Rule(Access.PUBLIC, "Prometheus metrics, not proxied by the console"),
     ("GET", "/api/auth/login"): Rule(Access.PUBLIC, "starts the OIDC login"),
     ("GET", "/api/auth/callback"): Rule(Access.PUBLIC, "OIDC redirect target"),
     ("GET", "/api/auth/logout"): Rule(Access.PUBLIC, "ends the session"),
