@@ -307,6 +307,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/apps/{app_id}/webhook-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Webhook Secret
+         * @description Generate a new webhook secret, replacing any previous one. From now
+         *     on the push webhook requires deliveries signed with it. Returned once:
+         *     only its existence is shown afterwards (`webhook_secret_set`).
+         */
+        post: operations["rotate_webhook_secret_api_v1_apps__app_id__webhook_secret_post"];
+        /**
+         * Delete Webhook Secret
+         * @description Remove the webhook secret: deliveries are no longer required to be signed.
+         */
+        delete: operations["delete_webhook_secret_api_v1_apps__app_id__webhook_secret_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/apps/{app_id}/scans": {
         parameters: {
             query?: never;
@@ -557,10 +583,8 @@ export interface paths {
         put?: never;
         /**
          * Git Push Webhook
-         * @description Generic push webhook: any POST with the correct per-app token triggers a redeploy.
-         *
-         *     Works as the target of GitHub/GitLab/Gitea push webhooks (payload is ignored;
-         *     the tracked branch head is re-resolved at build time).
+         * @description Push webhook for GitHub, GitLab, Gitea, Forgejo, or any sender: see
+         *     the module docstring for what deploys.
          */
         post: operations["git_push_webhook_webhooks_apps__app_id___token__post"];
         delete?: never;
@@ -651,6 +675,8 @@ export interface components {
             url: string;
             /** Webhook Path */
             webhook_path: string;
+            /** Webhook Secret Set */
+            webhook_secret_set: boolean;
             /** Hibernate Enabled */
             hibernate_enabled: boolean;
             /** Hibernate After Seconds */
@@ -886,6 +912,8 @@ export interface components {
             url: string;
             /** Webhook Path */
             webhook_path: string;
+            /** Webhook Secret Set */
+            webhook_secret_set: boolean;
             /** Hibernate Enabled */
             hibernate_enabled: boolean;
             /** Hibernate After Seconds */
@@ -1229,6 +1257,11 @@ export interface components {
             title: string | null;
             /** Target */
             target: string | null;
+        };
+        /** WebhookSecretOut */
+        WebhookSecretOut: {
+            /** Secret */
+            secret: string;
         };
     };
     responses: never;
@@ -1858,6 +1891,68 @@ export interface operations {
                 "application/json": components["schemas"]["SecretsIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_webhook_secret_api_v1_apps__app_id__webhook_secret_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookSecretOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_secret_api_v1_apps__app_id__webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             202: {

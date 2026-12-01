@@ -145,6 +145,10 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("POST", f"{API}/apps/{{app_id}}/reboot"): Rule(Access.MANAGED),
     ("GET", f"{API}/apps/{{app_id}}/secrets"): Rule(Access.MANAGED, "viewers never see secrets"),
     ("PUT", f"{API}/apps/{{app_id}}/secrets"): Rule(Access.MANAGED),
+    ("POST", f"{API}/apps/{{app_id}}/webhook-secret"): Rule(
+        Access.MANAGED, "the new secret is shown once, in this response"
+    ),
+    ("DELETE", f"{API}/apps/{{app_id}}/webhook-secret"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/scan"): Rule(Access.MANAGED),
     # -- platform administration -------------------------------------------------------
     ("GET", f"{API}/admin/overview"): Rule(Access.ADMIN),
@@ -167,7 +171,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", "/activity/{app_id}"): Rule(Access.PUBLIC, "nginx auth_request beacon, always 200"),
     ("POST", "/activity/{app_id}"): Rule(Access.PUBLIC, "nginx auth_request beacon, always 200"),
     ("POST", "/webhooks/apps/{app_id}/{token}"): Rule(
-        Access.PUBLIC, "git push webhook; authenticated by the secret token in the path"
+        Access.PUBLIC,
+        "git push webhook; authenticated by the secret token in the path, and by the "
+        "git host's signature when the app has a webhook secret",
     ),
 }
 

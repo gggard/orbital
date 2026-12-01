@@ -15,7 +15,7 @@ import { useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import CopyField from "@/components/CopyField";
 import TagPicker from "@/components/TagPicker";
-import { deleteApp, patchApp, useMe } from "@/lib/api";
+import { deleteApp, deleteWebhookSecret, patchApp, rotateWebhookSecret, useMe } from "@/lib/api";
 import type { AppOut } from "@/lib/types";
 
 const PYTHON_VERSIONS = ["3.12"];
@@ -66,6 +66,79 @@ export function computePollDirty(app: AppOut, pollEnabled: boolean, pollMinutes:
 export function intervalHelperText(outOfRange: string | false, hints: (string | false)[]): string {
   if (outOfRange) return outOfRange;
   return hints.filter(Boolean).join(" · ") || "leave blank to use the platform default";
+}
+
+// The optional webhook secret (#365): once set, deliveries must carry the git
+// host's signature. The secret is shown once, right after it's generated.
+export function WebhookSecret({
+  app,
+  onSaved,
+}: Readonly<{ app: AppOut; onSaved: (msg: string) => void }>) {
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const generate = () =>
+    run(async () => {
+      setSecret((await rotateWebhookSecret(app.id)).secret);
+      onSaved("webhook secret generated");
+    });
+  const remove = () =>
+    run(async () => {
+      setConfirmRemove(false);
+      setSecret("");
+      await deleteWebhookSecret(app.id);
+      onSaved("webhook secret removed");
+    });
+
+  return (
+    <Stack spacing={1} sx={{ mt: 2 }}>
+      <Typography variant="subtitle2">Webhook secret</Typography>
+      <Typography variant="body2" color="text.secondary">
+        {app.webhook_secret_set
+          ? "Deliveries must be signed with this app's webhook secret; unsigned ones are refused."
+          : "Optional: with a secret, only deliveries signed by your git host are accepted."}
+      </Typography>
+      {secret && (
+        <Alert severity="info">
+          Paste it into the webhook&apos;s <b>Secret</b> field (GitHub, Gitea) or <b>Secret token</b>{" "}
+          (GitLab) now: it won&apos;t be shown again.
+          <CopyField value={secret} />
+        </Alert>
+      )}
+      {error && <Alert severity="error">{error}</Alert>}
+      <Stack direction="row" spacing={1}>
+        <Button variant="outlined" loading={busy} onClick={generate}>
+          {app.webhook_secret_set ? "Rotate secret" : "Generate secret"}
+        </Button>
+        {app.webhook_secret_set && (
+          <Button color="error" disabled={busy} onClick={() => setConfirmRemove(true)}>
+            Remove secret
+          </Button>
+        )}
+      </Stack>
+      <ConfirmDialog
+        open={confirmRemove}
+        title="Remove the webhook secret?"
+        text="Unsigned deliveries to the webhook URL will redeploy the app again."
+        confirmLabel="Remove"
+        onConfirm={remove}
+        onClose={() => setConfirmRemove(false)}
+      />
+    </Stack>
+  );
 }
 
 function SourceFields({
@@ -350,9 +423,10 @@ export default function SettingsTab({
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
             Add this URL as a push webhook (GitHub / GitLab / Gitea) to redeploy on every
-            push to <b>{app.branch}</b>:
+            push to <b>{app.branch}</b>; pushes to other branches are ignored:
           </Typography>
           <CopyField value={webhookUrl} />
+          <WebhookSecret app={app} onSaved={onSaved} />
         </CardContent>
       </Card>
 

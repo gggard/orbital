@@ -82,6 +82,8 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `POST /api/v1/apps/{app_id}/reboot` | managed |  |
 | `GET /api/v1/apps/{app_id}/secrets` | managed | viewers never see secrets |
 | `PUT /api/v1/apps/{app_id}/secrets` | managed |  |
+| `POST /api/v1/apps/{app_id}/webhook-secret` | managed | the new secret is shown once, in this response |
+| `DELETE /api/v1/apps/{app_id}/webhook-secret` | managed |  |
 | `POST /api/v1/apps/{app_id}/scan` | managed |  |
 | `GET /api/v1/admin/overview` | admin |  |
 | `GET /api/v1/admin/activity` | admin |  |
@@ -98,7 +100,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `GET /authz/{app_id}` | public | nginx auth_request for app *viewers*: checks the oauth2-proxy session against the app's `allowed_groups` |
 | `GET /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
 | `POST /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
-| `POST /webhooks/apps/{app_id}/{token}` | public | git push webhook; authenticated by the secret token in the path |
+| `POST /webhooks/apps/{app_id}/{token}` | public | git push webhook; authenticated by the secret token in the path, and by the git host's signature when the app has a webhook secret |
 
 <!-- END GENERATED ACCESS POLICY -->
 

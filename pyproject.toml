@@ -95,6 +95,7 @@ warn_redundant_casts = true
 # functions. test_authz_matrix.py and test_access_doc.py check it.)
 source_paths = [
     "src/orbital/api/security.py",
+    "src/orbital/api/webhooks.py",
     "src/orbital/crypto.py",
     "src/orbital/registry_auth.py",
     "src/orbital/schemas.py",
@@ -115,5 +116,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_api.py",
     "tests/test_static_apps.py",
     "tests/test_build_inputs_properties.py",
+    "tests/test_webhooks.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

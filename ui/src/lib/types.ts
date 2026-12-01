@@ -43,6 +43,7 @@ export type NetworkPolicyCheckOut = Schemas["NetworkPolicyCheckOut"];
 export type TokenCreate = Schemas["TokenCreate"];
 export type TokenCreated = Schemas["TokenCreated"];
 export type TokenOut = Schemas["TokenOut"];
+export type WebhookSecretOut = Schemas["WebhookSecretOut"];
 
 // UI-side refinement: the API types `level` as a free string (it's a plain DB
 // column); the activity rail styles these known values and falls back to
