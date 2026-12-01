@@ -105,6 +105,8 @@ source_paths = [
     "src/orbital/k8s/resources.py",
 ]
 also_copy = ["src/"]
+# log statements: what they say can't change what the code does
+do_not_mutate_patterns = ['^\s*log\.(debug|info|warning|error|exception)\(']
 # the unit tests that exercise them (fast, in-process and deterministic: no
 # chart, cluster or subprocess tests, which would make each mutant take
 # minutes, nor the randomized model and concurrency tests, whose verdict on a
@@ -140,5 +142,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_metrics.py",
     "tests/test_admin.py",
     "tests/test_inspect.py",
+    "tests/test_reconciler_golden.py",
+    "tests/test_resources_golden.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
