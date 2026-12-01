@@ -112,8 +112,9 @@ class Reconciler:
         self.settings = get_settings()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last_sample = 0.0
-        self._last_gc = 0.0
+        # (any time long past: the first pass samples and sweeps)
+        self._last_sample = 0.0  # pragma: no mutate
+        self._last_gc = 0.0  # pragma: no mutate
         self._leader: LeaderLock | None = None
         self._netpol_probe = netpol.NetworkPolicyProbe(self.settings)
         # app id -> (kind, start) of each rollout under way, for
@@ -140,19 +141,20 @@ class Reconciler:
         # with several replicas (PostgreSQL), only the lock holder reconciles
         # (orbital.leader); the others keep sampling metrics for their API
         self._leader = LeaderLock(db.get_engine())
-        standby_logged = False
+        # standby_logged only keeps the "standing by" line to one per stint
+        standby_logged = False  # pragma: no mutate
         while not self._stop.is_set():
             try:
                 if self._leader.acquire():
-                    standby_logged = False
+                    standby_logged = False  # pragma: no mutate
                     telemetry.RECONCILER_LEADER.set(1)
                     with telemetry.tick_timer():
                         self.tick()
                 else:
                     telemetry.RECONCILER_LEADER.set(0)
-                    if not standby_logged:
+                    if not standby_logged:  # pragma: no mutate
                         log.info("another replica runs the reconciler; standing by")
-                        standby_logged = True
+                        standby_logged = True  # pragma: no mutate
                     self.sample_only()
             except Exception:
                 log.exception("reconcile tick failed")
@@ -312,22 +314,22 @@ class Reconciler:
         ns = self.settings.apps_namespace
         resource_kinds = (
             (
-                "Deployment",
+                "Deployment",  # pragma: no mutate (only names the kind in the log line)
                 client.apps_v1().list_namespaced_deployment,
                 client.apps_v1().delete_namespaced_deployment,
             ),
             (
-                "Service",
+                "Service",  # pragma: no mutate (only names the kind in the log line)
                 client.core().list_namespaced_service,
                 client.core().delete_namespaced_service,
             ),
             (
-                "Ingress",
+                "Ingress",  # pragma: no mutate (only names the kind in the log line)
                 client.networking().list_namespaced_ingress,
                 client.networking().delete_namespaced_ingress,
             ),
             (
-                "Secret",
+                "Secret",  # pragma: no mutate (only names the kind in the log line)
                 client.core().list_namespaced_secret,
                 client.core().delete_namespaced_secret,
             ),

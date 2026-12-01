@@ -100,7 +100,8 @@ class _Names:
     def scrub(self, text: str) -> str:
         for value, name in sorted(self.seen.items(), key=lambda kv: -len(kv[0])):
             text = text.replace(value, name)
-        text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z)?", "<time>", text)
+        # (UTC times only: a time without its offset stays, and shows in the diff)
+        text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z)", "<time>", text)
         # a build's registry credential embeds its expiry (registry_auth)
         return re.sub(r"(REGISTRY_AUTH\n\s+value: )\S+", r"\1<credential>", text)
 

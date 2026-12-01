@@ -144,5 +144,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_inspect.py",
     "tests/test_reconciler_golden.py",
     "tests/test_resources_golden.py",
+    "tests/test_reconciler_edges.py",
+    "tests/test_apps_rules.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]
