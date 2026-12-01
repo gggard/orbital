@@ -3,8 +3,10 @@
 import json
 import logging
 
+from .. import registry_auth
 from ..config import Settings
 from ..models import App, ScanResult, Severity, Vulnerability
+from . import digests
 
 log = logging.getLogger(__name__)
 
@@ -12,6 +14,17 @@ log = logging.getLogger(__name__)
 # host's /tmp - isolated per-pod, so the shared-directory risk S5443 warns
 # about doesn't apply here.
 _TRIVY_CACHE_DIR = "/tmp/trivy-cache"  # NOSONAR
+
+
+def _registry_auth_env(settings: Settings) -> list[dict]:
+    """The pull-only registry credential (orbital.registry_auth), for trivy."""
+    if not settings.registry_auth_key:
+        return []
+    user, password = registry_auth.puller_credential(settings.registry_auth_key)
+    return [
+        {"name": "TRIVY_USERNAME", "value": user},
+        {"name": "TRIVY_PASSWORD", "value": password},
+    ]
 
 
 def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
@@ -23,6 +36,8 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
     # it needs the push-form reference (in-cluster registry DNS) to actually
     # pull the image itself.
     push_image = settings.app_image(app.id, scan.build_id, pull=False)
+    if scan.image and "@sha256:" in scan.image:  # the digest the app runs (k8s/digests.py)
+        push_image = digests.pinned(push_image, scan.image.rsplit("@", 1)[1])
     labels = {
         "app.orbital.io/managed-by": "control-plane",
         "app.orbital.io/app-id": app.id,
@@ -68,6 +83,7 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
                                 "vuln",
                                 push_image,
                             ],
+                            "env": _registry_auth_env(settings),
                             "securityContext": {
                                 "allowPrivilegeEscalation": False,
                                 "capabilities": {"drop": ["ALL"]},

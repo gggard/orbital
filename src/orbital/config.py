@@ -37,6 +37,15 @@ class Settings(BaseSettings):
     # generated/BYO Secret's ca.crt key - see docs/ADMIN.md#registry-tls).
     registry_tls_enabled: bool = False
     registry_ca_cert: str = ""
+    # Scoped registry credentials (issue #334, orbital.registry_auth): the
+    # key that signs them, shared with the chart's registry gateway. Set,
+    # builds push and pull only their own app's repository, and nodes and
+    # scans pull with a pull-only credential; empty, the registry is used
+    # without credentials (a registry you provide, see docs/ADMIN.md).
+    registry_auth_key: str = ""
+    # the image pull secret (apps namespace) the control plane keeps with
+    # the pull-only credential, for app Deployments
+    registry_pull_secret: str = "orbital-registry-pull"
 
     # Base images per supported Python version, as repo:tag inside the registry.
     python_versions: dict[str, str] = {"3.12": "streamlit-base:py3.12"}

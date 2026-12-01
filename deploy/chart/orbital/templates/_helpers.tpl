@@ -48,6 +48,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- end -}}
 
+{{- define "orbital.registryAuthEnabled" -}}
+{{- if and .Values.registry.internal.enabled .Values.registry.internal.auth.enabled -}}true{{- end -}}
+{{- end -}}
+
+{{- define "orbital.registryAuthSecretName" -}}
+{{ include "orbital.fullname" . }}-registry-auth
+{{- end -}}
+
 {{- define "orbital.registryServiceFQDN" -}}
 {{ include "orbital.fullname" . }}-registry.{{ .Release.Namespace }}.svc.cluster.local
 {{- end -}}

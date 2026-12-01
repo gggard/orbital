@@ -312,6 +312,73 @@ does not garbage-collect the registry in v1 — configure your registry's own
 retention (or run its GC) periodically. Deleting an app removes its
 Kubernetes resources; images remain in the registry until GC.
 
+### Registry access
+
+A build runs the app's own code: its dependencies' install scripts, or a
+static site's build command. Whatever a build can do in the registry, that
+code can do too. With the chart's internal registry
+(`registry.internal.enabled`), a **gateway** in the registry pod checks every
+request before the registry sees it (`registry.internal.auth.enabled`,
+default `true`). The gateway is nginx asking a small sidecar
+(`orbital.registry_auth`). The registry itself listens on localhost only.
+
+| Who | Credential | May |
+|---|---|---|
+| a build of app *X* | `build.<X>.<expiry>`, minted by the control plane per build, expiring with it | push and pull `apps/<X>`; pull the base images (anything outside `apps/`) |
+| nodes (app pods), scans | `puller`, in the `orbital-registry-pull` image pull secret (apps namespace) and the scan Jobs | pull anything |
+| the chart's base-image Jobs | `admin` (a random password the chart generates) | anything, including listing the catalog |
+
+Anything else gets 401, and a valid credential reaching outside its scope
+gets 403. That includes another app's images, a cross-repository mount from
+one, and the catalog. The gateway checks the request line, not the body, so
+it also refuses writes with a form body
+(`application/x-www-form-urlencoded`, `multipart/form-data`): the registry
+reads a mount's source from those too. Docker clients never send them.
+
+Credentials are signed with a key in the `<release>-registry-auth` Secret
+(kept across upgrades), so the gateway holds no state and never calls the
+control plane. Rotating the key (delete the Secret, `helm upgrade`, then
+restart the control plane) invalidates every credential in use.
+
+A credential's password is an HMAC-SHA256 of its user name with that key,
+on purpose. Code scanners (CodeQL's "use of a broken or weak cryptographic
+hashing algorithm on sensitive data") flag it as a fast hash of a password,
+and that alert is dismissed as a false positive:
+
+- Slow password hashes (bcrypt, scrypt, argon2, PBKDF2) protect passwords
+  people choose, whose stored hashes might leak and be guessed offline.
+  Here nothing is stored, and the only secret is the key: 48 random
+  characters (about 285 bits), out of reach at any hash speed. Forging a
+  credential means knowing the key, and a slower hash doesn't change that.
+- The gateway checks the credential on every registry request, about 75
+  for a typical deploy (a build pulling its base image and pushing the app's,
+  a scan and a node pulling it). Measured on one core: HMAC-SHA256 takes
+  0.001 ms; argon2id 63 ms, PBKDF2-SHA256 (600,000 iterations) 104 ms,
+  bcrypt (cost 12) 289 ms and scrypt (N=2¹⁷) 372 ms, so seconds of CPU per
+  deploy, and queueing when layers are pulled in parallel.
+
+This is the construction JWT's HS256, AWS request signing and the Docker
+registry's own tokens use.
+
+Nodes pull through `registry.pullPrefix`. Point it at an address the nodes'
+container runtime can reach that leads to the registry Service: a node-local
+proxy (CI uses one: `e2e/registry-proxy.yaml`), or an
+ingress/LoadBalancer with TLS.
+
+**A registry you provide** (`registry.internal.enabled: false`). Orbital
+gives builds no credentials there, so the registry must accept pushes from
+build pods without them, and every build can read and write all of it.
+Restrict that on the registry's side:
+
+- **Harbor:** one project for Orbital's app images, with immutable tag rules
+  for `apps/**` and the base images. Limit pushes by network, so only the
+  builds namespace can reach it.
+- **ECR / Artifact Registry:** immutable tags on the repositories, and
+  repository policies that only the cluster's build identity can push.
+
+Since 0.3.2, images are referenced by digest, so overwriting a tag can't
+change what runs. Reads stay open on a registry you provide.
+
 ### Privileged builds
 
 Build Jobs execute untrusted, user-supplied repository content (arbitrary
@@ -649,7 +716,7 @@ weakens any of this fails CI.
 | Build pods: `fetch` init container | **restricted** | it clones untrusted repositories, so it gets none of BuildKit's exceptions |
 | Build pods: `buildkit` container, rootless (default) | baseline, except confinement | unconfined seccomp and AppArmor, and privilege escalation for the setuid `newuidmap`: what [rootless BuildKit requires](https://github.com/moby/buildkit/blob/master/docs/rootless.md) |
 | Build pods: `buildkit` container, `builds.rootless=false` | privileged | see [Privileged builds](#privileged-builds) |
-| In-cluster registry (`registry.internal.enabled`, off by default) | **baseline** | the upstream `registry:2` image runs as root |
+| In-cluster registry (`registry.internal.enabled`, off by default) | **baseline** | the upstream `registry:2` image runs as root; its gateway and authz containers meet **restricted** |
 
 The same build exceptions apply to the chart's base-image build Jobs. To
 enforce these levels at admission as well, label the namespaces for the

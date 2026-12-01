@@ -162,6 +162,15 @@ class Reconciler:
         client.ensure_namespace(self.settings.builds_namespace)
         if self.settings.scan_enabled:
             client.ensure_namespace(self.settings.scans_namespace)
+        if self.settings.registry_auth_key:  # the nodes' credential for app images
+            pull_secret = resources.registry_pull_secret(self.settings)
+            _apply(
+                client.core().create_namespaced_secret,
+                client.core().replace_namespaced_secret,
+                pull_secret["metadata"]["name"],
+                self.settings.apps_namespace,
+                pull_secret,
+            )
         cm = builder.build_support_configmap(self.settings)
         _apply(
             client.core().create_namespaced_config_map,

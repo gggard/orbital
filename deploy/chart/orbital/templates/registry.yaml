@@ -2,8 +2,110 @@
 {{- fail "registry.tls.enabled requires either registry.internal.enabled=true (the chart then generates a self-signed CA/cert) or registry.tls.existingSecret (bring your own registry's CA/cert/key, keys: tls.crt, tls.key, ca.crt)" }}
 {{- end }}
 {{- if .Values.registry.internal.enabled }}
-# Dev/demo in-cluster registry. NOT for production use (no auth, no GC policy).
+# In-cluster registry. With registry.internal.auth.enabled (the default), a
+# gateway in front of it checks scoped credentials (orbital.registry_auth,
+# docs/ADMIN.md "Registry access"); there's no GC policy.
 {{- $tlsEnabled := .Values.registry.tls.enabled }}
+{{- $auth := include "orbital.registryAuthEnabled" . }}
+{{- if $auth }}
+{{- $authName := include "orbital.registryAuthSecretName" . }}
+{{- $existingAuth := lookup "v1" "Secret" .Release.Namespace $authName }}
+{{- $key := "" }}
+{{- $adminPassword := "" }}
+{{- if $existingAuth }}
+{{- $key = index $existingAuth.data "key" | b64dec }}
+{{- $adminPassword = index $existingAuth.data "admin-password" | b64dec }}
+{{- else }}
+{{- $key = randAlphaNum 48 }}
+{{- $adminPassword = randAlphaNum 32 }}
+{{- end }}
+---
+# The key that signs the scoped credentials (the control plane mints them,
+# the gateway checks them) and the admin password (base-image Jobs). Kept
+# across `helm upgrade`s (via `lookup`): rotating the key invalidates every
+# credential in use.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $authName }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "orbital.labels" . | nindent 4 }}
+type: Opaque
+data:
+  key: {{ $key | b64enc }}
+  admin-password: {{ $adminPassword | b64enc }}
+---
+# The admin credential as a Docker config, for the base-image Jobs
+# (templates/base-images-job.yaml) in the builds namespace
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "orbital.fullname" . }}-registry-admin
+  namespace: {{ .Values.builds.namespace }}
+  labels: {{- include "orbital.labels" . | nindent 4 }}
+type: Opaque
+data:
+  config.json: {{ dict "auths" (dict .Values.registry.pushUrl (dict "auth" (printf "admin:%s" $adminPassword | b64enc))) | toJson | b64enc }}
+---
+# The gateway: nginx asks the authz sidecar about every request
+# (auth_request) before passing it to the registry on localhost
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbital.fullname" . }}-registry-gateway
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "orbital.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 1024; }
+    http {
+      access_log /dev/stdout;
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      server {
+        {{- if $tlsEnabled }}
+        listen 5000 ssl;
+        ssl_certificate /etc/registry-tls/tls.crt;
+        ssl_certificate_key /etc/registry-tls/tls.key;
+        {{- else }}
+        listen 5000;
+        {{- end }}
+        client_max_body_size 0;
+        chunked_transfer_encoding on;
+        location /v2/ {
+          auth_request /_authz;
+          error_page 401 = @unauthorized;
+          proxy_pass http://127.0.0.1:5001;
+          proxy_set_header Host $http_host;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_request_buffering off;
+          proxy_buffering off;
+          proxy_read_timeout 900s;
+        }
+        location = /_authz {
+          internal;
+          proxy_pass http://127.0.0.1:8081/authz;
+          proxy_pass_request_body off;
+          proxy_set_header Content-Length "";
+          proxy_set_header X-Original-URI $request_uri;
+          proxy_set_header X-Original-Method $request_method;
+          proxy_set_header X-Original-Content-Type $content_type;
+          proxy_set_header Authorization $http_authorization;
+        }
+        location @unauthorized {
+          add_header WWW-Authenticate 'Basic realm="orbital registry"' always;
+          add_header Docker-Distribution-Api-Version registry/2.0 always;
+          return 401 '{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}';
+        }
+      }
+    }
+{{- end }}
 {{- $secretName := include "orbital.registryTlsSecretName" . }}
 {{- if and $tlsEnabled (not .Values.registry.tls.existingSecret) }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName }}
@@ -69,6 +171,14 @@ spec:
       containers:
         - name: registry
           image: registry:2
+          {{- if $auth }}
+          # behind the gateway: reachable on localhost only
+          env:
+            - name: REGISTRY_HTTP_ADDR
+              value: 127.0.0.1:5001
+            - name: REGISTRY_HTTP_RELATIVEURLS
+              value: "true"
+          {{- else }}
           ports:
             - containerPort: 5000
           {{- if $tlsEnabled }}
@@ -78,14 +188,60 @@ spec:
             - name: REGISTRY_HTTP_TLS_KEY
               value: /etc/registry-tls/tls.key
           {{- end }}
+          {{- end }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/registry
+            {{- if and $tlsEnabled (not $auth) }}
+            - name: registry-tls
+              mountPath: /etc/registry-tls
+              readOnly: true
+            {{- end }}
+        {{- if $auth }}
+        - name: gateway
+          image: {{ .Values.registry.internal.auth.gatewayImage }}
+          command: [nginx, -g, "daemon off;"]
+          ports:
+            - containerPort: 5000
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - name: gateway-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: gateway-tmp
+              mountPath: /tmp
             {{- if $tlsEnabled }}
             - name: registry-tls
               mountPath: /etc/registry-tls
               readOnly: true
             {{- end }}
+        - name: authz
+          image: "{{ .Values.image.controlPlane.repository }}:{{ .Values.image.controlPlane.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.controlPlane.pullPolicy }}
+          command: [python, -m, orbital.registry_auth, --port, "8081"]
+          env:
+            - name: ORBITAL_REGISTRY_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbital.registryAuthSecretName" . }}
+                  key: key
+            - name: ORBITAL_REGISTRY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbital.registryAuthSecretName" . }}
+                  key: admin-password
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+        {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -94,6 +250,13 @@ spec:
         - name: registry-tls
           secret:
             secretName: {{ $secretName }}
+        {{- end }}
+        {{- if $auth }}
+        - name: gateway-config
+          configMap:
+            name: {{ include "orbital.fullname" . }}-registry-gateway
+        - name: gateway-tmp
+          emptyDir: {}
         {{- end }}
 ---
 apiVersion: v1

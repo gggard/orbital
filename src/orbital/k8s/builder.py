@@ -1,5 +1,6 @@
 """Build Job and supporting ConfigMap manifests."""
 
+from .. import registry_auth
 from ..config import Settings
 from ..models import App, AppType, Build
 from . import scripts
@@ -47,6 +48,18 @@ _FETCH_SECURITY = {
     "capabilities": {"drop": ["ALL"]},
     "seccompProfile": {"type": "RuntimeDefault"},
 }
+
+
+def _registry_auth_env(app: App, settings: Settings) -> list[dict]:
+    """The build's own registry credential (orbital.registry_auth): push and
+    pull its app's repository, pull the base images; it expires with the
+    build. BUILD_SH writes it into a Docker config for buildctl."""
+    if not settings.registry_auth_key:
+        return []
+    user, password = registry_auth.build_credential(
+        settings.registry_auth_key, app.id, settings.build_timeout_seconds + 600
+    )
+    return [{"name": "REGISTRY_AUTH", "value": registry_auth.basic_auth(user, password)}]
 
 
 def configured_base_image(app: App, settings: Settings) -> str:
@@ -169,6 +182,7 @@ def build_job(app: App, build: Build, settings: Settings, base_image: str | None
                                 {"name": "IMAGE", "value": push_image},
                                 {"name": "SRC_DIR", "value": SRC_DIR},
                                 {"name": "BUILDKITD_FLAGS", "value": buildkitd_flags},
+                                *_registry_auth_env(app, settings),
                                 {
                                     "name": "REGISTRY_INSECURE",
                                     "value": "false" if settings.registry_tls_enabled else "true",
