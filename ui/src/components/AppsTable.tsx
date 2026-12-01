@@ -88,9 +88,7 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
                 {app.restarts === null ? (
                   "—"
                 ) : app.restarts > 0 ? (
-                  <Tooltip
-                    title={`${app.restarts} container restart${app.restarts === 1 ? "" : "s"}`}
-                  >
+                  <Tooltip title={`${app.restarts} container restart${app.restarts === 1 ? "" : "s"}`}>
                     <Typography component="span" color="warning" sx={{ fontFamily: mono }}>
                       {app.restarts}
                     </Typography>
