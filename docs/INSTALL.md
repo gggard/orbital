@@ -27,10 +27,11 @@ development setup on minikube, see [DEVELOPMENT.md](DEVELOPMENT.md) instead.
 
 These may differ (e.g. minikube's registry addon: push to
 `registry.kube-system.svc.cluster.local:80`, pull via `localhost:5000`). For a
-cloud registry both are usually the same host. The chart can also deploy a
-**dev-only** in-cluster registry (`registry.internal.enabled=true`). That
-in-cluster registry (and build push/pull traffic to it) is plain HTTP by
-default; set `registry.tls.enabled=true` for a TLS-protected option — see
+cloud registry both are usually the same host. The chart can also deploy an
+in-cluster registry (`registry.internal.enabled=true`), with a gateway that
+lets each build reach only its own app's images
+([ADMIN.md#registry-access](ADMIN.md#registry-access)). That in-cluster
+registry (and build push/pull traffic to it) is plain HTTP by default; set `registry.tls.enabled=true` for a TLS-protected option — see
 [ADMIN.md#registry-tls](ADMIN.md#registry-tls) for the tradeoffs and setup.
 
 **Rootless builds.** By default builds run rootless BuildKit. Clusters
@@ -226,7 +227,8 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 | `apps.resources.*` | 250m/1 CPU, 512Mi/2Gi | per-app requests/limits |
 | `builds.rootless` | `true` | rootless vs privileged BuildKit |
 | `registry.pushUrl` / `pullPrefix` | minikube addon | app image registry |
-| `registry.internal.enabled` | `false` | dev-only in-cluster registry |
+| `registry.internal.enabled` | `false` | in-cluster registry |
+| `registry.internal.auth.enabled` | `true` | the in-cluster registry's access gateway: scoped credentials per build ([ADMIN.md#registry-access](ADMIN.md#registry-access)) |
 | `registry.tls.enabled` | `false` | TLS for build-pod↔registry traffic (see [ADMIN.md#registry-tls](ADMIN.md#registry-tls)) — unaffected/off by default so this quick-start needs no extra setup |
 | `registry.tls.existingSecret` | `""` | bring-your-own CA/cert/key Secret (keys `tls.crt`/`tls.key`/`ca.crt`); required when `registry.tls.enabled=true` and `registry.internal.enabled=false` |
 | `baseImages.pythonVersions` | `["3.12"]` | supported Python versions |

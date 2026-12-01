@@ -89,6 +89,9 @@ jobs:
             "${db_args[@]}" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+          # nodes pull app images from the chart's registry as localhost:5001
+          kubectl apply -f e2e/registry-proxy.yaml
+          kubectl -n kube-system rollout status ds/orbital-registry-proxy --timeout=5m
 
       # fail fast (with the replicas' logs) if no replica takes the
       # reconciler lock, instead of every deploy waiting out its timeout
@@ -129,6 +132,8 @@ jobs:
           export ORBITAL_E2E_URL=http://127.0.0.1:8000
           # e2e/test_cluster_failures.py: kubectl is pointed at this cluster
           export ORBITAL_E2E_FAULTS=1
+          # app images live in the chart's registry (minikube-values.yaml)
+          export ORBITAL_E2E_REGISTRY=orbital-platform/orbital-registry
           export ORBITAL_E2E_RECONNECT="pkill -f 'port-forward svc/orbital-control-plane' || true"
           export ORBITAL_E2E_INGRESS="http://$(minikube -p "$PROFILE" ip)"
           # deploy this commit's e2e/fixtures/static-site as the static site
@@ -143,7 +148,8 @@ jobs:
             export ORBITAL_E2E_DEPLOY_TIMEOUT=8m
             extra=(-x)
           fi
-          .venv/bin/pytest e2e/test_cli_cluster.py e2e/test_cluster_failures.py -v \
+          .venv/bin/pytest e2e/test_cli_cluster.py e2e/test_cluster_registry.py \
+            e2e/test_cluster_failures.py -v \
             -p no:cacheprovider "${extra[@]}"
 
       # with 2 replicas, exactly one runs the reconciler; deleting its pod
@@ -314,6 +320,9 @@ jobs:
             --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+          # apps built from now on go to the chart's registry (minikube-values.yaml)
+          kubectl apply -f e2e/registry-proxy.yaml
+          kubectl -n kube-system rollout status ds/orbital-registry-proxy --timeout=5m
           date -u +"%T control plane rolled out" >> upgrade-timeline.txt
           sleep 20  # keep probing once the new control plane reconciles
           touch stop-probing

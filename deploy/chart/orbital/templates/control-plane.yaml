@@ -96,6 +96,14 @@ spec:
                   name: {{ include "orbital.registryTlsSecretName" . }}
                   key: ca.crt
             {{- end }}
+            {{- if include "orbital.registryAuthEnabled" . }}
+            # scoped registry credentials (orbital.registry_auth)
+            - name: ORBITAL_REGISTRY_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "orbital.registryAuthSecretName" . }}
+                  key: key
+            {{- end }}
             - name: ORBITAL_PYTHON_VERSIONS
               value: {{ include "orbital.pythonVersionsJson" . | quote }}
             - name: ORBITAL_STATIC_BASE_IMAGE

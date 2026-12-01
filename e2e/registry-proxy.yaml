@@ -1,0 +1,29 @@
+# CI only (.github/workflows/e2e.yml): lets minikube's nodes pull app images
+# from the chart's internal registry as localhost:5001 (registry.pullPrefix in
+# minikube-values.yaml), the way the minikube registry addon's own proxy
+# serves its registry as localhost:5000. It forwards everything, credentials
+# included: the registry's gateway does the checking (docs/ADMIN.md,
+# "Registry access").
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: orbital-registry-proxy
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels: {app: orbital-registry-proxy}
+  template:
+    metadata:
+      labels: {app: orbital-registry-proxy}
+    spec:
+      containers:
+        - name: registry-proxy
+          image: registry.k8s.io/minikube/kube-registry-proxy:v0.0.11
+          env:
+            - name: REGISTRY_HOST
+              value: orbital-registry.orbital-platform.svc.cluster.local
+            - name: REGISTRY_PORT
+              value: "5000"
+          ports:
+            - containerPort: 80
+              hostPort: 5001

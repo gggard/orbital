@@ -25,3 +25,13 @@ hibernation:
 
 controlPlane:
   reconcileInterval: 2
+
+# App images go to the chart's internal registry, behind its access gateway
+# (issue #334); nodes pull them through e2e/registry-proxy.yaml. (The
+# control-plane image itself stays in minikube's registry addon.)
+registry:
+  pushUrl: orbital-registry.orbital-platform.svc.cluster.local:5000
+  pullPrefix: localhost:5001
+  internal:
+    enabled: true
+    storageSize: 5Gi

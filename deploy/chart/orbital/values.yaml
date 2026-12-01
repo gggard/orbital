@@ -151,6 +151,13 @@ registry:
   internal:
     enabled: false
     storageSize: 10Gi
+    # Scoped credentials (issue #334): a gateway in the registry pod lets a
+    # build push and pull only its own app's repository (plus pull the base
+    # images), nodes and scans pull only, and nobody in without a credential.
+    # See docs/ADMIN.md, "Registry access".
+    auth:
+      enabled: true
+      gatewayImage: nginxinc/nginx-unprivileged:1.27-alpine
   # TLS for build-pod <-> registry traffic (issue #78). Disabled by default
   # so the minikube/dev quick-start needs no extra setup; the plaintext path
   # is then only as safe as your pod network (see the NetworkPolicy note in

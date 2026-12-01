@@ -1,9 +1,11 @@
 """Per-app runtime manifests: Deployment, Service, Ingress, Secret (SPEC §5.3)."""
 
+import base64
 import ipaddress
+import json
 from typing import Any
 
-from .. import crypto
+from .. import crypto, registry_auth
 from ..config import Settings
 from ..models import App, AppState, AppType
 
@@ -68,6 +70,28 @@ PRE_STOP_SLEEP_SECONDS = 5
 TERMINATION_GRACE_SECONDS = 30 + PRE_STOP_SLEEP_SECONDS
 
 
+def registry_pull_secret(settings: Settings) -> dict:
+    """The nodes' image pull secret for app images (apps namespace): the
+    pull-only registry credential (orbital.registry_auth), for the registry
+    as the nodes reach it (registry_pull_prefix)."""
+    user, password = registry_auth.puller_credential(settings.registry_auth_key)
+    host = settings.registry_pull_prefix.split("/", 1)[0]
+    config = {"auths": {host: {"auth": registry_auth.basic_auth(user, password)}}}
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/dockerconfigjson",
+        "metadata": {
+            "name": settings.registry_pull_secret,
+            "namespace": settings.apps_namespace,
+            "labels": MANAGED_BY,
+        },
+        "data": {
+            ".dockerconfigjson": base64.b64encode(json.dumps(config).encode()).decode(),
+        },
+    }
+
+
 def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> dict:
     base_path = settings.base_url_path(app.slug)
     env = [{"name": "HOME", "value": "/home/appuser"}]
@@ -122,6 +146,12 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
                 },
                 "spec": {
                     "automountServiceAccountToken": False,
+                    # the pull-only registry credential (orbital.registry_auth)
+                    **(
+                        {"imagePullSecrets": [{"name": settings.registry_pull_secret}]}
+                        if settings.registry_auth_key
+                        else {}
+                    ),
                     "terminationGracePeriodSeconds": TERMINATION_GRACE_SECONDS,
                     "securityContext": {
                         "runAsNonRoot": True,

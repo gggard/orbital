@@ -87,6 +87,10 @@ spec:
           env:
             - name: BUILDKITD_FLAGS
               value: {{ if $.Values.builds.rootless }}--oci-worker-no-process-sandbox{{ else }}""{{ end }}
+            {{- if include "orbital.registryAuthEnabled" $ }}
+            - name: DOCKER_CONFIG  # the admin credential (templates/registry.yaml)
+              value: /docker-config
+            {{- end }}
           securityContext:
             {{- if $.Values.builds.rootless }}
             seccompProfile: {type: Unconfined}
@@ -100,6 +104,11 @@ spec:
           volumeMounts:
             - name: ctx
               mountPath: /ctx
+            {{- if include "orbital.registryAuthEnabled" $ }}
+            - name: registry-admin
+              mountPath: /docker-config
+              readOnly: true
+            {{- end }}
             - name: buildkitd-config
               mountPath: {{ if $.Values.builds.rootless }}/home/user/.config/buildkit/buildkitd.toml{{ else }}/etc/buildkit/buildkitd.toml{{ end }}
               subPath: buildkitd.toml
@@ -116,6 +125,11 @@ spec:
         - name: buildkitd-config
           configMap:
             name: {{ include "orbital.fullname" $ }}-base-image-build
+        {{- if include "orbital.registryAuthEnabled" $ }}
+        - name: registry-admin
+          secret:
+            secretName: {{ include "orbital.fullname" $ }}-registry-admin
+        {{- end }}
 {{- end }}
 {{- end }}
 
@@ -188,6 +202,10 @@ spec:
           env:
             - name: BUILDKITD_FLAGS
               value: {{ if .Values.builds.rootless }}--oci-worker-no-process-sandbox{{ else }}""{{ end }}
+            {{- if include "orbital.registryAuthEnabled" . }}
+            - name: DOCKER_CONFIG  # the admin credential (templates/registry.yaml)
+              value: /docker-config
+            {{- end }}
           securityContext:
             {{- if .Values.builds.rootless }}
             seccompProfile: {type: Unconfined}
@@ -201,6 +219,11 @@ spec:
           volumeMounts:
             - name: ctx
               mountPath: /ctx
+            {{- if include "orbital.registryAuthEnabled" . }}
+            - name: registry-admin
+              mountPath: /docker-config
+              readOnly: true
+            {{- end }}
             - name: buildkitd-config
               mountPath: {{ if .Values.builds.rootless }}/home/user/.config/buildkit/buildkitd.toml{{ else }}/etc/buildkit/buildkitd.toml{{ end }}
               subPath: buildkitd.toml
@@ -219,4 +242,9 @@ spec:
         - name: buildkitd-config
           configMap:
             name: {{ include "orbital.fullname" . }}-static-base-image-build
+        {{- if include "orbital.registryAuthEnabled" . }}
+        - name: registry-admin
+          secret:
+            secretName: {{ include "orbital.fullname" . }}-registry-admin
+        {{- end }}
 {{- end }}

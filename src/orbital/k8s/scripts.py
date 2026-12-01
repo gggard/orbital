@@ -191,6 +191,12 @@ BUILD_SH = r"""#!/bin/sh
 set -eu
 SRC_DIR="${SRC_DIR:-/workspace/src}"
 METADATA="$(dirname "$SRC_DIR")/build-metadata.json"
+if [ -n "${REGISTRY_AUTH:-}" ]; then
+  # this build's own registry credential (orbital.registry_auth), for buildctl
+  export DOCKER_CONFIG="$(dirname "$SRC_DIR")/.docker"
+  mkdir -p "$DOCKER_CONFIG"
+  printf '{"auths":{"%s":{"auth":"%s"}}}' "${IMAGE%%/*}" "$REGISTRY_AUTH" > "$DOCKER_CONFIG/config.json"
+fi
 echo "[build] building and pushing $IMAGE"
 buildctl-daemonless.sh build \
   --frontend dockerfile.v0 \

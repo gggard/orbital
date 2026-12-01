@@ -1,0 +1,186 @@
+"""Who may read and write what in the internal registry (issue #334).
+
+The chart's registry (`registry.internal.enabled`) sits behind a gateway:
+nginx in the registry pod sends every request to `check` (run by this
+module's server, a sidecar in the same pod) before passing it to the
+registry, which listens on localhost only. Clients use HTTP Basic auth:
+
+- a **build** gets `build.<app id>.<expiry>` with a password signed by the
+  control plane (HMAC of the user name with `registry_auth_key`): it may
+  push and pull `apps/<its app id>` and pull everything outside `apps/` (the
+  base images), until it expires. A build runs the app's own code, so that
+  code can use the credential - for its own app only;
+- **puller** (password signed the same way) may pull everything: the
+  nodes' image pull secret and vulnerability scans;
+- **admin** (a random password the chart generates) may do anything: the
+  chart's base-image Jobs.
+
+Credentials need no state: the gateway checks a signature, so it never
+talks to the control plane or its database.
+
+    python -m orbital.registry_auth --port 8081
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import hashlib
+import hmac
+import os
+import re
+import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+PULLER = "puller"
+ADMIN = "admin"
+BUILD_PREFIX = "build."
+APPS = "apps/"
+
+# a registry repository name (distribution's grammar, lowercase components)
+_COMPONENT = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*"
+_NAME = re.compile(rf"{_COMPONENT}(?:/{_COMPONENT})*")
+_REPO_PATH = re.compile(r"^/v2/(?P<name>.+?)/(?P<kind>manifests|blobs|tags|referrers)(?:/|$)")
+_APP_ID = re.compile(r"[0-9a-f]{12}")
+_PULL_METHODS = {"GET", "HEAD"}
+_PUSH_METHODS = {"PUT", "POST", "PATCH"}
+
+
+def sign(key: str, user: str) -> str:
+    digest = hmac.new(key.encode(), user.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def build_credential(key: str, app_id: str, ttl_seconds: int, now: float | None = None):
+    """(user, password) for a build of `app_id`, valid for `ttl_seconds`."""
+    expiry = int((time.time() if now is None else now) + ttl_seconds)
+    user = f"{BUILD_PREFIX}{app_id}.{expiry}"
+    return user, sign(key, user)
+
+
+def puller_credential(key: str) -> tuple[str, str]:
+    return PULLER, sign(key, PULLER)
+
+
+def basic_auth(user: str, password: str) -> str:
+    """The `auth` value of a Docker config entry / Basic auth token."""
+    return base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+@dataclass(frozen=True)
+class Principal:
+    name: str
+    app_id: str | None = None  # a build's app
+
+    def may_pull(self, repo: str) -> bool:
+        if self.name in (ADMIN, PULLER):
+            return True
+        return repo == f"{APPS}{self.app_id}" or not repo.startswith(APPS)
+
+    def may_push(self, repo: str) -> bool:
+        return self.name == ADMIN or (self.app_id is not None and repo == f"{APPS}{self.app_id}")
+
+
+def authenticate(
+    authorization: str | None, key: str, admin_password: str, now: float | None = None
+) -> Principal | None:
+    if not authorization or not authorization.startswith("Basic "):
+        return None
+    try:
+        user, _, password = (
+            base64.b64decode(authorization[6:].strip(), validate=True).decode().partition(":")
+        )
+    except (binascii.Error, UnicodeDecodeError):
+        return None
+    if user == ADMIN:
+        ok = bool(admin_password) and hmac.compare_digest(password, admin_password)
+        return Principal(ADMIN) if ok else None
+    if not key or not hmac.compare_digest(password, sign(key, user)):
+        return None
+    if user == PULLER:
+        return Principal(PULLER)
+    if user.startswith(BUILD_PREFIX):
+        app_id, _, expiry = user[len(BUILD_PREFIX) :].partition(".")
+        if not _APP_ID.fullmatch(app_id) or not expiry.isdigit():
+            return None
+        if int(expiry) < (time.time() if now is None else now):
+            return None
+        return Principal("build", app_id)
+    return None
+
+
+def check(
+    method: str,
+    uri: str,
+    authorization: str | None,
+    key: str,
+    admin_password: str,
+    now: float | None = None,
+) -> int:
+    """The gateway's verdict on one registry request: 200 (pass it on), 401
+    (no valid credential) or 403 (valid, but not allowed this)."""
+    principal = authenticate(authorization, key, admin_password, now)
+    if principal is None:
+        return 401
+    parts = urlsplit(uri)
+    path, query = parts.path, parse_qs(parts.query)
+    if path in ("/v2", "/v2/"):  # the API version check every client starts with
+        return 200
+    if path.rstrip("/") == "/v2/_catalog":  # lists every repository
+        return 200 if principal.name == ADMIN else 403
+    match = _REPO_PATH.match(path)
+    if match is None or not _NAME.fullmatch(match["name"]):
+        return 403
+    repo = match["name"]
+    if method in _PULL_METHODS:
+        return 200 if principal.may_pull(repo) else 403
+    if method == "DELETE":
+        return 200 if principal.name == ADMIN else 403
+    if method not in _PUSH_METHODS or not principal.may_push(repo):
+        return 403
+    # a cross-repository blob mount reads the source repository
+    source = query.get("from", [None])[0]
+    if source is not None and not (_NAME.fullmatch(source) and principal.may_pull(source)):
+        return 403
+    return 200
+
+
+class _Handler(BaseHTTPRequestHandler):
+    key = ""
+    admin_password = ""
+
+    def do_GET(self) -> None:  # noqa: N802 - http.server's naming
+        status = check(
+            self.headers.get("X-Original-Method", ""),
+            self.headers.get("X-Original-URI", ""),
+            self.headers.get("Authorization"),
+            self.key,
+            self.admin_password,
+        )
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002 - signature
+        pass  # nginx logs every request already
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="The internal registry's authorization check")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8081)
+    args = parser.parse_args()
+    _Handler.key = os.environ.get("ORBITAL_REGISTRY_AUTH_KEY", "")
+    _Handler.admin_password = os.environ.get("ORBITAL_REGISTRY_ADMIN_PASSWORD", "")
+    if not _Handler.key or not _Handler.admin_password:
+        raise SystemExit(
+            "ORBITAL_REGISTRY_AUTH_KEY and ORBITAL_REGISTRY_ADMIN_PASSWORD are required"
+        )
+    ThreadingHTTPServer((args.host, args.port), _Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
