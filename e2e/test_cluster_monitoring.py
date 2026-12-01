@@ -39,7 +39,7 @@ DASHBOARD_UID = "orbital"
 # panels that must show data once an app has been built and deployed
 PANELS_WITH_DATA = {
     "Apps running", "Builds in progress", "Last reconciler pass", "Apps by state",
-    "Builds per hour", "Build duration", "Deploy time", "API requests",
+    "Builds per 5 minutes", "Build duration", "Deploy time", "API requests",
     "Memory per replica", "Registry gateway",
 }  # fmt: skip
 

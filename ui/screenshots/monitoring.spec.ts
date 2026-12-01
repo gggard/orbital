@@ -33,7 +33,7 @@ test("monitoring screenshots", async ({ page }) => {
   await grafanaLogin(page);
 
   // the whole dashboard, every row expanded and rendered
-  await page.setViewportSize({ width: 1600, height: 2350 });
+  await page.setViewportSize({ width: 1600, height: 1900 });
   await page.goto(
     `${GRAFANA}/d/orbital/orbital?orgId=1&from=now-30m&to=now&kiosk&theme=light`,
   );
@@ -58,7 +58,7 @@ test("monitoring screenshots", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${PROMETHEUS}/alerts?search=orbital`);
   await expect(page.getByText("OrbitalReconcilerStalled")).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await page.waitForTimeout(1000); // (the page polls: never network-idle)
   await page.screenshot({
     path: `${OUT}/monitoring-prometheus-alerts.png`,
     animations: "disabled",

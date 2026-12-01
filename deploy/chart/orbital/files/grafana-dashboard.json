@@ -617,7 +617,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Builds per hour",
+      "title": "Builds per 5 minutes",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -635,7 +635,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (outcome) (increase(orbital_build_duration_seconds_count{namespace=\"$namespace\"}[1h]))",
+          "expr": "sum by (outcome) (increase(orbital_build_duration_seconds_count{namespace=\"$namespace\"}[5m]))",
           "legendFormat": "{{outcome}}"
         }
       ],
@@ -701,7 +701,8 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "5m"
     },
     {
       "id": 10,
@@ -1183,7 +1184,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "decimals": 1
         },
         "overrides": []
       },
