@@ -166,6 +166,13 @@ spec:
       ports:
         - {protocol: TCP, port: 8000}
     {{- end }}
+    {{- with .Values.monitoring.scrapeFrom }}
+    # Prometheus scraping /metrics (monitoring.scrapeFrom)
+    - from:
+        - {{- toYaml . | nindent 10 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+    {{- end }}
 {{- if .Values.console.enabled }}
 ---
 # console: ingress only from the ingress controller.

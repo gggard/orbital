@@ -34,6 +34,10 @@ PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
 def _relative_path(v: str, field: str) -> str:
     if v.startswith("/"):
         raise ValueError(f"{field} must be a relative path (no leading '/')")
+    if v.startswith("-"):
+        # read as an option by the build's shell tools and by `streamlit run`
+        # (found by tests/test_build_inputs_properties.py: "-/0")
+        raise ValueError(f"{field} must not start with '-'")
     for segment in v.split("/"):
         if segment == "":
             raise ValueError(f"{field} must not contain empty path segments")

@@ -212,11 +212,14 @@ kind: Service
 metadata:
   name: {{ include "orbital.controlPlaneName" . }}
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "orbital.labels" . | nindent 4 }}
+  labels:
+    {{- include "orbital.labels" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
 spec:
   selector:
     app.kubernetes.io/component: control-plane
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - port: 8000
+    - name: http
+      port: 8000
       targetPort: 8000

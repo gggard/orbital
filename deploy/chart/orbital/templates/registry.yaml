@@ -223,7 +223,9 @@ spec:
         - name: authz
           image: "{{ .Values.image.controlPlane.repository }}:{{ .Values.image.controlPlane.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.controlPlane.pullPolicy }}
-          command: [python, -m, orbital.registry_auth, --port, "8081"]
+          command: [python, -m, orbital.registry_auth, --port, "8081", --metrics-port, "9102"]
+          ports:
+            - {name: metrics, containerPort: 9102}
           env:
             - name: ORBITAL_REGISTRY_AUTH_KEY
               valueFrom:
@@ -264,12 +266,21 @@ kind: Service
 metadata:
   name: {{ include "orbital.fullname" . }}-registry
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "orbital.labels" . | nindent 4 }}
+  labels:
+    {{- include "orbital.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
 spec:
   selector:
     app.kubernetes.io/component: registry
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
-    - port: 5000
+    - name: registry
+      port: 5000
       targetPort: 5000
+    {{- if include "orbital.registryAuthEnabled" . }}
+    # the gateway's verdict counts (docs/ADMIN.md, "Monitoring")
+    - name: metrics
+      port: 9102
+      targetPort: 9102
+    {{- end }}
 {{- end }}

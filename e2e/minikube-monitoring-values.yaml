@@ -1,0 +1,11 @@
+# CI only, with e2e/minikube-values.yaml in the sqlite cluster job: Orbital's
+# monitoring objects for the kube-prometheus-stack of e2e/monitoring-values.yaml.
+monitoring:
+  scrapeFrom:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: monitoring}
+  # as often as that Prometheus scrapes (its scrapeInterval, which Grafana's
+  # data source also uses to size the dashboard's rate() windows)
+  serviceMonitor: {enabled: true, interval: 10s}
+  prometheusRule: {enabled: true}
+  grafanaDashboard: {enabled: true, namespace: monitoring}

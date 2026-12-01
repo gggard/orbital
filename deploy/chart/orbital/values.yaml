@@ -268,3 +268,39 @@ controlPlane:
   resources:
     requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi}
     limits: {cpu: "1", memory: 512Mi, ephemeral-storage: 1Gi}
+
+# Monitoring with Prometheus and Grafana (docs/ADMIN.md, "Monitoring"). The
+# control plane always serves its metrics at /metrics (port 8000), and the
+# internal registry's gateway at port 9102; these only add the objects that
+# the Prometheus Operator (e.g. kube-prometheus-stack) and Grafana's
+# dashboard sidecar pick up. All off by default.
+monitoring:
+  # A NetworkPolicy peer (namespaceSelector and/or podSelector) allowed to
+  # scrape the control plane, whose NetworkPolicy otherwise admits only the
+  # console and the ingress controller. E.g. kube-prometheus-stack in
+  # "monitoring":
+  #   scrapeFrom:
+  #     namespaceSelector:
+  #       matchLabels: {kubernetes.io/metadata.name: monitoring}
+  scrapeFrom: {}
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # extra labels, to match your Prometheus's serviceMonitorSelector
+    # (kube-prometheus-stack's default: release: <its release name>)
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+    # thresholds of the alerts that take one
+    slowWakeSeconds: 60       # 90th percentile of the wait for a sleeping app
+    buildFailureRatio: 0.5    # failed builds over the last hour (at least 3 failures)
+  grafanaDashboard:
+    enabled: false
+    # where Grafana's sidecar looks (kube-prometheus-stack: any namespace,
+    # label grafana_dashboard: "1"); empty namespace = this release's
+    namespace: ""
+    labels:
+      grafana_dashboard: "1"
+    # sidecar annotation for the Grafana folder, if your sidecar uses one
+    folder: Orbital

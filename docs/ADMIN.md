@@ -172,6 +172,111 @@ the private→public transition.
   kubectl -n orbital-platform logs deploy/orbital-control-plane
   ```
 
+### Monitoring the platform with Prometheus and Grafana
+
+The control plane serves Prometheus metrics at `/metrics` on port 8000, and
+the internal registry's gateway on port 9102. The chart can also add what
+the [Prometheus Operator](https://prometheus-operator.dev/) and Grafana pick
+up: ServiceMonitors, alerting rules and a dashboard.
+
+![Orbital's Grafana dashboard: apps by state, builds, wait times](images/monitoring-grafana-overview.png)
+
+**Turning it on.** With [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack)
+installed as release `kps` in namespace `monitoring`:
+
+```yaml
+monitoring:
+  scrapeFrom:            # lets Prometheus through the control plane's NetworkPolicy
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: monitoring}
+  serviceMonitor:
+    enabled: true
+    labels: {release: kps}   # what your Prometheus's serviceMonitorSelector matches
+  prometheusRule:
+    enabled: true
+    labels: {release: kps}   # likewise its ruleSelector
+  grafanaDashboard:
+    enabled: true
+    namespace: monitoring    # where Grafana's dashboard sidecar looks
+```
+
+Install kube-prometheus-stack first: the ServiceMonitor and PrometheusRule
+kinds come with it. Without the Prometheus Operator, scrape the control-plane
+Service's port `http` and the registry Service's port `metrics` at
+`/metrics`, load the alerting rules from the rendered PrometheusRule (`helm
+template ... --show-only templates/monitoring.yaml`), and import
+`deploy/chart/orbital/files/grafana-dashboard.json` into Grafana.
+
+**The metrics.**
+
+| Metric | What |
+|---|---|
+| `orbital_apps{state, app_type}` | apps by state (SPEC §6) and type |
+| `orbital_app_state{app, app_type, state}` | 1 per app, labelled with its state |
+| `orbital_builds_in_progress` | builds pending or running |
+| `orbital_build_duration_seconds{app_type, outcome}` | histogram: builds from start to image pushed, `outcome` `succeeded` or `failed` |
+| `orbital_rollout_duration_seconds{kind, outcome}` | histogram: time until an app runs after its build (`kind="deploy"`), a reboot or new secrets (`restart`), or a visitor's request to wake it (`wake`: what that visitor waits); `outcome="failed"` when it ended in `deploy_failed` |
+| `orbital_app_vulnerabilities{app, severity}` | findings of each app's latest successful image scan |
+| `orbital_reconciler_leader` | 1 on the replica that runs the reconciler |
+| `orbital_reconciler_tick_duration_seconds` | histogram: the reconciler's passes over every app |
+| `orbital_reconciler_last_tick_timestamp_seconds` | when the reconciler last finished a pass |
+| `orbital_reconciler_step_errors_total{app}` | failed reconciler steps (the app's `error` says why) |
+| `orbital_http_requests_total{method, route, status}`, `orbital_http_request_duration_seconds{method, route}` | API requests by route template (`/api/v1/apps/{app_id}`, not the app's id) |
+| `orbital_network_policy_status{status}`, `orbital_tenant_isolation_enforced` | the [NetworkPolicy check](#network-policies) |
+| `orbital_registry_requests_total{verdict, principal, action}` | the registry gateway's verdicts: `allowed`, `unauthenticated` (401) or `forbidden` (403), by credential (`build`, `puller`, `admin`, `none`) and action (`pull`, `push`, `delete`) ([Registry access](#registry-access)) |
+| `orbital_info{version}`, `process_*`, `python_*` | version, and the control plane's CPU, memory and runtime |
+
+The counters and histograms count what one process saw since it started.
+Only the replica that runs the reconciler records builds, rollouts and
+passes, and a rollout under way when the reconciler moves to another replica
+isn't timed. The app, scan and NetworkPolicy metrics come from the database,
+so every replica reports the same values: the dashboard and the alerts take
+`max` across replicas.
+
+**The alerts.**
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `OrbitalControlPlaneDown` | no control-plane replica answers Prometheus for 5 min | critical |
+| `OrbitalReconcilerStalled` | no reconciler pass for 5 min | critical |
+| `OrbitalNoReconcilerLeader` | no replica runs the reconciler for 5 min | critical |
+| `OrbitalTenantIsolationNotEnforced` | the NetworkPolicy check finds policies ignored or disabled | critical |
+| `OrbitalAppDeployFailed` | an app stays in `deploy_failed` for 10 min (one alert per app) | warning |
+| `OrbitalBuildsFailing` | at least 3 builds failed in the last hour, and more than half (`monitoring.prometheusRule.buildFailureRatio`) | warning |
+| `OrbitalSlowWakes` | the 90th percentile of the wake wait exceeds 60 s (`slowWakeSeconds`) over 30 min | warning |
+| `OrbitalCriticalVulnerabilities` | an app's latest scan has critical findings, for an hour | warning |
+| `OrbitalApiErrors` | over 5% of API requests fail with a 5xx for 10 min | warning |
+| `OrbitalBuildDeniedByRegistry` | the registry gateway refused a build's request (it reached outside its own app) | warning |
+
+![The alerting rules in Prometheus](images/monitoring-prometheus-alerts.png)
+
+**The dashboard** ("Orbital", in Grafana's "Orbital" folder) shows, for the
+namespace you pick:
+
+- the platform: apps running, sleeping and failed, builds in progress,
+  whether tenant isolation is enforced, and the time since the last
+  reconciler pass;
+- how long users wait: build duration, deploy time and the wake wait
+  (median and 90th percentile);
+- the control plane: API requests and latency, reconciler passes and step
+  errors, memory and CPU per replica, and the registry gateway's verdicts;
+- the apps needing attention: failed apps, and vulnerabilities by app.
+
+![The whole dashboard](images/monitoring-grafana-dashboard.png)
+
+**Who can read the metrics.** `/metrics` has no authentication, like
+`/healthz`, and it names apps and counts their vulnerabilities. It stays in
+the cluster: the console doesn't forward it, an app's address never serves
+it, and the control plane's NetworkPolicy admits only the console, the
+ingress controller and `monitoring.scrapeFrom`. Where NetworkPolicies aren't
+enforced, though, any pod in the cluster can read it (as the
+`OrbitalTenantIsolationNotEnforced` alert tells you). The gateway's metrics
+are counts only.
+
+To try a dashboard or alert change without a cluster,
+`e2e/monitoring_demo.py` runs the whole chain locally (docs/DEVELOPMENT.md,
+"Documentation screenshots").
+
 ### Python versions & base images
 
 Supported versions come from `baseImages.pythonVersions`. To add one:

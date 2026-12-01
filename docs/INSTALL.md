@@ -242,6 +242,10 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 | `networkPolicy.check.enabled` | `true` | probe that the policies are enforced and warn if not (see [ADMIN.md](ADMIN.md#network-policies)); `false` for clusters isolated another way |
 | `networkPolicy.check.intervalMinutes` | `60` | how often the probe runs (also once at startup) |
 | `networkPolicy.check.image` | `""` (the git image) | probe image; needs `sh`, `timeout` and `wget` |
+| `monitoring.scrapeFrom` | `{}` | NetworkPolicy peer allowed to scrape the control plane's `/metrics`, e.g. your Prometheus's namespace (see [ADMIN.md](ADMIN.md#monitoring-the-platform-with-prometheus-and-grafana)) |
+| `monitoring.serviceMonitor.enabled` | `false` | ServiceMonitors for the Prometheus Operator (control plane, registry gateway); `.labels` to match its selector, `.interval` |
+| `monitoring.prometheusRule.enabled` | `false` | alerting rules (PrometheusRule); `.labels`, `.slowWakeSeconds` (60), `.buildFailureRatio` (0.5) |
+| `monitoring.grafanaDashboard.enabled` | `false` | the Grafana dashboard, as a ConfigMap for Grafana's sidecar; `.namespace`, `.labels` (`grafana_dashboard: "1"`), `.folder` |
 
 ## 7. Uninstall
 

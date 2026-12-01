@@ -1,0 +1,166 @@
+{{- /*
+Monitoring with the Prometheus Operator and Grafana (docs/ADMIN.md,
+"Monitoring"): ServiceMonitors for the control plane's /metrics and the
+registry gateway's, alerting rules, and the Grafana dashboard. The metrics
+themselves are always served; these only tell Prometheus and Grafana.
+*/ -}}
+{{- $cp := include "orbital.controlPlaneName" . -}}
+{{- $cpSel := printf `job="%s", namespace="%s"` $cp .Release.Namespace -}}
+{{- $regSel := printf `job="%s-registry", namespace="%s"` (include "orbital.fullname" .) .Release.Namespace -}}
+{{- with .Values.monitoring }}
+{{- if .serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $cp }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "orbital.labels" $ | nindent 4 }}
+    {{- with .serviceMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: control-plane
+  namespaceSelector:
+    matchNames: [{{ $.Release.Namespace }}]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .serviceMonitor.interval }}
+{{- if include "orbital.registryAuthEnabled" $ }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "orbital.fullname" $ }}-registry
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "orbital.labels" $ | nindent 4 }}
+    {{- with .serviceMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: registry
+  namespaceSelector:
+    matchNames: [{{ $.Release.Namespace }}]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .serviceMonitor.interval }}
+{{- end }}
+{{- end }}
+{{- if .prometheusRule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "orbital.fullname" $ }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "orbital.labels" $ | nindent 4 }}
+    {{- with .prometheusRule.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  groups:
+    - name: orbital
+      rules:
+        - alert: OrbitalControlPlaneDown
+          expr: max(up{ {{- $cpSel -}} }) < 1 or absent(up{ {{- $cpSel -}} })
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: No control-plane replica answers Prometheus.
+            description: The API, the console's backend and the reconciler are all down.
+        - alert: OrbitalReconcilerStalled
+          expr: time() - max(orbital_reconciler_last_tick_timestamp_seconds{ {{- $cpSel -}} }) > 300
+          for: 2m
+          labels: {severity: critical}
+          annotations:
+            summary: The reconciler hasn't finished a pass in over 5 minutes.
+            description: Builds, deploys, wakes and deletes are not progressing. Check the control plane's logs.
+        - alert: OrbitalNoReconcilerLeader
+          expr: sum(orbital_reconciler_leader{ {{- $cpSel -}} }) < 1
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: No control-plane replica runs the reconciler.
+            description: With PostgreSQL, one replica should hold the reconciler lock (docs/ADMIN.md).
+        - alert: OrbitalTenantIsolationNotEnforced
+          expr: max(orbital_tenant_isolation_enforced{ {{- $cpSel -}} }) == 0
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: Tenant isolation is not enforced.
+            description: Apps can reach each other and the control plane (docs/ADMIN.md, "Network policies").
+        - alert: OrbitalAppDeployFailed
+          expr: max by (app) (orbital_app_state{ {{- $cpSel -}}, state="deploy_failed"}) == 1
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: {{`App {{ $labels.app }} failed to deploy.`}}
+            description: {{`Its pods crash or its image can't be pulled; "orbital apps get {{ $labels.app }}" shows why.`}}
+        - alert: OrbitalBuildsFailing
+          expr: |
+            sum(increase(orbital_build_duration_seconds_count{ {{- $cpSel -}}, outcome="failed"}[1h])) >= 3
+            and
+            sum(increase(orbital_build_duration_seconds_count{ {{- $cpSel -}}, outcome="failed"}[1h]))
+              / sum(increase(orbital_build_duration_seconds_count{ {{- $cpSel -}} }[1h])) > {{ .prometheusRule.buildFailureRatio }}
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: {{ printf "More than %v%% of the last hour's builds failed." (mulf .prometheusRule.buildFailureRatio 100) }}
+            description: A shared cause (the registry, base images, the network) is likelier than many broken apps.
+        - alert: OrbitalSlowWakes
+          expr: |
+            histogram_quantile(0.9, sum by (le) (rate(orbital_rollout_duration_seconds_bucket{ {{- $cpSel -}}, kind="wake"}[30m])))
+              > {{ .prometheusRule.slowWakeSeconds }}
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: {{ printf "Visitors wait over %vs for sleeping apps to wake." .prometheusRule.slowWakeSeconds }}
+            description: 90th percentile over 30 minutes. Image pulls or scheduling are the usual causes.
+        - alert: OrbitalCriticalVulnerabilities
+          expr: max by (app) (orbital_app_vulnerabilities{ {{- $cpSel -}}, severity="critical"}) > 0
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: {{`App {{ $labels.app }} has {{ $value }} critical vulnerabilities.`}}
+            description: From its latest image scan. Rebuilding on an updated base image often fixes them.
+        - alert: OrbitalApiErrors
+          expr: |
+            sum(rate(orbital_http_requests_total{ {{- $cpSel -}}, status=~"5.."}[10m]))
+              / sum(rate(orbital_http_requests_total{ {{- $cpSel -}} }[10m])) > 0.05
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: Over 5% of API requests fail with a server error.
+            description: Check the control plane's logs.
+        {{- if include "orbital.registryAuthEnabled" $ }}
+        - alert: OrbitalBuildDeniedByRegistry
+          expr: sum(increase(orbital_registry_requests_total{ {{- $regSel -}}, principal="build", verdict="forbidden"}[15m])) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: A build tried to reach registry images outside its own app.
+            description: Builds run the app's own code. The registry's gateway refused it (docs/ADMIN.md, "Registry access"); its logs show the request.
+        {{- end }}
+{{- end }}
+{{- if .grafanaDashboard.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbital.fullname" $ }}-grafana-dashboard
+  namespace: {{ .grafanaDashboard.namespace | default $.Release.Namespace }}
+  labels:
+    {{- include "orbital.labels" $ | nindent 4 }}
+    {{- with .grafanaDashboard.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- with .grafanaDashboard.folder }}
+  annotations:
+    grafana_folder: {{ . | quote }}
+  {{- end }}
+data:
+  orbital.json: |-
+    {{- $.Files.Get "files/grafana-dashboard.json" | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -50,6 +50,13 @@ ui-e2e:
 docs-screenshots:
 	cd ui && npm run build && npm run screenshots
 
+# the monitoring screenshots: needs helm, Prometheus and Grafana (docs/DEVELOPMENT.md)
+PROMETHEUS ?= prometheus
+GRAFANA_HOME ?= /usr/share/grafana
+docs-screenshots-monitoring:
+	$(VENV)/bin/python e2e/monitoring_demo.py --prometheus $(PROMETHEUS) \
+		--grafana-home $(GRAFANA_HOME) --screenshots
+
 # CLI (cli/): installed into the same venv as the control plane so the
 # contract tests can run CLI commands against the real API in-process
 cli-install: install
@@ -106,4 +113,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-screenshots-monitoring docs-install docs-serve docs-build images push-images

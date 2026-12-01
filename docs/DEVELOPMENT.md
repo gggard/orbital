@@ -379,6 +379,24 @@ linked from the README and `docs/index.html`.
 Timestamps in the pictures are the time they were taken, so every
 regeneration rewrites them. Review the diff for real changes.
 
+**The monitoring screenshots** (docs/ADMIN.md, "Monitoring the platform")
+show Grafana and Prometheus, so they need both, plus `helm`:
+[`e2e/monitoring_demo.py`](../e2e/monitoring_demo.py) runs the demo platform,
+the registry gateway's check, a Prometheus with the chart's alerting rules
+and a Grafana with the chart's dashboard, sends 20 minutes of demo traffic
+(apps deployed, redeployed, put to sleep and woken, a broken build, scans,
+registry pulls), checks that every rule evaluates and every panel shows
+data, then runs `ui/screenshots/monitoring.spec.ts`.
+
+```bash
+make docs-screenshots-monitoring PROMETHEUS=/path/to/prometheus GRAFANA_HOME=/path/to/grafana
+```
+
+Without `--check` or `--screenshots`, the script keeps everything running, to
+try a dashboard or alert change in a browser. Their cluster counterpart is
+`e2e/test_cluster_monitoring.py`, which runs against kube-prometheus-stack in
+the cluster e2e job.
+
 ## Kubernetes manifest policy
 
 Two test files check the security of everything Orbital deploys, against the

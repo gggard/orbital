@@ -16,7 +16,9 @@ fails instead.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -91,7 +93,22 @@ VALUE_SETS = {
         "--set", "controlPlane.replicas=2",
     ],
     "path-routing": ["--set", "apps.routing=path"],
+    "monitoring": [
+        "--set", "registry.internal.enabled=true",
+        "--set", "monitoring.serviceMonitor.enabled=true",
+        "--set", "monitoring.serviceMonitor.labels.release=kps",
+        "--set", "monitoring.prometheusRule.enabled=true",
+        "--set", "monitoring.grafanaDashboard.enabled=true",
+        "--set", "monitoring.grafanaDashboard.namespace=monitoring",
+        "--set", "monitoring.scrapeFrom.namespaceSelector.matchLabels.team=monitoring",
+    ],
 }  # fmt: skip
+# the Prometheus Operator's kinds (ServiceMonitor, PrometheusRule) aren't in
+# the Kubernetes schemas: validated against the published CRD catalog
+CRD_SCHEMAS = (
+    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/"
+    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+)
 
 # The in-cluster registry (registry.internal.enabled, off by default) runs the
 # upstream registry:2 image, which runs as root: it meets "baseline", and these
@@ -125,7 +142,8 @@ def test_manifests_match_kubernetes_schemas(values, tmp_path):
     assert rendered.returncode == 0, rendered.stderr
     result = subprocess.run(
         [_tool("kubeconform"), "-strict", "-summary", "-output", "text",
-         "-kubernetes-version", KUBERNETES_VERSION, "-"],
+         "-kubernetes-version", KUBERNETES_VERSION,
+         "-schema-location", "default", "-schema-location", CRD_SCHEMAS, "-"],
         input=rendered.stdout, capture_output=True, text=True, timeout=300,
     )  # fmt: skip
     assert result.returncode == 0, result.stdout + result.stderr
@@ -288,3 +306,119 @@ def test_network_policy_check_rbac_and_settings():
     assert env["ORBITAL_NETWORK_POLICY_ENABLED"] == "false"
     env = _control_plane_env(manifests("--set", "networkPolicy.check.image=busybox:1.37"))
     assert env["ORBITAL_NETWORK_POLICY_PROBE_IMAGE"] == "busybox:1.37"
+
+
+# -- monitoring (docs/ADMIN.md, "Monitoring") -----------------------------------------
+
+
+def _metric_names(expr: str) -> set[str]:
+    """Metric names a PromQL expression reads (identifiers before `{` or `[`,
+    minus functions and keywords)."""
+    words = set(re.findall(r"\b([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(?=[{\[])", expr))
+    return {w for w in words if w.startswith(("orbital_", "process_", "up"))}
+
+
+def _produced_metrics() -> set[str]:
+    """Every series name the control plane and the registry gateway export."""
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from orbital import registry_auth, telemetry
+
+    names = set()
+    for registry in (telemetry.REGISTRY, registry_auth.METRICS):
+        for family in registry.collect():
+            names.add(family.name)
+            names.update(sample.name for sample in family.samples)
+            if family.type == "histogram":
+                names.update(f"{family.name}_{s}" for s in ("bucket", "count", "sum"))
+            if family.type == "counter":
+                names.add(f"{family.name}_total")
+    # read from the database at scrape time, and the NetworkPolicy check's
+    from orbital.api.prometheus import render as netpol_render
+    from orbital.k8s.netpol import CheckResult
+    from orbital.models import NetworkPolicyStatus
+
+    text = netpol_render(CheckResult(NetworkPolicyStatus.enforced, None, None))
+    names.update(f.name for f in text_string_to_metric_families(text))
+    names.update({"orbital_tenant_isolation_enforced", "orbital_info", "orbital_apps",
+                  "orbital_app_state", "orbital_builds_in_progress",
+                  "orbital_app_vulnerabilities", "up"})  # fmt: skip
+    return names
+
+
+def test_monitoring_is_off_by_default():
+    kinds = {d["kind"] for d in manifests()}
+    assert not kinds & {"ServiceMonitor", "PrometheusRule"}
+    assert not any(
+        d["metadata"]["name"].endswith("grafana-dashboard") for d in manifests()
+    )
+
+
+def test_service_monitors_select_the_control_plane_and_the_gateway():
+    docs = manifests(*VALUE_SETS["monitoring"])
+    services = [d for d in docs if d["kind"] == "Service"]
+    monitors = [d for d in docs if d["kind"] == "ServiceMonitor"]
+    assert {m["metadata"]["name"] for m in monitors} == {
+        "orbital-control-plane", "orbital-registry"}  # fmt: skip
+    for monitor in monitors:
+        assert monitor["metadata"]["labels"]["release"] == "kps"
+        wanted = monitor["spec"]["selector"]["matchLabels"]
+        matched = [s for s in services
+                   if wanted.items() <= s["metadata"]["labels"].items()]  # fmt: skip
+        assert len(matched) == 1, monitor["metadata"]["name"]
+        port = monitor["spec"]["endpoints"][0]["port"]
+        assert port in {p.get("name") for p in matched[0]["spec"]["ports"]}
+    # the gateway serves its metrics on that port
+    registry = next(d for d in docs if d["kind"] == "Deployment"
+                    and d["metadata"]["name"] == "orbital-registry")  # fmt: skip
+    authz = next(c for c in pod_spec_of(registry)["containers"] if c["name"] == "authz")
+    assert "--metrics-port" in authz["command"]
+
+
+def test_prometheus_may_scrape_the_control_plane():
+    docs = manifests(*VALUE_SETS["monitoring"])
+    policy = next(d for d in docs if d["kind"] == "NetworkPolicy"
+                  and d["metadata"]["name"].endswith("control-plane-default-deny"))  # fmt: skip
+    rules = policy["spec"]["ingress"]
+    assert {"from": [{"namespaceSelector": {"matchLabels": {"team": "monitoring"}}}],
+            "ports": [{"protocol": "TCP", "port": 8000}]} in rules  # fmt: skip
+
+
+def test_alerts_and_dashboard_read_metrics_that_exist():
+    """Every metric an alert or a dashboard panel queries is one Orbital
+    exports: a renamed metric must not leave a silent alert or empty panel."""
+    docs = manifests(*VALUE_SETS["monitoring"])
+    rule = next(d for d in docs if d["kind"] == "PrometheusRule")
+    alerts = rule["spec"]["groups"][0]["rules"]
+    assert {a["alert"] for a in alerts} >= {
+        "OrbitalReconcilerStalled", "OrbitalTenantIsolationNotEnforced",
+        "OrbitalAppDeployFailed", "OrbitalBuildDeniedByRegistry"}  # fmt: skip
+    dashboard_cm = next(d for d in docs if d["kind"] == "ConfigMap"
+                        and d["metadata"]["name"] == "orbital-grafana-dashboard")  # fmt: skip
+    assert dashboard_cm["metadata"]["namespace"] == "monitoring"
+    assert dashboard_cm["metadata"]["labels"]["grafana_dashboard"] == "1"
+    dashboard = json.loads(dashboard_cm["data"]["orbital.json"])
+    assert dashboard["uid"] == "orbital"
+    exprs = [a["expr"] for a in alerts] + [
+        t["expr"] for p in dashboard["panels"] for t in p.get("targets", [])
+    ]
+    produced = _produced_metrics()
+    for expr in exprs:
+        missing = _metric_names(expr) - produced
+        assert not missing, f"{expr!r} reads {missing}"
+    # the alerts select this release's Services, as the ServiceMonitors name them
+    assert all('namespace="orbital-platform"' in a["expr"] for a in alerts)
+
+
+def test_alert_rules_are_valid_promql(tmp_path):
+    """promtool's own check, when it's installed (PROMTOOL_BIN or PATH)."""
+    promtool = os.environ.get("PROMTOOL_BIN") or shutil.which("promtool")
+    if not promtool:
+        pytest.skip("promtool not installed")
+    docs = manifests(*VALUE_SETS["monitoring"])
+    rule = next(d for d in docs if d["kind"] == "PrometheusRule")
+    path = tmp_path / "rules.yaml"
+    path.write_text(yaml.safe_dump(rule["spec"]))
+    result = subprocess.run([promtool, "check", "rules", str(path)],
+                            capture_output=True, text=True)  # fmt: skip
+    assert result.returncode == 0, result.stdout + result.stderr

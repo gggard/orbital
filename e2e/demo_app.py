@@ -154,3 +154,62 @@ def _feed_metrics() -> None:
 
 
 threading.Thread(target=_feed_metrics, daemon=True, name="demo-metrics").start()
+
+
+# -- the reconciler's metrics (orbital.telemetry) -----------------------------------
+# The simulated reconciler (local_platform.py) runs in another process and
+# moves apps along in a fraction of a second; this records what the real one
+# would, for the monitoring screenshots (docs/ADMIN.md, "Monitoring"): each
+# finished build with its (demo) duration, each rollout and wake with a
+# realistic one, and the reconciler's passes.
+
+
+def _feed_telemetry() -> None:
+    from orbital import telemetry
+    from orbital.models import BuildPhase
+
+    while db._SessionLocal is None:
+        time.sleep(0.5)
+    telemetry.RECONCILER_LEADER.set(1)
+    seen_builds: set[str] = set()
+    last_state: dict[str, AppState] = {}
+    before_deploying: dict[str, AppState] = {}
+    rounds = 0
+    while True:
+        rounds += 1
+        try:
+            with db.session_scope() as session:
+                apps = session.scalars(select(App)).all()
+                finished = session.scalars(
+                    select(Build).where(Build.phase.in_([BuildPhase.succeeded, BuildPhase.failed]))
+                ).all()
+                for build in finished:
+                    if build.id not in seen_builds:
+                        seen_builds.add(build.id)
+                        target = session.get(App, build.app_id)
+                        if target is not None:
+                            telemetry.observe_build(build, target.app_type)
+                for target in apps:
+                    previous = last_state.get(target.id)
+                    if target.state == AppState.deploying and previous != AppState.deploying:
+                        before_deploying[target.id] = previous or AppState.building
+                    arrived = previous not in (None, AppState.running)
+                    if target.state == AppState.running and arrived:
+                        came_from = before_deploying.pop(target.id, previous)
+                        kind = {AppState.sleeping: "wake", AppState.building: "deploy"}.get(
+                            came_from, "restart"
+                        )
+                        base = {"wake": 7, "deploy": 12, "restart": 9}[kind]
+                        seconds = base + _seed(target.id, str(time.time() // 60)) % 20
+                        telemetry.ROLLOUT_DURATION.labels(kind, "running").observe(seconds)
+                    last_state[target.id] = target.state
+            if rounds % 10 == 0:  # a pass every 2 s, like reconcileInterval
+                pass_seconds = 0.04 + 0.01 * len(apps) + (_seed(str(time.time())) % 100) / 2000
+                telemetry.TICK_DURATION.observe(pass_seconds)
+                telemetry.LAST_TICK.set(time.time())
+        except Exception:  # noqa: BLE001 - demo data only; try again next round
+            pass
+        time.sleep(0.2)  # often enough to see the simulated deploying state
+
+
+threading.Thread(target=_feed_telemetry, daemon=True, name="demo-telemetry").start()
