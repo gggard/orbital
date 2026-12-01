@@ -31,7 +31,7 @@ from ..models import (
     Severity,
     ensure_aware,
 )
-from . import builder, client, digests, metrics, resources, scanner
+from . import builder, client, digests, metrics, netpol, resources, scanner
 from .inspect import build_log_tail, scan_log
 
 log = logging.getLogger(__name__)
@@ -115,6 +115,7 @@ class Reconciler:
         self._last_sample = 0.0
         self._last_gc = 0.0
         self._leader: LeaderLock | None = None
+        self._netpol_probe = netpol.NetworkPolicyProbe(self.settings)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -218,6 +219,12 @@ class Reconciler:
             self._gc_orphaned_resources(apps)
         except Exception:
             log.exception("metrics sampling / orphan sweep failed; retrying next tick")
+        # the NetworkPolicy self-check's probe pod (issue #336): starts on the
+        # first tick, then every network_policy_check_interval_seconds
+        try:
+            self._netpol_probe.tick()
+        except Exception:
+            log.exception("NetworkPolicy check failed; retrying next tick")
 
     def _reconcile(self, session, app: App) -> None:
         try:

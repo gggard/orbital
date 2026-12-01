@@ -1275,6 +1275,27 @@
         }
       }
     },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "metrics"
+        ],
+        "summary": "Prometheus Metrics",
+        "operationId": "prometheus_metrics_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/tokens": {
       "get": {
         "tags": [
@@ -1828,12 +1849,16 @@
             },
             "type": "array",
             "title": "Apps"
+          },
+          "network_policy": {
+            "$ref": "#/components/schemas/NetworkPolicyCheckOut"
           }
         },
         "type": "object",
         "required": [
           "totals",
-          "apps"
+          "apps",
+          "network_policy"
         ],
         "title": "AdminOverviewOut"
       },
@@ -2968,6 +2993,74 @@
           "mem"
         ],
         "title": "MetricsPoint"
+      },
+      "NetworkPolicyCheckOut": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/NetworkPolicyStatus"
+          },
+          "isolated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isolated"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "isolated",
+          "message",
+          "detail",
+          "checked_at"
+        ],
+        "title": "NetworkPolicyCheckOut",
+        "description": "The NetworkPolicy self-check (k8s/netpol.py, docs/ADMIN.md \"Network\npolicies\"). `isolated` is false when tenant isolation is known not to be\nenforced (status \"not_enforced\" or \"disabled\"), null when unknown."
+      },
+      "NetworkPolicyStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "enforced",
+          "not_enforced",
+          "disabled",
+          "not_checked",
+          "error"
+        ],
+        "title": "NetworkPolicyStatus",
+        "description": "Outcome of the NetworkPolicy self-check (k8s/netpol.py)."
       },
       "PendingAction": {
         "type": "string",

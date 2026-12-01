@@ -7,7 +7,7 @@ from sqlalchemy import select
 from .. import logbuffer
 from ..config import Settings, get_settings
 from ..db import DbSession
-from ..k8s import metrics
+from ..k8s import metrics, netpol
 from ..models import App, AppState, Event, ScanResult
 from ..schemas import (
     AdminAppOut,
@@ -15,6 +15,7 @@ from ..schemas import (
     AdminScanOut,
     AdminTotals,
     EventOut,
+    NetworkPolicyCheckOut,
     ScanOut,
     VulnerabilityOut,
 )
@@ -72,6 +73,17 @@ def overview(
             mem=mem_total,
         ),
         apps=rows,
+        network_policy=network_policy_out(netpol.current(db, settings)),
+    )
+
+
+def network_policy_out(result: netpol.CheckResult) -> NetworkPolicyCheckOut:
+    return NetworkPolicyCheckOut(
+        status=result.status,
+        isolated=result.isolated,
+        message=result.message,
+        detail=result.detail,
+        checked_at=result.checked_at,
     )
 
 

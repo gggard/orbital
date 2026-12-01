@@ -25,6 +25,7 @@ import AppsFilterBar, { applyFilter, EMPTY_FILTER, filterCount } from "@/compone
 import AppsTable from "@/components/AppsTable";
 import CreateAppDialog from "@/components/CreateAppDialog";
 import FleetHealthStrip from "@/components/FleetHealthStrip";
+import NetworkPolicyBanner from "@/components/admin/NetworkPolicyBanner";
 import Logo from "@/components/Logo";
 import { useAdminOverview, useApps, useMe } from "@/lib/api";
 import type { AdminAppOut, AppState } from "@/lib/types";
@@ -216,6 +217,8 @@ export default function AppsOverview() {
           />
         </Stack>
       )}
+
+      {isAdmin && <NetworkPolicyBanner check={overview?.network_policy} />}
 
       <FleetHealthStrip
         apps={allApps}

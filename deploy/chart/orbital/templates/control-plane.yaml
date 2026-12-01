@@ -132,6 +132,16 @@ spec:
               value: "{{ include "orbital.controlPlaneName" . }}.{{ .Release.Namespace }}.svc.cluster.local"
             - name: ORBITAL_CONTROL_PLANE_SERVICE_PORT
               value: "8000"
+            - name: ORBITAL_NETWORK_POLICY_ENABLED
+              value: {{ .Values.networkPolicy.enabled | quote }}
+            - name: ORBITAL_NETWORK_POLICY_CHECK_ENABLED
+              value: {{ .Values.networkPolicy.check.enabled | quote }}
+            - name: ORBITAL_NETWORK_POLICY_CHECK_INTERVAL_SECONDS
+              value: {{ mul .Values.networkPolicy.check.intervalMinutes 60 | quote }}
+            {{- with .Values.networkPolicy.check.image }}
+            - name: ORBITAL_NETWORK_POLICY_PROBE_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.auth.console.enabled }}
             - name: ORBITAL_UI_AUTH_ENABLED
               value: "true"

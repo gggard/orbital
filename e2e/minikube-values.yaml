@@ -17,8 +17,19 @@ console:
 builds:
   rootless: false  # user namespaces are unavailable inside minikube's docker driver
 
+# On, although CI's minikube (the bridge CNI, .github/actions/e2e-cluster)
+# doesn't enforce NetworkPolicy: e2e/test_cli_cluster.py checks that the
+# control plane's self-check notices (docs/ADMIN.md, "Network policies").
+# The selectors are what an enforcing CNI would need for this setup.
 networkPolicy:
-  enabled: false   # minikube's default CNI doesn't enforce them (see examples/minikube-values.yaml)
+  enabled: true
+  ingressNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ingress-nginx
+  registryEgress:   # the minikube registry addon
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
 
 hibernation:
   enabled: false   # keep e2e apps awake for the whole run

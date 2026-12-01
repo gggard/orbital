@@ -4,7 +4,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from .models import AppState, AppType, BuildPhase, PendingAction, ScanStatus, Severity
+from .models import (
+    AppState,
+    AppType,
+    BuildPhase,
+    NetworkPolicyStatus,
+    PendingAction,
+    ScanStatus,
+    Severity,
+)
 
 SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
@@ -346,9 +354,22 @@ class AdminTotals(BaseModel):
     mem: float
 
 
+class NetworkPolicyCheckOut(BaseModel):
+    """The NetworkPolicy self-check (k8s/netpol.py, docs/ADMIN.md "Network
+    policies"). `isolated` is false when tenant isolation is known not to be
+    enforced (status "not_enforced" or "disabled"), null when unknown."""
+
+    status: NetworkPolicyStatus
+    isolated: bool | None
+    message: str  # plain-language summary, shown as is by the console
+    detail: str | None  # what the probe saw, when it ran
+    checked_at: datetime | None  # when the probe last finished
+
+
 class AdminOverviewOut(BaseModel):
     totals: AdminTotals
     apps: list[AdminAppOut]
+    network_policy: NetworkPolicyCheckOut
 
 
 class AnalyticsOut(BaseModel):
