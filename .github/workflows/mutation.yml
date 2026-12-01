@@ -1,0 +1,53 @@
+name: Mutation testing
+
+# Weekly mutation testing (docs/DEVELOPMENT.md, "Mutation testing"): mutmut
+# makes small changes to the security-critical modules listed in
+# pyproject.toml ([tool.mutmut]) and checks that a test fails for each. A
+# mutant no test notices is a gap in the tests. Too slow for every PR. The
+# run summary has each module's score; the report artifact has every
+# surviving mutant's diff. Survivors don't fail the run (yet): read them,
+# then add a test or mark the mutant as equivalent (# pragma: no mutate).
+
+on:
+  schedule:
+    - cron: "23 4 * * 0"   # Sundays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: make install
+
+      - name: Run mutmut
+        run: .venv/bin/mutmut run --max-children 4
+
+      - name: Summarize
+        if: always()
+        run: |
+          .venv/bin/python scripts/mutation_report.py \
+            --summary "$GITHUB_STEP_SUMMARY" --report mutation-report.md
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutation-report.md
+          if-no-files-found: ignore

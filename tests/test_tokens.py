@@ -146,3 +146,90 @@ def test_role_reresolved_live_groups_snapshotted(client, monkeypatch):
 
     me = client.get("/api/v1/me", headers=bearer(token))
     assert me.json()["role"] == "admin"
+
+
+# -- the token check itself (found by mutation testing) ---------------------------
+
+
+def _check(client, token: str, now: datetime | None = None, monkeypatch=None):
+    """orbital.api.security._user_from_token, in a session that commits."""
+    from orbital import db
+    from orbital.api import security
+
+    if now is not None:
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+
+        monkeypatch.setattr(security, "datetime", _Clock)
+    else:
+        security.datetime = datetime  # the real clock
+    with db.session_scope(write=True) as session:
+        return security._user_from_token(token, session, get_settings())
+
+
+def _refusal(call) -> tuple[int, str]:
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as caught:
+        call()
+    return caught.value.status_code, caught.value.detail
+
+
+def _stored():
+    from orbital import db
+    from orbital.models import ApiToken
+
+    with db.session_scope() as session:
+        rec = session.query(ApiToken).one()
+        session.expunge(rec)
+        return rec
+
+
+def test_the_token_check_says_why(client, monkeypatch):
+    assert _refusal(lambda: _check(client, "orbpat_nope")) == (401, "invalid API token")
+    token = issue_token(client, ALICE, ttl_days=1)
+    expires = _stored().expires_at
+    later = expires.replace(tzinfo=UTC) + timedelta(seconds=1)
+    assert _refusal(lambda: _check(client, token, later, monkeypatch)) == (
+        401,
+        "API token has expired",
+    )
+    monkeypatch.setenv("ORBITAL_CREATOR_GROUPS", '["someone-else"]')
+    get_settings.cache_clear()
+    assert _refusal(lambda: _check(client, token)) == (
+        403,
+        "your groups grant no access to this console",
+    )
+
+
+def test_a_token_is_valid_until_its_expiry_and_records_its_use(client, monkeypatch):
+    token = issue_token(client, ALICE, ttl_days=1)
+    assert _stored().last_used_at is None
+    expires = _stored().expires_at.replace(tzinfo=UTC)
+    assert _check(client, token, expires, monkeypatch).email == "alice@example.com"
+    used = _stored().last_used_at
+    assert used is not None and used.replace(tzinfo=UTC) == expires
+
+
+def test_a_tokens_last_use_is_right_whatever_the_servers_timezone(client, monkeypatch):
+    import time
+
+    from orbital import db
+    from orbital.api import security
+    from orbital.models import ApiToken
+
+    token = issue_token(client, ALICE)
+    security.datetime = datetime  # the real clock
+    monkeypatch.setenv("TZ", "Asia/Tokyo")  # local time is UTC+9 here
+    time.tzset()
+    try:
+        with db.session_scope(write=True) as session:
+            security._user_from_token(token, session, get_settings())
+            used = session.query(ApiToken).one().last_used_at
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+    assert abs(used - datetime.now(UTC)) < timedelta(minutes=1)

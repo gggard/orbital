@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from orbital.api.security import User, get_current_user, resolve_role
@@ -114,3 +115,65 @@ def test_get_current_user_disabled_auth_returns_dev_admin():
     user = get_current_user(FakeRequest(), db=None, settings=settings)  # auth off: no DB use
     assert user == User(email="dev@localhost", groups=[], role="admin")
     assert user.is_admin
+
+
+# -- what each guard answers (the API's error contract; the CLI prints them) -------
+# (found by mutation testing: the tests checked status codes, not messages)
+
+
+class _Request:
+    def __init__(self, session: dict, headers: dict | None = None):
+        self.session = {"user": session} if session is not None else {}
+        self.headers = headers or {}
+
+
+def _auth() -> Settings:
+    return Settings(ui_auth_enabled=True, session_secret="s" * 32, admin_groups=["admins"],
+                    creator_groups=["team"], viewer_groups=["viewers"])  # fmt: skip
+
+
+def _refusal(call) -> tuple[int, str]:
+    with pytest.raises(HTTPException) as caught:
+        call()
+    return caught.value.status_code, caught.value.detail
+
+
+def test_session_users_and_their_refusals():
+    auth = _auth()
+    assert _refusal(lambda: get_current_user(_Request(None), None, auth)) == (401, "not signed in")
+    assert _refusal(lambda: get_current_user(_Request({"email": "e@x", "groups": ["nobody"]}),
+                                             None, auth)) == (
+        403, "your groups grant no access to this console")  # fmt: skip
+    # a session without groups (an old cookie) is refused, not a server error
+    assert _refusal(lambda: get_current_user(_Request({"email": "e@x"}), None, auth))[0] == 403
+    # and one without an email still names no one
+    user = get_current_user(_Request({"groups": ["admins"]}), None, auth)
+    assert user == User(email="", groups=["admins"], role="admin")
+
+
+VIEWER = User("v@x", ["team"], "viewer")
+CREATOR = User("c@x", ["team"], "creator")
+OUTSIDER = User("o@x", ["other"], "creator")
+
+
+def test_the_guards_say_why():
+    from orbital.api import security as sec
+    from orbital.models import App
+
+    app = App(slug="a", owner_groups=["team"])
+    assert _refusal(lambda: sec.visible_app(OUTSIDER, app)) == (404, "app not found")
+    assert _refusal(lambda: sec.managed_app(VIEWER, app)) == (
+        403, "read-only access: your role cannot modify this app")  # fmt: skip
+    assert _refusal(lambda: sec.require_creator(VIEWER)) == (403, "your role cannot create apps")
+    assert _refusal(lambda: sec.require_admin(CREATOR)) == (403, "admin only")
+    publish = Settings(public_sharing_groups=["comms", "web"])
+    status, detail = _refusal(lambda: sec.require_publish(CREATOR, publish))
+    assert (status, detail) == (
+        403,
+        "making apps public is restricted on this platform (allowed groups: comms, web)",
+    )
+    # and let through who they should
+    assert sec.managed_app(CREATOR, app) is app
+    assert (
+        sec.require_creator(CREATOR) is None and sec.require_admin(User("a", [], "admin")) is None
+    )

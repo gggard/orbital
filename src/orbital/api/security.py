@@ -64,17 +64,19 @@ def get_current_user(
     if not settings.ui_auth_enabled:
         return User(email="dev@localhost", groups=[], role="admin")
 
-    auth_header = request.headers.get("Authorization", "")
+    # (header names are case-insensitive, and no header means no token)
+    auth_header = request.headers.get("Authorization", "")  # pragma: no mutate
     if auth_header.startswith("Bearer "):
         return _user_from_token(auth_header.removeprefix("Bearer ").strip(), db, settings)
 
     sess = request.session.get("user")
     if not sess:
         raise HTTPException(401, "not signed in")
-    role = resolve_role(sess.get("groups", []), settings)
+    groups = sess.get("groups", [])
+    role = resolve_role(groups, settings)
     if role is None:
         raise HTTPException(403, "your groups grant no access to this console")
-    return User(email=sess.get("email", ""), groups=sess.get("groups", []), role=role)
+    return User(email=sess.get("email", ""), groups=groups, role=role)
 
 
 def can_see(user: User, app: App) -> bool:

@@ -336,3 +336,12 @@ def test_an_apps_address_never_serves_the_metrics(db, monkeypatch):
     with TestClient(app) as api:
         assert api.get("/metrics", headers={"host": "gone.apps.example.com"}).status_code == 404
         assert api.get("/metrics", headers={"host": "10.244.0.12:8000"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "action"),
+    [("GET", "pull"), ("HEAD", "pull"), ("PUT", "push"), ("POST", "push"), ("PATCH", "push"),
+     ("DELETE", "delete"), ("OPTIONS", "other")],
+)  # fmt: skip
+def test_the_gateway_names_each_requests_action(method, action):
+    assert ra._action(method) == action

@@ -30,6 +30,7 @@ dev = [
     "mypy>=2.4.1",
     "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
     "pyyaml>=6.0.3",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
+    "mutmut>=3.3",
 ]
 docs = [
     "mkdocs-material>=9.8.2",
@@ -86,3 +87,33 @@ mypy_path = "src"
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+[tool.mutmut]
+# Mutation testing (docs/DEVELOPMENT.md, "Mutation testing"; weekly in
+# .github/workflows/mutation.yml): the security-critical modules first.
+# (access.py, the permission table, is data: mutmut only changes code inside
+# functions. test_authz_matrix.py and test_access_doc.py check it.)
+source_paths = [
+    "src/orbital/api/security.py",
+    "src/orbital/crypto.py",
+    "src/orbital/registry_auth.py",
+    "src/orbital/schemas.py",
+]
+also_copy = ["src/"]
+# the unit tests that exercise them (fast and in-process: no chart, cluster
+# or subprocess tests, which would make each mutant take minutes)
+pytest_add_cli_args_test_selection = [
+    "tests/test_crypto.py",
+    "tests/test_security.py",
+    "tests/test_auth_oidc.py",
+    "tests/test_tokens.py",
+    "tests/test_authz.py",
+    "tests/test_authz_matrix.py",
+    "tests/test_rbac.py",
+    "tests/test_registry_auth.py",
+    "tests/test_telemetry.py",
+    "tests/test_api.py",
+    "tests/test_static_apps.py",
+    "tests/test_build_inputs_properties.py",
+]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

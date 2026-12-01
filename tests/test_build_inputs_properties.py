@@ -274,3 +274,56 @@ def test_build_command_reaches_the_build_only_through_its_script_file(
         "COPY --from=build --chown=1000:1000 /src/dist /usr/share/nginx/html",
         "COPY --from=build /src/package.json /opt/app-manifest/package.json",
     ]
+
+
+# -- fixed examples, found by mutation testing: random inputs rarely hit them ------
+
+
+def _error(build) -> str:
+    try:
+        build()
+    except ValidationError as e:
+        return e.errors()[0]["msg"]
+    raise AssertionError("accepted")
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["a/", "release.", "topic.lock", "@", ".hidden", "feat/.x", "/main", "-x", "a" * 256],
+)
+def test_branches_git_refuses_are_refused(branch):
+    message = _error(lambda: AppCreate(slug="a", repo_url="https://h/a", branch=branch))
+    assert message == "Value error, branch is not a valid git branch name"
+
+
+def test_the_longest_branch_and_url_are_accepted():
+    from orbital.schemas import MAX_BRANCH_LENGTH, MAX_REPO_URL_LENGTH
+
+    longest_url = "https://h/" + "a" * (MAX_REPO_URL_LENGTH - len("https://h/"))
+    app = AppCreate(slug="a", repo_url=longest_url, branch="b" * MAX_BRANCH_LENGTH)
+    assert len(app.repo_url) == MAX_REPO_URL_LENGTH and len(app.branch) == MAX_BRANCH_LENGTH
+    assert "remote git URL" in _error(lambda: AppCreate(slug="a", repo_url=longest_url + "a"))
+
+
+@pytest.mark.parametrize(
+    ("main_file", "message"),
+    [
+        ("/app.py", "main_file must be a relative path (no leading '/')"),
+        ("-app.py", "main_file must not start with '-'"),
+        ("src//app.py", "main_file must not contain empty path segments"),
+        ("../app.py", "main_file must not contain '..' segments"),
+        ("app$.py", "main_file may only contain letters, digits, '.', '_', '-' and '/'"),
+        ("src/./app.py", "main_file must name a file (no '.' path segments)"),
+    ],
+)
+def test_each_bad_path_says_what_is_wrong(main_file, message):
+    assert _error(lambda: AppCreate(slug="a", repo_url="https://h/a", main_file=main_file)) == (
+        f"Value error, {message}"
+    )
+
+
+def test_a_bad_repo_url_says_what_is_expected():
+    assert _error(lambda: AppCreate(slug="a", repo_url="ftp://h/a")) == (
+        "Value error, repo_url must be a remote git URL: https://host/path, ssh://host/path "
+        "or user@host:path"
+    )
