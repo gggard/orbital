@@ -90,7 +90,10 @@ And by habit:
   and can lag behind new library parameters. Fix real findings; explain the
   others on the PR and let the maintainer decide. Don't silence them
   wholesale. A single, commented `# NOSONAR` is acceptable when you've shown
-  it's a false positive.
+  it's a false positive. CodeQL has no such comment: document the case
+  where the code is (docs and a comment) and have the maintainer dismiss the
+  alert. Registry credentials (`registry_auth.sign`, HMAC-SHA256) are one:
+  docs/ADMIN.md, "Registry access".
 - Cluster e2e failures can be slow and quiet. The PostgreSQL job stops at the
   first failure (`-x`); read the failing test's output and the "Diagnostics"
   step before re-running anything.

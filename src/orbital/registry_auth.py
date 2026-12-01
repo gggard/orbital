@@ -54,6 +54,17 @@ _FORM_TYPES = {"application/x-www-form-urlencoded", "multipart/form-data"}
 
 
 def sign(key: str, user: str) -> str:
+    """The password for `user`: an HMAC-SHA256 tag of the user name.
+
+    Deliberately not a slow password hash (bcrypt, scrypt, argon2, PBKDF2).
+    Those protect low-entropy, user-chosen secrets whose hashes might leak;
+    here the only secret is `key`, ~285 random bits that no hash speed makes
+    guessable, and nothing is stored. The gateway runs this on every registry
+    request (one per layer, manifest and upload step), where a slow hash
+    would add 60-370 ms each, seconds per deploy. CodeQL's "weak hashing of
+    sensitive data" alert on this line is a false positive (docs/ADMIN.md,
+    "Registry access").
+    """
     digest = hmac.new(key.encode(), user.encode(), hashlib.sha256).digest()
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 

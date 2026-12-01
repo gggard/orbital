@@ -339,6 +339,26 @@ Credentials are signed with a key in the `<release>-registry-auth` Secret
 control plane. Rotating the key (delete the Secret, `helm upgrade`, then
 restart the control plane) invalidates every credential in use.
 
+A credential's password is an HMAC-SHA256 of its user name with that key,
+on purpose. Code scanners (CodeQL's "use of a broken or weak cryptographic
+hashing algorithm on sensitive data") flag it as a fast hash of a password,
+and that alert is dismissed as a false positive:
+
+- Slow password hashes (bcrypt, scrypt, argon2, PBKDF2) protect passwords
+  people choose, whose stored hashes might leak and be guessed offline.
+  Here nothing is stored, and the only secret is the key: 48 random
+  characters (about 285 bits), out of reach at any hash speed. Forging a
+  credential means knowing the key, and a slower hash doesn't change that.
+- The gateway checks the credential on every registry request, about 75
+  for a typical deploy (a build pulling its base image and pushing the app's,
+  a scan and a node pulling it). Measured on one core: HMAC-SHA256 takes
+  0.001 ms; argon2id 63 ms, PBKDF2-SHA256 (600,000 iterations) 104 ms,
+  bcrypt (cost 12) 289 ms and scrypt (N=2¹⁷) 372 ms, so seconds of CPU per
+  deploy, and queueing when layers are pulled in parallel.
+
+This is the construction JWT's HS256, AWS request signing and the Docker
+registry's own tokens use.
+
 Nodes pull through `registry.pullPrefix`. Point it at an address the nodes'
 container runtime can reach that leads to the registry Service: a node-local
 proxy (CI uses one: `e2e/registry-proxy.yaml`), or an
