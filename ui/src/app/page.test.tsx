@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { AppsListBody } from "./page";
+import { APPS_AND_ACTIVITY_LAYOUT, AppsListBody } from "./page";
 import type { AdminAppOut } from "@/lib/types";
 
 vi.mock("next/navigation", () => ({
@@ -205,5 +205,36 @@ describe("AppsListBody", () => {
     );
     expect(screen.getByRole("columnheader", { name: "Restarts" })).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
+  });
+});
+
+describe("the apps page layout", () => {
+  it("puts the activity rail beside the apps only on wide screens", () => {
+    // beside them on a laptop (1280px), the table's last columns didn't fit
+    expect(APPS_AND_ACTIVITY_LAYOUT.gridTemplateColumns).toEqual({
+      xs: "1fr",
+      xl: "1fr 300px",
+    });
+  });
+
+  it("keeps each app's figures and date on one line in the table", () => {
+    const wide = app({ tags: ["finance", "weekly"], cpu: 0.123, mem: 2 ** 28, restarts: 2 });
+    render(
+      <AppsListBody
+        loading={false}
+        allApps={[wide]}
+        filteredApps={[wide]}
+        canCreate={false}
+        view="table"
+        readOnly={false}
+        onCreate={noop}
+        onClearFilters={noop}
+        onAction={noop}
+      />,
+    );
+    expect(screen.getByText("finance")).toBeInTheDocument();
+    const cells = screen.getAllByRole("cell");
+    // CPU, memory, restarts and the date: the row's last four cells
+    for (const cell of cells.slice(-4)) expect(cell).toHaveStyle({ whiteSpace: "nowrap" });
   });
 });

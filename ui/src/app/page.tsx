@@ -111,6 +111,15 @@ export function AppsListBody({
   );
 }
 
+/** The apps beside the activity rail on wide screens only: next to it on a
+ * laptop, the table's last columns needed a sideways scroll. */
+export const APPS_AND_ACTIVITY_LAYOUT = {
+  display: "grid",
+  gridTemplateColumns: { xs: "1fr", xl: "1fr 300px" },
+  gap: 3,
+  alignItems: "start",
+} as const;
+
 export default function AppsOverview() {
   const { data: apps, error, isLoading } = useApps();
   const { data: me } = useMe();
@@ -237,16 +246,7 @@ export default function AppsOverview() {
         <AppsFilterBar apps={allApps} filter={filter} onChange={setFilter} />
       </Collapse>
 
-      <Box
-        sx={{
-          display: "grid",
-          // the activity rail goes beside the apps only on wide screens: next
-          // to it on a laptop, the table's last columns needed a sideways scroll
-          gridTemplateColumns: { xs: "1fr", xl: "1fr 300px" },
-          gap: 3,
-          alignItems: "start",
-        }}
-      >
+      <Box sx={APPS_AND_ACTIVITY_LAYOUT}>
         <Box sx={{ minWidth: 0 }}>
           <AppsListBody
             loading={isLoading || waitingForAdminData}
