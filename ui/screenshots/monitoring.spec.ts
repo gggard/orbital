@@ -44,7 +44,7 @@ test("monitoring screenshots", async ({ page }) => {
   });
 
   // the top of it, as the section's first picture
-  await page.setViewportSize({ width: 1600, height: 620 });
+  await page.setViewportSize({ width: 1600, height: 560 });
   await page.goto(
     `${GRAFANA}/d/orbital/orbital?orgId=1&from=now-30m&to=now&kiosk&theme=light`,
   );
