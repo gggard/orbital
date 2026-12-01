@@ -36,3 +36,15 @@ def test_markdown_images_exist(page):
         if "://" in target:
             continue
         assert (page.parent / target).is_file(), f"{page.name}: {target} not found"
+
+
+def test_every_image_is_used():
+    """docs/images holds only pictures something shows: a page, the README or
+    the landing page (docs/index.html). Unused ones piled up before (27
+    were removed at once)."""
+    root = DOCS.parent
+    texts = [p.read_text() for p in PAGES]
+    texts += [(root / "README.md").read_text(), (DOCS / "index.html").read_text()]
+    used = "\n".join(texts)
+    unused = [p.name for p in sorted((DOCS / "images").iterdir()) if p.name not in used]
+    assert not unused, f"not shown anywhere, remove them: {unused}"
