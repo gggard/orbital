@@ -119,3 +119,26 @@ test.describe("app settings", () => {
     await expect(page.getByRole("textbox")).toHaveValue(secrets);
   });
 });
+
+test.describe("apps table", () => {
+  test("every column fits at a laptop width", async ({ page, request }) => {
+    // next to the activity rail, at 1280px the last columns only showed after
+    // scrolling the table sideways (and screenshots, without scrollbars, cut them)
+    await createAppViaApi(request, {
+      slug: uniqueSlug("tbl"),
+      repo_url: "https://github.com/acme/wide",
+      main_file: "app.py",
+      tags: ["finance", "weekly"],
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "table", exact: true }).click();
+    const table = page.getByRole("table");
+    await expect(table).toBeVisible();
+
+    const container = table.locator("xpath=..");
+    const widths = await container.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+    expect(widths[0], "the table needs a sideways scroll").toBeLessThanOrEqual(widths[1]);
+    await expect(page.getByRole("columnheader", { name: "Updated" })).toBeInViewport({ ratio: 1 });
+  });
+});
