@@ -479,7 +479,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Prometheus Metrics */
+        /**
+         * Prometheus Metrics
+         * @description The control plane's metrics (orbital.telemetry, docs/ADMIN.md
+         *     "Monitoring") and the NetworkPolicy check's.
+         */
         get: operations["prometheus_metrics_metrics_get"];
         put?: never;
         post?: never;

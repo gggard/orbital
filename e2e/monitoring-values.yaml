@@ -1,0 +1,38 @@
+# CI only (.github/workflows/e2e.yml, sqlite job): a trimmed
+# kube-prometheus-stack - the Prometheus Operator, one Prometheus and
+# Grafana - that picks up Orbital's ServiceMonitors, alerting rules and
+# dashboard from any namespace (e2e/test_cluster_monitoring.py).
+fullnameOverride: kps
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+defaultRules: {create: false}
+kubeApiServer: {enabled: false}
+kubelet: {enabled: false}
+kubeControllerManager: {enabled: false}
+coreDns: {enabled: false}
+kubeDns: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    # every ServiceMonitor and PrometheusRule, not only this release's
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+grafana:
+  adminPassword: e2e-admin   # a throwaway CI cluster
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true

@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from prometheus_client import CollectorRegistry, Counter, start_http_server
+
 PULLER = "puller"
 ADMIN = "admin"
 BUILD_PREFIX = "build."
@@ -138,9 +140,26 @@ def check(
 ) -> int:
     """The gateway's verdict on one registry request: 200 (pass it on), 401
     (no valid credential) or 403 (valid, but not allowed this)."""
+    return decide(method, uri, authorization, key, admin_password, now, content_type)[0]
+
+
+def decide(
+    method: str,
+    uri: str,
+    authorization: str | None,
+    key: str,
+    admin_password: str,
+    now: float | None = None,
+    content_type: str = "",
+) -> tuple[int, Principal | None]:
+    """`check`'s verdict, and who asked (None: no valid credential)."""
     principal = authenticate(authorization, key, admin_password, now)
     if principal is None:
-        return 401
+        return 401, None
+    return _verdict(principal, method, uri, content_type), principal
+
+
+def _verdict(principal: Principal, method: str, uri: str, content_type: str) -> int:
     parts = urlsplit(uri)
     path, query = parts.path, parse_qs(parts.query)
     if path in ("/v2", "/v2/"):  # the API version check every client starts with
@@ -166,19 +185,44 @@ def check(
     return 200
 
 
+# the gateway's metrics (docs/ADMIN.md, "Monitoring"), served on --metrics-port
+METRICS = CollectorRegistry()
+REQUESTS = Counter(
+    "orbital_registry_requests_total",
+    "Registry requests the gateway checked: verdict allowed, unauthenticated (401) or "
+    "forbidden (403), by kind of credential (build, puller, admin; none without a valid "
+    "one) and action (pull, push, delete, other).",
+    ["verdict", "principal", "action"],
+    registry=METRICS,
+)
+_VERDICTS = {200: "allowed", 401: "unauthenticated", 403: "forbidden"}
+
+
+def _action(method: str) -> str:
+    if method in _PULL_METHODS:
+        return "pull"
+    if method in _PUSH_METHODS:
+        return "push"
+    return "delete" if method == "DELETE" else "other"
+
+
 class _Handler(BaseHTTPRequestHandler):
     key = ""
     admin_password = ""
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
-        status = check(
-            self.headers.get("X-Original-Method", ""),
+        method = self.headers.get("X-Original-Method", "")
+        status, principal = decide(
+            method,
             self.headers.get("X-Original-URI", ""),
             self.headers.get("Authorization"),
             self.key,
             self.admin_password,
             content_type=self.headers.get("X-Original-Content-Type", ""),
         )
+        REQUESTS.labels(
+            _VERDICTS[status], principal.name if principal else "none", _action(method)
+        ).inc()
         self.send_response(status)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -191,6 +235,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="The internal registry's authorization check")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
+    parser.add_argument(
+        "--metrics-port", type=int, default=0, help="serve Prometheus metrics on all interfaces"
+    )
     args = parser.parse_args()
     _Handler.key = os.environ.get("ORBITAL_REGISTRY_AUTH_KEY", "")
     _Handler.admin_password = os.environ.get("ORBITAL_REGISTRY_ADMIN_PASSWORD", "")
@@ -198,6 +245,8 @@ def main() -> None:
         raise SystemExit(
             "ORBITAL_REGISTRY_AUTH_KEY and ORBITAL_REGISTRY_ADMIN_PASSWORD are required"
         )
+    if args.metrics_port:
+        start_http_server(args.metrics_port, registry=METRICS)
     # Plain HTTP on purpose: only nginx in the same pod calls it, over the pod's
     # loopback (127.0.0.1 by default); TLS, when on, is nginx's.
     ThreadingHTTPServer((args.host, args.port), _Handler).serve_forever()  # NOSONAR

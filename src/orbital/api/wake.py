@@ -24,7 +24,7 @@ import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from sqlalchemy import select
 
 from .. import activity, analytics
@@ -133,6 +133,11 @@ async def hibernation_middleware(request: Request, call_next):
     slug = _resolve_slug(request, settings)
     if slug is None:
         return await call_next(request)
+    if request.url.path.rstrip("/") == "/metrics":
+        # an app's address (e.g. the ingress of an app deleted a moment ago,
+        # still pointing here) never serves the platform's metrics: they're
+        # for Prometheus, inside the cluster (docs/ADMIN.md, "Monitoring")
+        return PlainTextResponse("not found", status_code=404)
 
     with session_scope(write=True) as session:  # records the wake request
         app = session.scalar(select(App).where(App.slug == slug))

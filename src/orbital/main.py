@@ -9,6 +9,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .api import admin, apps, auth, authz, prometheus, tokens, wake, webhooks
+from .api.prometheus import http_metrics_middleware
 from .api.wake import hibernation_middleware
 from .config import get_settings, warn_if_network_policies_disabled, warn_if_privileged_builds
 from .db import init_engine
@@ -48,6 +49,8 @@ app.add_middleware(
 # reaching this process for an app host only happens while it's sleeping,
 # since the ingress otherwise points straight at the app's own Service)
 app.middleware("http")(hibernation_middleware)
+# outermost: counts every request, the wake path's included
+app.middleware("http")(http_metrics_middleware)
 app.include_router(admin.router)
 app.include_router(apps.router)
 app.include_router(auth.router)

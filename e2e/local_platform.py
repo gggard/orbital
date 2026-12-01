@@ -150,7 +150,11 @@ class LocalPlatform:
 
 @contextmanager
 def local_platform(
-    workdir: Path, port: int | None = None, log_to_file: bool = True, demo: bool = False
+    workdir: Path,
+    port: int | None = None,
+    log_to_file: bool = True,
+    demo: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> Iterator[LocalPlatform]:
     """Start a control plane on `port` (a free one by default) with its
     database in `workdir`, plus the simulated reconciler; stop both on exit.
@@ -175,6 +179,7 @@ def local_platform(
             "ORBITAL_APPS_DOMAIN": "apps.example.com",
             "ORBITAL_UI_BASE_URL": "http://orbital.example.com",
         }
+    env |= extra_env or {}
     log_path = workdir / "control-plane.log"
     log = log_path.open("w") if log_to_file else None
     target = (

@@ -1281,6 +1281,7 @@
           "metrics"
         ],
         "summary": "Prometheus Metrics",
+        "description": "The control plane's metrics (orbital.telemetry, docs/ADMIN.md\n\"Monitoring\") and the NetworkPolicy check's.",
         "operationId": "prometheus_metrics_metrics_get",
         "responses": {
           "200": {

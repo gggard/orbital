@@ -1,17 +1,21 @@
-"""Prometheus metrics: GET /metrics, in the text exposition format.
+"""Prometheus metrics: GET /metrics, in the text exposition format
+(orbital.telemetry; docs/ADMIN.md, "Monitoring").
 
-Served to anything that can reach the control plane's port, like /healthz:
-the console doesn't proxy it, and the chart's NetworkPolicy admits only the
-console and the ingress controller (allow your Prometheus there to scrape
-it). What it reports is no secret from a tenant: an app that could read it
-would have already shown, by connecting, that isolation isn't enforced.
+No authentication, like /healthz, so Prometheus can scrape it. What keeps it
+in the cluster: the console doesn't proxy it, an app's address never serves
+it (api/wake.py), and the chart's NetworkPolicy admits only the console, the
+ingress controller and `monitoring.scrapeFrom`. It names apps and counts
+their image vulnerabilities, so where NetworkPolicies aren't enforced
+(orbital_tenant_isolation_enforced 0), any pod in the cluster can read it.
 """
 
+import time
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse
 
+from .. import telemetry
 from ..config import Settings, get_settings
 from ..db import DbSession
 from ..k8s import netpol
@@ -56,4 +60,24 @@ def prometheus_metrics(
     db: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
 ):
-    return PlainTextResponse(render(netpol.current(db, settings)), media_type=CONTENT_TYPE)
+    """The control plane's metrics (orbital.telemetry, docs/ADMIN.md
+    "Monitoring") and the NetworkPolicy check's."""
+    body = telemetry.render(db) + render(netpol.current(db, settings)).encode()
+    return PlainTextResponse(body, media_type=CONTENT_TYPE)
+
+
+async def http_metrics_middleware(request: Request, call_next):
+    """orbital_http_requests_total / _duration_seconds, by route template (not
+    the raw path, which would make a series per app id)."""
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        template = getattr(route, "path", None) or "unmatched"
+        method = request.method
+        telemetry.HTTP_REQUESTS.labels(method, template, str(status)).inc()
+        telemetry.HTTP_DURATION.labels(method, template).observe(time.perf_counter() - start)

@@ -13,7 +13,7 @@ from kubernetes.client import ApiException, V1Job, V1Service
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 
-from .. import activity, db
+from .. import activity, db, telemetry
 from ..config import get_settings
 from ..db import session_scope
 from ..gitutil import GitError, resolve_branch_head
@@ -116,6 +116,10 @@ class Reconciler:
         self._last_gc = 0.0
         self._leader: LeaderLock | None = None
         self._netpol_probe = netpol.NetworkPolicyProbe(self.settings)
+        # app id -> (kind, start) of each rollout under way, for
+        # orbital_rollout_duration_seconds; in memory, so a rollout under way
+        # when the reconciler moves to another replica isn't measured
+        self._rollouts: dict[str, tuple[str, datetime]] = {}
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -141,8 +145,11 @@ class Reconciler:
             try:
                 if self._leader.acquire():
                     standby_logged = False
-                    self.tick()
+                    telemetry.RECONCILER_LEADER.set(1)
+                    with telemetry.tick_timer():
+                        self.tick()
                 else:
+                    telemetry.RECONCILER_LEADER.set(0)
                     if not standby_logged:
                         log.info("another replica runs the reconciler; standing by")
                         standby_logged = True
@@ -243,6 +250,7 @@ class Reconciler:
                 self.step(session, app)
         except Exception as e:
             log.exception("reconcile failed for app %s (%s)", app.slug, app.id)
+            telemetry.STEP_ERRORS.labels(app.slug).inc()
             # surface it instead of silently leaving the app's state
             # (and updated_at) frozen with no visible explanation.
             # str(e), not repr(e): ApiException overrides __str__ with the
@@ -369,12 +377,14 @@ class Reconciler:
                 app.pending_action = PendingAction.none
                 self._restart(app)
                 app.state = AppState.deploying
+                self._rollout_started(app, "restart")
             elif app.secrets_dirty and app.current_image:
                 # re-apply the whole deployment: the secret volume mount may not
                 # exist yet if the app was first deployed without secrets
                 self._deploy(app)
                 app.secrets_dirty = False
                 app.state = AppState.deploying
+                self._rollout_started(app, "restart")
 
         if app.pending_action == PendingAction.none and app.state not in (
             AppState.created,
@@ -498,13 +508,16 @@ class Reconciler:
         app.current_image = build.image
         app.error = None
         log.info("build %s succeeded; deploying %s", build.id, app.slug)
+        telemetry.observe_build(build, app.app_type)
         self._deploy(app)
         app.state = AppState.deploying
+        self._rollout_started(app, "deploy", build.finished_at)
 
     def _fail_build(self, session, build: Build, app: App, message: str, log_tail: str = ""):
         build.phase = BuildPhase.failed
         build.finished_at = datetime.now(UTC)
         build.error = f"{message}\n{log_tail}".strip()
+        telemetry.observe_build(build, app.app_type)
         app.state = AppState.build_failed
         app.error = message
         activity.record(
@@ -625,6 +638,7 @@ class Reconciler:
             )
             self._deploy(app)
             app.state = AppState.deploying
+            self._rollout_started(app, "restart")
 
     # -- hibernation (SPEC §4.8/§5.6) --------------------------------------
 
@@ -664,6 +678,8 @@ class Reconciler:
     def _maybe_wake(self, session, app: App):
         if app.wake_requested_at is None:
             return
+        # from the visitor's request: what they wait
+        self._rollout_started(app, "wake", app.wake_requested_at)
         app.wake_requested_at = None
         app.last_active_at = datetime.now(UTC)
         self._scale(app, replicas=1)
@@ -835,6 +851,14 @@ class Reconciler:
             patch,
         )
 
+    def _rollout_started(self, app: App, kind: str, at: datetime | None = None) -> None:
+        self._rollouts[app.id] = (kind, at or datetime.now(UTC))
+
+    def _rollout_finished(self, app: App, outcome: str) -> None:
+        started = self._rollouts.pop(app.id, None)
+        if started is not None:
+            telemetry.observe_rollout(started[0], started[1], outcome)
+
     def _check_rollout(self, session, app: App):
         dep = _not_found_ok(
             client.apps_v1().read_namespaced_deployment,
@@ -846,6 +870,7 @@ class Reconciler:
         if (dep.status.ready_replicas or 0) >= 1 and (dep.status.updated_replicas or 0) >= 1:
             app.state = AppState.running
             app.error = None
+            self._rollout_finished(app, "running")
             activity.record(
                 session,
                 app.slug,
@@ -872,6 +897,7 @@ class Reconciler:
                 ):
                     app.state = AppState.deploy_failed
                     app.error = f"{waiting.reason}: {waiting.message or ''}".strip()
+                    self._rollout_finished(app, "failed")
                     activity.record(
                         session,
                         app.slug,
@@ -885,6 +911,7 @@ class Reconciler:
     # -- delete ------------------------------------------------------------
 
     def _delete_app(self, session, app: App):
+        self._rollouts.pop(app.id, None)
         s = self.settings
         name = resources.name_for(app)
         _not_found_ok(client.networking().delete_namespaced_ingress, name, s.apps_namespace)
