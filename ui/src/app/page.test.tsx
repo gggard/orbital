@@ -1,10 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { APPS_AND_ACTIVITY_LAYOUT, AppsListBody } from "./page";
+import { fireEvent, render, screen } from "@testing-library/react";
+import AppsOverview, { APPS_AND_ACTIVITY_LAYOUT, AppsListBody } from "./page";
 import type { AdminAppOut } from "@/lib/types";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+
+// the data hooks of the page (AppsOverview test below); the rest stays real
+const hooks = vi.hoisted(() => ({
+  apps: [] as unknown[],
+  me: { role: "viewer", can_create: false } as Record<string, unknown>,
+}));
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
+  useApps: () => ({ data: hooks.apps, error: undefined, isLoading: false }),
+  useMe: () => ({ data: hooks.me }),
+  useAdminOverview: () => ({ data: undefined }),
+  useActivity: () => ({ data: [], isLoading: false }),
 }));
 
 function app(overrides: Partial<AdminAppOut>): AdminAppOut {
@@ -236,5 +249,17 @@ describe("the apps page layout", () => {
     const cells = screen.getAllByRole("cell");
     // CPU, memory, restarts and the date: the row's last four cells
     for (const cell of cells.slice(-4)) expect(cell).toHaveStyle({ whiteSpace: "nowrap" });
+  });
+});
+
+describe("AppsOverview", () => {
+  it("lists the user's apps, as cards or as a table", () => {
+    hooks.apps = [app({ slug: "sales-dashboard", tags: ["finance"] })];
+    render(<AppsOverview />);
+    expect(screen.getByRole("heading", { name: "Apps" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "sales-dashboard" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "table" }));
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "sales-dashboard" })).toBeInTheDocument();
   });
 });
