@@ -474,6 +474,44 @@ The rules they hold the code to:
 `make test` runs 5 rounds per scenario, the nightly workflow 100
 (`ORBITAL_CONCURRENCY_ROUNDS`).
 
+## Mutation testing
+
+Coverage says code ran during the tests, not that a test would notice if it
+changed. [mutmut](https://mutmut.readthedocs.io/) checks that: it makes small
+changes to the code (a `<` becomes `<=`, a condition is dropped, a value is
+replaced), runs the tests that reach each one, and reports the **surviving
+mutants**, the changes no test noticed.
+
+It covers the security-critical modules listed under `[tool.mutmut]` in
+`pyproject.toml`: authentication and permissions (`api/security.py`), secret
+encryption (`crypto.py`), registry credentials (`registry_auth.py`) and input
+validation (`schemas.py`), with the unit tests that exercise them. (The
+permission table in `access.py` is data, which mutmut doesn't change: the
+authorization matrix test checks it.) All of their mutants are killed today,
+so a survivor in the weekly run is new: a change that lost its test. It is too slow for every PR: the **Mutation
+testing** workflow (`.github/workflows/mutation.yml`) runs it on Sundays and
+on demand. Its summary has each module's score, and the `mutation-report`
+artifact has every survivor's diff. Survivors don't fail the run.
+
+```bash
+.venv/bin/mutmut run                     # in ./mutants (gitignored); reruns only what changed
+.venv/bin/mutmut results                 # the survivors
+.venv/bin/mutmut show <mutant>           # one survivor's diff
+.venv/bin/python scripts/mutation_report.py   # the score table
+```
+
+For each survivor, either:
+
+- **add or sharpen a test** that fails with the mutant: the usual case, an
+  assertion that checked too little; or
+- **mark it equivalent** when the change can't alter behaviour (a log
+  message, a default that's always overridden): `# pragma: no mutate` on the
+  line, with a comment saying why.
+
+"No tests" means none of the selected tests reaches that function. That's
+either a gap or a test that isn't in the selection: add it to
+`pytest_add_cli_args_test_selection` if it's fast and in-process.
+
 ## Upgrade tests
 
 Every release's database must keep working after an upgrade. Two tiers

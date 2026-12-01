@@ -68,7 +68,9 @@ def sign(key: str, user: str) -> str:
     "Registry access").
     """
     digest = hmac.new(key.encode(), user.encode(), hashlib.sha256).digest()
-    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+    # (a 32-byte digest's last base64 character is never X: rstrip("XX=XX") is
+    # the same function)
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")  # pragma: no mutate
 
 
 def build_credential(key: str, app_id: str, ttl_seconds: int, now: float | None = None):
@@ -120,7 +122,8 @@ def authenticate(
     if user == PULLER:
         return Principal(PULLER)
     if user.startswith(BUILD_PREFIX):
-        app_id, _, expiry = user[len(BUILD_PREFIX) :].partition(".")
+        # (a signed name never holds another '.': partition or rpartition alike)
+        app_id, _, expiry = user[len(BUILD_PREFIX) :].partition(".")  # pragma: no mutate
         if not _APP_ID.fullmatch(app_id) or not expiry.isdigit():
             return None
         if int(expiry) < (time.time() if now is None else now):
@@ -136,7 +139,7 @@ def check(
     key: str,
     admin_password: str,
     now: float | None = None,
-    content_type: str = "",
+    content_type: str = "",  # pragma: no mutate (any non-form default is equivalent)
 ) -> int:
     """The gateway's verdict on one registry request: 200 (pass it on), 401
     (no valid credential) or 403 (valid, but not allowed this)."""
@@ -150,7 +153,7 @@ def decide(
     key: str,
     admin_password: str,
     now: float | None = None,
-    content_type: str = "",
+    content_type: str = "",  # pragma: no mutate (any non-form default is equivalent)
 ) -> tuple[int, Principal | None]:
     """`check`'s verdict, and who asked (None: no valid credential)."""
     principal = authenticate(authorization, key, admin_password, now)
@@ -211,20 +214,22 @@ class _Handler(BaseHTTPRequestHandler):
     admin_password = ""
 
     def do_GET(self) -> None:  # noqa: N802 - http.server's naming
-        method = self.headers.get("X-Original-Method", "")
+        # header names are case-insensitive, and nginx sends all of these
+        # (nginx.conf in templates/registry.yaml): their defaults never apply
+        method = self.headers.get("X-Original-Method", "")  # pragma: no mutate
         status, principal = decide(
             method,
-            self.headers.get("X-Original-URI", ""),
-            self.headers.get("Authorization"),
+            self.headers.get("X-Original-URI", ""),  # pragma: no mutate
+            self.headers.get("Authorization"),  # pragma: no mutate
             self.key,
             self.admin_password,
-            content_type=self.headers.get("X-Original-Content-Type", ""),
+            content_type=self.headers.get("X-Original-Content-Type", ""),  # pragma: no mutate
         )
         REQUESTS.labels(
             _VERDICTS[status], principal.name if principal else "none", _action(method)
         ).inc()
         self.send_response(status)
-        self.send_header("Content-Length", "0")
+        self.send_header("Content-Length", "0")  # pragma: no mutate (nginx reads the status)
         self.end_headers()
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - signature
@@ -232,15 +237,22 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="The internal registry's authorization check")
+    parser = argparse.ArgumentParser(
+        description="The internal registry's authorization check"  # pragma: no mutate
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument(
-        "--metrics-port", type=int, default=0, help="serve Prometheus metrics on all interfaces"
+        "--metrics-port",
+        type=int,
+        default=0,  # pragma: no mutate (None is just as off)
+        help="serve Prometheus metrics on all interfaces",  # pragma: no mutate
     )
     args = parser.parse_args()
-    _Handler.key = os.environ.get("ORBITAL_REGISTRY_AUTH_KEY", "")
-    _Handler.admin_password = os.environ.get("ORBITAL_REGISTRY_ADMIN_PASSWORD", "")
+    # (unset refuses to start below whether the default is "" or None)
+    env = os.environ
+    _Handler.key = env.get("ORBITAL_REGISTRY_AUTH_KEY", "")  # pragma: no mutate
+    _Handler.admin_password = env.get("ORBITAL_REGISTRY_ADMIN_PASSWORD", "")  # pragma: no mutate
     if not _Handler.key or not _Handler.admin_password:
         raise SystemExit(
             "ORBITAL_REGISTRY_AUTH_KEY and ORBITAL_REGISTRY_ADMIN_PASSWORD are required"

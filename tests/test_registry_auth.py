@@ -279,3 +279,102 @@ def test_the_build_script_writes_the_credential_for_buildctl(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(seen.read_text()) == {"auths": {"registry.svc:5000": {"auth": auth}}}
+
+
+# -- edges found by mutation testing ------------------------------------------------
+
+
+def test_signatures_are_stable():
+    """A fixed vector: credentials minted by one release must keep working
+    after an upgrade (and padding is stripped, whatever the digest ends with)."""
+    assert ra.sign("key", "puller") == "Lu-gg_hMzGfZfuNdhwZL-y01LU9cTFmRVYkotHxxwv4"
+    assert "=" not in ra.sign(KEY, f"build.{A}.{NOW}")
+
+
+def test_a_build_credential_is_valid_until_its_expiry_second():
+    user, password = ra.build_credential(KEY, A, 600, now=NOW)
+    expiry = NOW + 600
+    assert ra.authenticate(header(user, password), KEY, ADMIN_PW, now=expiry) == ra.Principal(
+        "build", A
+    )
+    assert ra.authenticate(header(user, password), KEY, ADMIN_PW, now=expiry + 1) is None
+
+
+def test_the_admin_password_may_contain_a_colon():
+    # Basic auth splits user and password at the first ':'
+    assert ra.check("GET", "/v2/_catalog", header("admin", "a:b"), KEY, "a:b", now=NOW) == 200
+
+
+def test_basic_auth_must_be_strict_base64():
+    """Junk around valid base64 isn't silently skipped (validate=True)."""
+    token = ra.basic_auth(*ra.build_credential(KEY, A, 600, now=NOW))
+    assert verdict("GET", MANIFEST_A, f"Basic {token[:4]}!{token[4:]}") == 401
+
+
+@pytest.mark.parametrize(
+    ("who", "uri", "expected"),
+    [
+        (build(A), "/v2", 200),  # the version check, without its slash
+        (ADMIN, "/v2/_catalog/", 200),  # the catalog, with one
+        (build(A), "/v2/_catalog/", 403),
+    ],
+)
+def test_version_check_and_catalog_paths(who, uri, expected):
+    assert verdict("GET", uri, who) == expected
+
+
+def test_the_gateway_answers_admins_through_its_server():
+    ra._Handler.key, ra._Handler.admin_password = KEY, ADMIN_PW
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ra._Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/authz"
+    try:
+        headers = {"X-Original-Method": "DELETE", "X-Original-URI": MANIFEST_A,
+                   "Authorization": ADMIN}  # fmt: skip
+        r = httpx.get(url, headers=headers)
+        assert r.status_code == 200 and r.headers["Content-Length"] == "0"
+    finally:
+        server.shutdown()
+
+
+def test_main_needs_its_key_and_serves_where_told(monkeypatch):
+    started = {}
+
+    class _Server:
+        def __init__(self, address, handler):
+            started["address"], started["handler"] = address, handler
+
+        def serve_forever(self):
+            started["serving"] = True
+
+    monkeypatch.setattr(ra, "ThreadingHTTPServer", _Server)
+    monkeypatch.setattr(ra, "start_http_server", lambda port, registry: started.update(
+        metrics=(port, registry)))  # fmt: skip
+    monkeypatch.setattr("sys.argv", ["registry_auth"])
+    monkeypatch.delenv("ORBITAL_REGISTRY_AUTH_KEY", raising=False)
+    monkeypatch.setenv("ORBITAL_REGISTRY_ADMIN_PASSWORD", ADMIN_PW)
+    with pytest.raises(SystemExit) as refused:
+        ra.main()
+    assert str(refused.value) == (
+        "ORBITAL_REGISTRY_AUTH_KEY and ORBITAL_REGISTRY_ADMIN_PASSWORD are required"
+    )
+    monkeypatch.setenv("ORBITAL_REGISTRY_AUTH_KEY", KEY)
+    monkeypatch.delenv("ORBITAL_REGISTRY_ADMIN_PASSWORD")
+    with pytest.raises(SystemExit):
+        ra.main()
+
+    monkeypatch.setenv("ORBITAL_REGISTRY_ADMIN_PASSWORD", ADMIN_PW)
+    ra.main()  # the defaults: loopback only, no metrics
+    assert started == {"address": ("127.0.0.1", 8081), "handler": ra._Handler, "serving": True}
+    assert (ra._Handler.key, ra._Handler.admin_password) == (KEY, ADMIN_PW)
+
+    started.clear()
+    monkeypatch.setattr("sys.argv", ["registry_auth", "--host", "0.0.0.0", "--port", "9",
+                                     "--metrics-port", "9102"])  # fmt: skip
+    ra.main()
+    assert started["address"] == ("0.0.0.0", 9)
+    assert started["metrics"] == (9102, ra.METRICS)
+
+
+def test_only_the_exact_catalog_path_is_the_catalog():
+    assert verdict("GET", "/v2/_catalogX", ADMIN) == 403

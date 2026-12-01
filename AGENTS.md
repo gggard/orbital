@@ -94,6 +94,10 @@ And by habit:
   where the code is (docs and a comment) and have the maintainer dismiss the
   alert. Registry credentials (`registry_auth.sign`, HMAC-SHA256) are one:
   docs/ADMIN.md, "Registry access".
+- Mutation testing (`mutmut`, weekly, docs/DEVELOPMENT.md) covers the
+  security-critical modules. A surviving mutant needs a test that kills it,
+  or `# pragma: no mutate` with a comment showing the change can't alter
+  behaviour; don't silence survivors to raise the score.
 - Cluster e2e failures can be slow and quiet. The PostgreSQL job stops at the
   first failure (`-x`); read the failing test's output and the "Diagnostics"
   step before re-running anything.
