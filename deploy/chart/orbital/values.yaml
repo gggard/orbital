@@ -139,6 +139,17 @@ networkPolicy:
     # Additional CIDRs apps-namespace pods may reach beyond DNS, e.g. a
     # specific external API's IP range. See docs/ADMIN.md.
     egressAllowlist: []
+  # Self-check that the policies are enforced (docs/ADMIN.md, "Network
+  # policies"): at startup and every intervalMinutes, the control plane runs a
+  # short-lived probe pod in the apps namespace that tries to reach the
+  # control plane. If it gets through, the CNI ignores NetworkPolicy: the
+  # control plane logs a WARNING and reports it in the admin console and on
+  # /metrics. Set enabled=false for clusters that isolate tenants another way.
+  check:
+    enabled: true
+    intervalMinutes: 60
+    # needs sh, timeout and wget (busybox); empty: the git image (Alpine)
+    image: ""
 
 # Container registry used for app images.
 # pushUrl:    registry endpoint reachable from build pods (in-cluster DNS ok)

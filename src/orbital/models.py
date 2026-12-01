@@ -91,6 +91,17 @@ class ScanStatus(str, enum.Enum):
     failed = "failed"
 
 
+class NetworkPolicyStatus(str, enum.Enum):
+    """Outcome of the NetworkPolicy self-check (k8s/netpol.py)."""
+
+    pending = "pending"  # policies on, no probe has finished yet
+    enforced = "enforced"  # the probe was blocked
+    not_enforced = "not_enforced"  # the probe reached the control plane
+    disabled = "disabled"  # networkPolicy.enabled=false: no policies to check
+    not_checked = "not_checked"  # the operator opted out of the check
+    error = "error"  # the probe couldn't run; status unknown
+
+
 class Severity(str, enum.Enum):
     critical = "critical"
     high = "high"
@@ -326,3 +337,19 @@ class Event(Base):
     level: Mapped[str] = mapped_column(String(20), default="default")
     actor: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, index=True)
+
+
+class PlatformCheck(Base):
+    """The latest result of a platform self-check, one row per check
+    (`name`), written by the reconciler and read by any replica's API - so
+    with several control-plane replicas they all report the same result.
+
+    Today the only check is "network_policy" (k8s/netpol.py, issue #336).
+    """
+
+    __tablename__ = "platform_checks"
+
+    name: Mapped[str] = mapped_column(String(63), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20))
+    detail: Mapped[str | None] = mapped_column(Text, default=None)
+    checked_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)

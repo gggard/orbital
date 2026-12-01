@@ -180,10 +180,27 @@ class Settings(BaseSettings):
     control_plane_service_host: str = "orbital-control-plane.orbital-platform.svc.cluster.local"
     control_plane_service_port: int = 8000
 
+    # NetworkPolicy self-check (issue #336). network_policy_enabled says
+    # whether this deployment ships the chart's default-deny NetworkPolicies
+    # (networkPolicy.enabled; nothing ships them outside the chart). When it
+    # does, the reconciler periodically runs a probe pod in apps_namespace
+    # that tries to reach the control-plane Service above - it must not get
+    # through, or the CNI isn't enforcing the policies (k8s/netpol.py).
+    # network_policy_check_enabled=false opts out, for clusters that isolate
+    # tenants another way.
+    network_policy_enabled: bool = False
+    network_policy_check_enabled: bool = True
+    network_policy_check_interval_seconds: int = 3600
+    # needs `sh`, `timeout` and `wget` (busybox); empty -> git_image (Alpine)
+    network_policy_probe_image: str = ""
+
     def resolved_buildkit_image(self) -> str:
         if self.buildkit_image:
             return self.buildkit_image
         return "moby/buildkit:rootless" if self.buildkit_rootless else "moby/buildkit:latest"
+
+    def resolved_network_policy_probe_image(self) -> str:
+        return self.network_policy_probe_image or self.git_image
 
     def base_image_for(self, python_version: str) -> str:
         """Base image reference as resolvable from inside the cluster (push URL)."""
@@ -298,6 +315,28 @@ def warn_if_privileged_builds(settings: Settings) -> None:
         "privileged container is one of the most direct paths to node/host "
         "compromise in Kubernetes. Only run this way where rootless "
         "BuildKit is confirmed unsupported - see docs/ADMIN.md."
+    )
+
+
+def warn_if_network_policies_disabled(settings: Settings) -> None:
+    """Log a startup warning when the chart's NetworkPolicies are off.
+
+    Without them nothing stops apps from reaching the control plane, each
+    other, or cloud metadata endpoints (docs/ADMIN.md, "Network policies").
+    Silent when the operator opted out of the check
+    (network_policy_check_enabled=false: isolated another way). Whether
+    enabled policies are actually enforced is checked by the reconciler's
+    probe (k8s/netpol.py), which logs its own warning.
+    """
+    if settings.network_policy_enabled or not settings.network_policy_check_enabled:
+        return
+    log.warning(
+        "SECURITY: NetworkPolicies are disabled (ORBITAL_NETWORK_POLICY_ENABLED=false, "
+        "the chart's networkPolicy.enabled) - tenant isolation is not enforced: apps "
+        "can reach the control plane, each other and the rest of the cluster. Enable "
+        "them on a CNI that enforces NetworkPolicy, or set "
+        "ORBITAL_NETWORK_POLICY_CHECK_ENABLED=false if the cluster isolates tenants "
+        "another way - see docs/ADMIN.md."
     )
 
 

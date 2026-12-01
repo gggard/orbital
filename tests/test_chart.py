@@ -84,6 +84,7 @@ VALUE_SETS = {
         "--set", "auth.viewer.oauth2ProxyAuthUrl=http://oauth2-proxy/oauth2/auth",
     ],
     "no-network-policies": ["--set", "networkPolicy.enabled=false"],
+    "no-network-policy-check": ["--set", "networkPolicy.check.enabled=false"],
     "no-console": ["--set", "console.enabled=false"],
     "external-database": [
         "--set", "database.url=postgresql://orbital@db/orbital",
@@ -247,3 +248,43 @@ def test_sqlite_control_plane_never_overlaps_two_pods():
     assert strategy == {"type": "Recreate", "rollingUpdate": None}
     external = {_name(d): d for d in manifests(*VALUE_SETS["external-database"])}
     assert "strategy" not in external["Deployment/orbital-control-plane"]["spec"]
+
+
+def _apps_role_pod_rules(docs: list[dict]) -> list[dict]:
+    role = next(d for d in docs if _name(d) == "Role/orbital-apps")
+    return [r for r in role["rules"] if "pods" in r["resources"]]
+
+
+def _control_plane_env(docs: list[dict]) -> dict[str, str]:
+    dep = next(d for d in docs if _name(d) == "Deployment/orbital-control-plane")
+    container = pod_spec_of(dep)["containers"][0]
+    return {e["name"]: e.get("value") for e in container["env"]}
+
+
+def test_network_policy_check_rbac_and_settings():
+    """The probe pod (docs/ADMIN.md, "Network policies"): the control plane
+    may create pods in the apps namespace and delete only the probe, and
+    only while the check runs; the settings reach the control plane."""
+    docs = manifests()
+    rules = _apps_role_pod_rules(docs)
+    assert {"apiGroups": [""], "resources": ["pods"], "verbs": ["create"]} in rules
+    assert [r for r in rules if "delete" in r["verbs"]] == [{
+        "apiGroups": [""], "resources": ["pods"],
+        "resourceNames": ["orbital-netpol-probe"], "verbs": ["delete"],
+    }]  # fmt: skip
+    env = _control_plane_env(docs)
+    assert env["ORBITAL_NETWORK_POLICY_ENABLED"] == "true"
+    assert env["ORBITAL_NETWORK_POLICY_CHECK_ENABLED"] == "true"
+    assert env["ORBITAL_NETWORK_POLICY_CHECK_INTERVAL_SECONDS"] == "3600"
+    assert "ORBITAL_NETWORK_POLICY_PROBE_IMAGE" not in env
+
+    for args in (
+        ["--set", "networkPolicy.check.enabled=false"],
+        ["--set", "networkPolicy.enabled=false"],
+    ):
+        rules = _apps_role_pod_rules(manifests(*args))
+        assert not [r for r in rules if {"create", "delete"} & set(r["verbs"])], args
+    env = _control_plane_env(manifests("--set", "networkPolicy.enabled=false"))
+    assert env["ORBITAL_NETWORK_POLICY_ENABLED"] == "false"
+    env = _control_plane_env(manifests("--set", "networkPolicy.check.image=busybox:1.37"))
+    assert env["ORBITAL_NETWORK_POLICY_PROBE_IMAGE"] == "busybox:1.37"

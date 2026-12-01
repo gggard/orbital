@@ -472,6 +472,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Prometheus Metrics */
+        get: operations["prometheus_metrics_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/tokens": {
         parameters: {
             query?: never;
@@ -677,6 +694,7 @@ export interface components {
             totals: components["schemas"]["AdminTotals"];
             /** Apps */
             apps: components["schemas"]["AdminAppOut"][];
+            network_policy: components["schemas"]["NetworkPolicyCheckOut"];
         };
         /** AdminScanOut */
         AdminScanOut: {
@@ -1042,6 +1060,29 @@ export interface components {
             /** Mem */
             mem: number;
         };
+        /**
+         * NetworkPolicyCheckOut
+         * @description The NetworkPolicy self-check (k8s/netpol.py, docs/ADMIN.md "Network
+         *     policies"). `isolated` is false when tenant isolation is known not to be
+         *     enforced (status "not_enforced" or "disabled"), null when unknown.
+         */
+        NetworkPolicyCheckOut: {
+            status: components["schemas"]["NetworkPolicyStatus"];
+            /** Isolated */
+            isolated: boolean | null;
+            /** Message */
+            message: string;
+            /** Detail */
+            detail: string | null;
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /**
+         * NetworkPolicyStatus
+         * @description Outcome of the NetworkPolicy self-check (k8s/netpol.py).
+         * @enum {string}
+         */
+        NetworkPolicyStatus: "pending" | "enforced" | "not_enforced" | "disabled" | "not_checked" | "error";
         /**
          * PendingAction
          * @enum {string}
@@ -2124,6 +2165,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    prometheus_metrics_metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };

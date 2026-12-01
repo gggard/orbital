@@ -91,6 +91,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `DELETE /api/v1/me/tokens/{token_id}` | own_token |  |
 | `GET /` | public | console landing page |
 | `GET /healthz` | public | liveness probe |
+| `GET /metrics` | public | Prometheus metrics, not proxied by the console |
 | `GET /api/auth/login` | public | starts the OIDC login |
 | `GET /api/auth/callback` | public | OIDC redirect target |
 | `GET /api/auth/logout` | public | ends the session |
@@ -632,8 +633,9 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
   latter. The chart also ships default-deny NetworkPolicies isolating
   apps/builds/scans from each other, the control plane, and cloud metadata
   endpoints (SPEC §8) — see [Network policies](#network-policies) below.
-  This requires a NetworkPolicy-enforcing CNI; without one these are
-  silently unenforced.
+  This requires a NetworkPolicy-enforcing CNI; without one they would be
+  silently unenforced, so the control plane checks and reports it (see
+  [Network policies](#network-policies), "Enforcement check").
 - Images are used by digest, not by tag. Each build reports the digest it
   pushed, and the app is deployed (and rebooted, woken, scanned) as
   `<repo>@sha256:...`. Builds use the chart-built base images
@@ -709,6 +711,7 @@ weakens any of this fails CI.
 |---|---|---|
 | App pods (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits, size-limited scratch volumes, secrets as a read-only file |
 | Scan pods (`streamlit-scans`) | **restricted** | no service-account token |
+| NetworkPolicy probe pod (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits; see [Network policies](#network-policies) |
 | Control plane, console | **restricted** | run as uid 1000 |
 | Build pods: `fetch` init container | **restricted** | it clones untrusted repositories, so it gets none of BuildKit's exceptions |
 | Build pods: `buildkit` container, rootless (default) | baseline, except confinement | unconfined seccomp and AppArmor, and privilege escalation for the setuid `newuidmap`: what [rootless BuildKit requires](https://github.com/moby/buildkit/blob/master/docs/rootless.md) |
@@ -751,6 +754,53 @@ endpoints:
 Cilium, etc. — see [INSTALL.md](INSTALL.md) prerequisites). If it doesn't,
 either switch to one or set `networkPolicy.enabled=false`; shipping
 unenforced policies is a false sense of isolation.
+
+**Enforcement check.** A CNI that doesn't enforce `NetworkPolicy` (minikube's
+default bridge, some managed-cluster defaults) ignores these policies without
+a word, so the control plane checks. At startup and every
+`networkPolicy.check.intervalMinutes` (default 60), the replica that runs the
+reconciler starts a short-lived probe pod, `orbital-netpol-probe`, in
+`streamlit-apps`. The apps namespace's policy applies to it as to any app;
+it tries an HTTP request to the control-plane Service
+(`ORBITAL_CONTROL_PLANE_SERVICE_HOST`/`_PORT`, `/healthz`) with a 5-second
+timeout, and the connection must time out or be refused. A refused
+connection is retried for about a minute first, because a Service with no
+ready endpoint (the control plane still starting) refuses too. The first
+probe runs 30 seconds after the reconciler starts. The pod is then
+deleted. It meets Pod Security "restricted", mounts no service-account
+token, and uses the git image (`alpine/git`, for its busybox `wget`) unless
+`networkPolicy.check.image` names another image with `sh`, `timeout` and
+`wget`. The chart grants the control plane `create` on pods in
+`streamlit-apps`, and `delete` on that one pod by name, only while the check
+is on.
+
+The result is stored in the database, so every replica reports the same:
+
+| Status | Meaning | Reported as |
+|---|---|---|
+| `enforced` | the probe was blocked | |
+| `not_enforced` | the probe reached the control plane: **tenant isolation is not enforced** | `WARNING` in the control-plane log after each probe; red banner on the console home page and Admin page |
+| `disabled` | `networkPolicy.enabled=false`: nothing is probed, and nothing isolates tenants | `WARNING` at startup; red banner |
+| `error` | the probe pod couldn't run (image pull, quota, RBAC...); retried within 5 minutes | `WARNING` with the reason; yellow banner |
+| `pending` | no probe has finished yet since the policies were turned on | |
+| `not_checked` | `networkPolicy.check.enabled=false` | |
+
+Admins read it in `GET /api/v1/admin/overview` (`network_policy`), and
+Prometheus on the control plane's `GET /metrics` (port 8000, not proxied by
+the console; allow your Prometheus in the control-plane NetworkPolicy):
+`orbital_network_policy_status{status="..."}` (1 for the current status),
+`orbital_tenant_isolation_enforced` (1 or 0; absent while unknown) and
+`orbital_network_policy_last_check_timestamp_seconds`. Alert on
+`orbital_tenant_isolation_enforced == 0`.
+
+If the cluster isolates tenants another way (its own policies, a service
+mesh, one node pool per tenant), set `networkPolicy.check.enabled=false`
+(`ORBITAL_NETWORK_POLICY_CHECK_ENABLED=false`): the status becomes
+`not_checked` and no banner or warning shows, whether or not the chart's
+policies are on. The probe only tests apps-to-control-plane traffic; if
+that is blocked, the CNI enforces policies, but an over-broad
+`networkPolicy.apps.egressAllowlist` entry covering the control plane's
+address also shows as `not_enforced`, and rightly so.
 
 **Required configuration**: `networkPolicy.ingressNamespaceSelector` must be
 set to your ingress controller's namespace selector (see

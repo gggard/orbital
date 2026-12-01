@@ -122,6 +122,31 @@ def test_platform_reachable(orbital):
     assert version["platform"], version
 
 
+def test_network_policies_not_enforced_is_reported():
+    """CI's minikube runs the bridge CNI, which ignores NetworkPolicy, with
+    the chart's policies on (e2e/minikube-values.yaml): the control plane's
+    probe pod reaches it, and it says so (docs/ADMIN.md, "Network policies")."""
+    assert URL
+    token = os.environ.get("ORBITAL_E2E_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+
+    def finished() -> dict | None:
+        r = httpx.get(f"{URL}/api/v1/admin/overview", headers=headers, timeout=15)
+        r.raise_for_status()
+        check = r.json()["network_policy"]
+        return check if check["status"] != "pending" else None
+
+    # the first probe starts with the reconciler; allow for the image pull
+    check = eventually(finished, timeout=300, interval=5)
+    assert check["status"] == "not_enforced", check
+    assert check["isolated"] is False
+    assert "Tenant isolation is not enforced" in check["message"]
+    assert check["detail"] and "reached" in check["detail"], check
+    metrics = httpx.get(f"{URL}/metrics", timeout=15).text.splitlines()
+    assert 'orbital_network_policy_status{status="not_enforced"} 1' in metrics
+    assert "orbital_tenant_isolation_enforced 0" in metrics
+
+
 def test_streamlit_app_lifecycle(orbital, slug, tmp_path):
     manifest = tmp_path / "orbital.toml"
     manifest.write_text(
