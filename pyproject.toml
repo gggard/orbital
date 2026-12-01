@@ -10,14 +10,14 @@ dependencies = [
     "sqlalchemy>=2.1.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
-    "kubernetes>=37.0.2",
+    "kubernetes>=37.0.3",
     "jinja2>=3.1.6",
     "python-multipart>=0.0.34",
     "httpx>=0.28.1",
     "itsdangerous>=2.2",
     "pyjwt[crypto]>=2.15.1",
     "cryptography>=50.0.2",
-    "psycopg[binary]>=3.2",  # PostgreSQL (database.url = postgresql+psycopg://...)
+    "psycopg[binary]>=3.3.9",  # PostgreSQL (database.url = postgresql+psycopg://...)
     "prometheus-client>=0.21",
 ]
 
@@ -26,7 +26,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "httpx>=0.28.1",
-    "ruff>=0.17.4",
+    "ruff>=0.17.6",
     "mypy>=2.4.1",
     "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
     "pyyaml>=6.0.3",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
