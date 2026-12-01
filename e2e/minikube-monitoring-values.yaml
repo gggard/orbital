@@ -4,6 +4,8 @@ monitoring:
   scrapeFrom:
     namespaceSelector:
       matchLabels: {kubernetes.io/metadata.name: monitoring}
-  serviceMonitor: {enabled: true}
+  # as often as that Prometheus scrapes (its scrapeInterval, which Grafana's
+  # data source also uses to size the dashboard's rate() windows)
+  serviceMonitor: {enabled: true, interval: 10s}
   prometheusRule: {enabled: true}
   grafanaDashboard: {enabled: true, namespace: monitoring}

@@ -247,4 +247,23 @@ def test_grafana_shows_the_dashboard_with_data(grafana, prometheus, app):
     assert not failures, failures
     for title in PANELS_WITH_DATA:
         panel = next(p for p in panels if p["title"] == title)
-        eventually(lambda panel=panel: run(panel)[1], f"panel {title!r} shows data")
+        try:
+            eventually(lambda panel=panel: run(panel)[1], f"panel {title!r} shows data")
+        except pytest.fail.Exception:
+            # what Prometheus itself has, to tell a dashboard problem from a scrape one
+            for t in panel["targets"]:
+                expr = t["expr"].replace("$namespace", ORBITAL_NS)
+                for raw in (expr.replace("$__rate_interval", "2m"), _series_of(expr)):
+                    r = httpx.get(f"{prometheus}/api/v1/query_range", timeout=30, params={
+                        "query": raw, "start": time.time() - 1800, "end": time.time(),
+                        "step": 15})  # fmt: skip
+                    print(f"prometheus {raw!r}: {r.text[:1500]}")
+            raise
+
+
+def _series_of(expr: str) -> str:
+    """The raw series a panel's expression reads (its first metric selector)."""
+    import re
+
+    match = re.search(r"([a-z_:]+)\{[^}]*\}", expr)
+    return match.group(0) if match else expr
