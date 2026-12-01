@@ -179,7 +179,9 @@ def main() -> None:
         raise SystemExit(
             "ORBITAL_REGISTRY_AUTH_KEY and ORBITAL_REGISTRY_ADMIN_PASSWORD are required"
         )
-    ThreadingHTTPServer((args.host, args.port), _Handler).serve_forever()
+    # Plain HTTP on purpose: only nginx in the same pod calls it, over the pod's
+    # loopback (127.0.0.1 by default); TLS, when on, is nginx's.
+    ThreadingHTTPServer((args.host, args.port), _Handler).serve_forever()  # NOSONAR
 
 
 if __name__ == "__main__":
