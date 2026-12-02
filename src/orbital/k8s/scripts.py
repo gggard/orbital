@@ -1,9 +1,11 @@
 """Shell scripts run inside build Jobs (mounted via ConfigMap).
 
-fetch.sh  - clones the repo at the requested branch/commit (init container, alpine/git)
+fetch.sh  - clones the repo at the requested branch/commit (init container
+            "fetch", alpine/git), with the app's git credential if it has one
 detect.sh - branches on APP_TYPE: for streamlit apps, detects the Python
             dependency file per SPEC §4.3; for static apps, optionally runs
-            an npm build. Either way, generates a Dockerfile.
+            an npm build. Either way, generates a Dockerfile (init container
+            "detect": it never sees the git credential).
 build.sh  - builds and pushes the image with rootless BuildKit (daemonless)
 """
 
@@ -13,6 +15,36 @@ SRC_DIR="${SRC_DIR:-/workspace/src}"
 # remote transports only, and `--` so the URL is never read as an option
 # (see schemas.py, REPO_URL_RE)
 export GIT_ALLOW_PROTOCOL="https:http:ssh" GIT_TERMINAL_PROMPT=0
+# A private repository (orbital.gitcred): the build-scoped Secret mounted at
+# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through
+# GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in
+# the URL or on a command line; private copies live in a temporary directory
+# of this container, removed when the script exits.
+if [ -n "${ORBITAL_GIT_CREDENTIAL_DIR:-}" ]; then
+  # private copies; the clone itself keeps the usual umask (file modes end
+  # up in the image)
+  SAVED_UMASK=$(umask)
+  umask 077
+  GIT_CREDENTIAL_TMP=$(mktemp -d)
+  trap 'rm -rf "$GIT_CREDENTIAL_TMP"' EXIT
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+  if [ -f "$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey" ]; then
+    cp "$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey" "$GIT_CREDENTIAL_TMP/key"
+    cp "$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts" "$GIT_CREDENTIAL_TMP/known_hosts"
+    export GIT_SSH_COMMAND="ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \
+-o IdentitiesOnly=yes -o IdentityAgent=none \
+-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \
+-o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \
+-o BatchMode=yes -o ConnectTimeout=20"
+    echo "[fetch] using the app's SSH deploy key for $ORBITAL_GIT_HOST"
+  else
+    cp /scripts/git-askpass.sh "$GIT_CREDENTIAL_TMP/askpass"
+    chmod 700 "$GIT_CREDENTIAL_TMP/askpass"
+    export GIT_ASKPASS="$GIT_CREDENTIAL_TMP/askpass" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST
+    echo "[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST"
+  fi
+  umask "$SAVED_UMASK"
+fi
 echo "[fetch] cloning $REPO_URL (branch $BRANCH)"
 git clone --depth 50 --branch "$BRANCH" -- "$REPO_URL" "$SRC_DIR"
 cd "$SRC_DIR"

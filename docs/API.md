@@ -61,7 +61,8 @@ tail logs to watch it, see [Monitoring](#monitoring-an-app) below).
 **Request body** (`AppCreate`): `slug` (DNS-safe, e.g. `my-app`), `repo_url`,
 `branch` (default `main`), `app_type` (`streamlit` or `static`, default
 `streamlit`), `public` (default `true`), `allowed_groups`, `secrets_toml`,
-`hibernate_enabled`, `hibernate_after_seconds`.
+`hibernate_enabled`, `hibernate_after_seconds`, `git_credential_id` (a
+private repository, see [below](#deploying-from-a-private-repository)).
 
 Two more fields depend on `app_type` and are rejected for the other type:
 
@@ -147,6 +148,30 @@ curl -sX POST "$BASE/apps" \
         "output_dir": "dist"
       }'
 ```
+
+### Deploying from a private repository
+
+Create a git credential, then give its id as `git_credential_id`. The
+secret (`token`, or `private_key` with `known_hosts`) is write-only: no
+response contains it. Attaching it tests access to the branch first
+(`git ls-remote`): a wrong one answers 422 and nothing is created.
+
+```bash
+# an HTTPS token (kind "ssh_key" takes private_key and known_hosts instead);
+# scope: "app" (default: this one app), "group" (+ owner_groups), "platform" (admins)
+CRED=$(jq -n --arg t "$GITHUB_TOKEN" \
+  '{name: "sales-gh", kind: "https_token", host: "github.com", token: $t}' |
+  curl -sX POST "$BASE/git-credentials" -H 'Content-Type: application/json' -d @- | jq -r .id)
+
+curl -sX POST "$BASE/apps" -H 'Content-Type: application/json' \
+  -d "{\"slug\": \"sales\", \"repo_url\": \"https://github.com/acme/sales\", \"git_credential_id\": \"$CRED\"}"
+```
+
+`PATCH /apps/{id}` with another `git_credential_id` switches it (tested the
+same way); an explicit `"git_credential_id": null` detaches it. Neither
+rebuilds: the next deploy uses it. `DELETE /git-credentials/{id}` answers
+409 while an app uses it. A credential is only sent to its own `host`, and
+tokens only over `https://` URLs.
 
 ### Redeploying, rebooting, waking
 

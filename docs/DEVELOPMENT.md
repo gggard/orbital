@@ -180,12 +180,13 @@ to admins only — an admin can share them via the same Ownership panel.
   SQLite/PostgreSQL app registry, and a reconciler thread — the only component
   that talks to Kubernetes.
 - **Builds**: a Kubernetes Job per build (`k8s/builder.py`) clones the repo
-  (alpine/git init container), detects the dependency file in
-  Community-Cloud order (`uv.lock` → `requirements.txt` → `pyproject.toml`,
-  `packages.txt` rejected with a warning), generates a Dockerfile on a shared
-  base image, and builds/pushes with rootless BuildKit to the in-cluster
-  registry (minikube `registry` addon: push via cluster DNS, nodes pull via
-  `localhost:5000`).
+  (alpine/git init container `fetch`, with a private repository's git
+  credential from a build-scoped Secret, `gitcred.py`), detects the
+  dependency file in Community-Cloud order (`uv.lock` → `requirements.txt` →
+  `pyproject.toml`, `packages.txt` rejected with a warning) and generates a
+  Dockerfile on a shared base image (init container `detect`), and
+  builds/pushes with rootless BuildKit to the in-cluster registry (minikube
+  `registry` addon: push via cluster DNS, nodes pull via `localhost:5000`).
 - **Runtime**: per app one Deployment (hardened: non-root, read-only rootfs,
   no SA token) + Service + Ingress (`<slug>.<minikube-ip>.nip.io` locally).
 - **Secrets**: TOML via API, mounted as `/app/.streamlit/secrets.toml`;
@@ -483,9 +484,12 @@ replaced), runs the tests that reach each one, and reports the **surviving
 mutants**, the changes no test noticed.
 
 It covers the security-critical modules listed under `[tool.mutmut]` in
-`pyproject.toml`: authentication and permissions (`api/security.py`), secret
-encryption (`crypto.py`), registry credentials (`registry_auth.py`) and input
-validation (`schemas.py`), with the unit tests that exercise them. (The
+`pyproject.toml`: authentication and permissions (`api/security.py`, git
+credentials' included), secret encryption (`crypto.py`), git credentials
+for private repositories (`gitcred.py`: validation, the hosts a credential
+may reach, redaction, handing it to git), registry credentials
+(`registry_auth.py`) and input validation (`schemas.py`), with the unit
+tests that exercise them. (The
 permission table in `access.py` is data, which mutmut doesn't change: the
 authorization matrix test checks it.) All of their mutants are killed today,
 so a survivor in the weekly run is new: a change that lost its test. It is too slow for every PR: the **Mutation

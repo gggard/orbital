@@ -102,6 +102,14 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await dialog.getByLabel("Main file").fill("app.py");
   await dialog.getByLabel("Main file").blur(); // no field highlighted in the picture
   await shot(dialog, "user-new-app-dialog");
+  // a private repository: a new token for this app (the field shows no secret)
+  await dialog.getByRole("combobox", { name: "Repository access" }).click();
+  await page.getByRole("option", { name: "New credential…" }).click();
+  await dialog.getByLabel("Token").fill("github_pat_11ABCDEFG0example");
+  await dialog.getByLabel("Token").blur();
+  await shot(dialog, "user-private-repo");
+  await dialog.getByRole("combobox", { name: "Repository access" }).click();
+  await page.getByRole("option", { name: "None — public repository" }).click();
   await dialog.getByRole("combobox", { name: "App type" }).click();
   await page.getByRole("option", { name: "Static site" }).click();
   await dialog.getByLabel("Slug").fill("handbook-v2");

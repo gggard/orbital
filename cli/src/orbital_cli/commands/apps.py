@@ -13,7 +13,7 @@ import typer
 from .. import wait as waiting
 from ..errors import usage
 from ..output import Column, ago, col, emit, info
-from ..resolve import resolve_app
+from ..resolve import resolve_app, resolve_credential
 from ..state import get_state
 from .common import APP_ARG, timeout_option, wait_option, yes_option
 
@@ -50,6 +50,7 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("error", "error"),
     ("url", "url"),
     ("repo", "repo_url"),
+    ("git credential", "git_credential_name"),
     ("branch", "branch"),
     ("main file", "main_file"),
     ("python", "python_version"),
@@ -143,6 +144,13 @@ HIBERNATE = typer.Option(None, "--hibernate/--no-hibernate", help="Scale to zero
 HIBERNATE_AFTER = typer.Option(None, "--hibernate-after-seconds", min=1)
 POLL = typer.Option(None, "--poll/--no-poll", help="Poll the branch for new commits")
 POLL_INTERVAL = typer.Option(None, "--poll-interval-seconds", min=1)
+GIT_CREDENTIAL = typer.Option(
+    None,
+    "--git-credential",
+    metavar="NAME",
+    help="Credential for a private repository (see `orbital credentials`); "
+    "its access to the branch is tested first",
+)
 
 
 # -- apps ---------------------------------------------------------------------
@@ -188,6 +196,7 @@ def create_app(
     hibernate_after_seconds: int | None = HIBERNATE_AFTER,
     poll: bool | None = POLL,
     poll_interval_seconds: int | None = POLL_INTERVAL,
+    git_credential: str | None = GIT_CREDENTIAL,
     secrets_file: Path | None = typer.Option(
         None,
         "--secrets-file",
@@ -222,6 +231,8 @@ def create_app(
         from .secrets import read_secrets
 
         payload["secrets_toml"] = read_secrets(secrets_file)
+    if git_credential is not None:
+        payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
     created = s.client.post("/apps", json=payload)
     _report(f"created {created['slug']} ({created['url']})")
     if wait or follow:
@@ -254,13 +265,20 @@ def update_app(
     hibernate_after_seconds: int | None = HIBERNATE_AFTER,
     poll: bool | None = POLL,
     poll_interval_seconds: int | None = POLL_INTERVAL,
+    git_credential: str | None = GIT_CREDENTIAL,
+    no_git_credential: bool = typer.Option(
+        False, "--no-git-credential", help="Detach the credential (a public repository)"
+    ),
     wait: bool = wait_option("the rebuild, if one is needed,"),
     follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
     timeout: float = timeout_option(),
 ) -> None:
     """Change an app's settings. Changing the branch, main file, Python
-    version, build command or output dir triggers a rebuild."""
+    version, build command or output dir triggers a rebuild; changing the
+    git credential doesn't (redeploy to build with it)."""
     s = get_state()
+    if git_credential is not None and no_git_credential:
+        raise usage("--git-credential and --no-git-credential are exclusive")
     payload = settings_payload(
         branch=branch,
         main_file=main_file,
@@ -276,6 +294,10 @@ def update_app(
         poll=poll,
         poll_interval_seconds=poll_interval_seconds,
     )
+    if git_credential is not None:
+        payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
+    elif no_git_credential:
+        payload["git_credential_id"] = None  # an explicit null detaches it
     if not payload:
         raise usage("nothing to update: pass at least one setting (see --help)")
     before = resolve_app(s.client, app)

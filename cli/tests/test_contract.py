@@ -150,3 +150,126 @@ def test_tokens(cli, server):
     assert cli("-o", "name", "tokens", "list").stdout == f"{token['id']}\n"
     assert cli("tokens", "revoke", token["id"], "--yes").exit_code == 0
     assert cli("tokens", "create", "x", "--ttl-days", "10000").exit_code == 6
+
+
+# -- private repositories (issue #356) ------------------------------------------------
+
+TOKEN = "ghp_" + "c0ntr4ct" * 5
+KNOWN_HOSTS = (
+    "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n"
+)
+
+
+@pytest.fixture
+def git(monkeypatch):
+    """The server's `git ls-remote` (its access test), recorded."""
+    from orbital import gitutil
+
+    calls = []
+
+    def resolve(repo_url, branch, timeout=30, auth=None):
+        calls.append((repo_url, branch, auth))
+        return "a" * 40
+
+    monkeypatch.setattr(gitutil, "resolve_branch_head", resolve)
+    return calls
+
+
+def test_credentials_create_list_use_delete(cli, server, git, tmp_path):
+    token_file = tmp_path / "token"
+    token_file.write_text(TOKEN + "\n")
+    r = cli("credentials", "create", "gh", "--host", "github.com", "--token-file", str(token_file))
+    assert r.exit_code == 0, r.output
+    created = json.loads(r.stdout)
+    assert created["kind"] == "https_token" and created["scope"] == "app"
+    assert TOKEN not in r.output
+
+    # from stdin, shared with a group
+    r = cli(
+        "credentials", "create", "team", "--host", "github.com", "--token-file", "-",
+        "--username", "oauth2", "--group", "devs", input=TOKEN,
+    )  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["owner_groups"] == ["devs"]
+
+    listed = cli("credentials", "list")
+    assert sorted(c["name"] for c in json.loads(listed.stdout)) == ["gh", "team"]
+    assert TOKEN not in listed.stdout
+    assert cli("-o", "name", "credentials", "list").stdout == "gh\nteam\n"
+
+    r = cli("apps", "create", "private", "--repo", "https://github.com/acme/p",
+            "--git-credential", "gh")  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["git_credential_name"] == "gh"
+    assert git[-1][2].secret == TOKEN  # the server tested access with it
+
+    # in use: refused with exit 5
+    r = cli("credentials", "delete", "gh", "--yes")
+    assert r.exit_code == 5 and "used by 1 app(s): private" in r.output
+
+    r = cli("apps", "update", "private", "--git-credential", "team")
+    assert r.exit_code == 0 and json.loads(r.stdout)["git_credential_name"] == "team"
+    # gh was the app's own credential: replacing it deleted it
+    assert cli("-o", "name", "credentials", "list").stdout == "team\n"
+    r = cli("apps", "update", "private", "--no-git-credential")
+    assert r.exit_code == 0 and json.loads(r.stdout)["git_credential_name"] is None
+    assert cli("credentials", "delete", "team", "--yes").exit_code == 0
+    assert cli("credentials", "delete", "team", "--yes").exit_code == 4
+
+
+def test_credentials_deploy_key(cli, server, tmp_path):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    key = ed25519.Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+        serialization.NoEncryption(),
+    )  # fmt: skip
+    (tmp_path / "key").write_bytes(key)
+    (tmp_path / "known_hosts").write_text(KNOWN_HOSTS)
+    r = cli(
+        "credentials", "create", "deploy", "--host", "github.com",
+        "--private-key-file", str(tmp_path / "key"),
+        "--known-hosts-file", str(tmp_path / "known_hosts"),
+    )  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["kind"] == "ssh_key"
+    assert key.decode().splitlines()[1] not in r.output
+
+
+def test_credentials_errors(cli, server, tmp_path):
+    r = cli("credentials", "create", "x", "--host", "github.com", "--token-file", "-",
+            input="short")  # fmt: skip
+    assert r.exit_code == 6 and "characters long" in r.output
+    # non-interactive and no token: never waits for a prompt
+    r = cli("credentials", "create", "x", "--host", "github.com")
+    assert r.exit_code == 2 and "--token-file" in r.output
+    r = cli("credentials", "create", "x", "--host", "github.com",
+            "--private-key-file", str(tmp_path / "missing"))  # fmt: skip
+    assert r.exit_code == 2 and "--known-hosts-file" in r.output
+    r = cli("credentials", "create", "x", "--host", "github.com", "--group", "g", "--platform")
+    assert r.exit_code == 2
+    r = cli("apps", "create", "p", "--repo", "https://github.com/a/b", "--git-credential", "nope")
+    assert r.exit_code == 4 and "credentials list" in r.output
+    cli("apps", "create", "demo", "--repo", "https://github.com/x/y")
+    r = cli("apps", "update", "demo", "--git-credential", "a", "--no-git-credential")
+    assert r.exit_code == 2
+
+
+def test_apply_with_a_git_credential(cli, server, git, tmp_path):
+    cli("credentials", "create", "team", "--host", "github.com", "--token-file", "-",
+        "--group", "devs", input=TOKEN)  # fmt: skip
+    path = tmp_path / "orbital.toml"
+    path.write_text('slug = "sales"\nrepo_url = "https://github.com/acme/sales"\n'
+                    'git_credential = "team"\n')  # fmt: skip
+    r = cli("apply", "-f", str(path))
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["git_credential_name"] == "team"
+    plan = json.loads(cli("apply", "-f", str(path), "--dry-run").stdout)
+    assert plan["action"] == "none", plan
+
+    path.write_text(path.read_text().replace('"team"', '""'))
+    plan = json.loads(cli("apply", "-f", str(path), "--dry-run").stdout)
+    assert plan["changes"] == {"git_credential": {"from": "team", "to": ""}}
+    r = cli("apply", "-f", str(path))
+    assert r.exit_code == 0 and json.loads(r.stdout)["git_credential_name"] is None

@@ -7,11 +7,20 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import activity, analytics, crypto
+from .. import activity, analytics, crypto, gitcred
 from ..config import Settings, get_settings
 from ..db import DbSession
 from ..k8s import inspect, metrics
-from ..models import App, AppState, AppType, Build, PendingAction, ScanResult, ScanStatus
+from ..models import (
+    App,
+    AppState,
+    AppType,
+    Build,
+    GitCredentialScope,
+    PendingAction,
+    ScanResult,
+    ScanStatus,
+)
 from ..schemas import (
     AnalyticsOut,
     AppCreate,
@@ -27,6 +36,7 @@ from ..schemas import (
     TagsOut,
     VulnerabilityOut,
 )
+from .credentials import apps_using, attachable_credential, check_access
 from .security import (
     User,
     get_current_user,
@@ -117,6 +127,8 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         poll_enabled=app.poll_enabled,
         poll_interval_seconds=app.poll_interval_seconds,
         last_polled_at=app.last_polled_at,
+        git_credential_id=app.git_credential_id,
+        git_credential_name=app.git_credential.name if app.git_credential else None,
         last_active_at=app.last_active_at,
         created_at=app.created_at,
         updated_at=app.updated_at,
@@ -178,6 +190,10 @@ def create_app(
         secrets_toml = crypto.encrypt(secrets_toml, settings)
     _validate_poll_interval(payload.poll_interval_seconds, settings)
     _validate_hibernate_timeout(payload.hibernate_after_seconds, settings)
+    cred = None
+    if payload.git_credential_id is not None:
+        cred = attachable_credential(db, payload.git_credential_id, user, None, payload.repo_url)
+        check_access(cred, payload.repo_url, payload.branch, settings)
     app = App(
         slug=payload.slug,
         repo_url=payload.repo_url,
@@ -198,6 +214,7 @@ def create_app(
         hibernate_after_seconds=payload.hibernate_after_seconds,
         poll_enabled=payload.poll_enabled,
         poll_interval_seconds=payload.poll_interval_seconds,
+        git_credential=cred,
         requested_by=user.email,
     )
     db.add(app)
@@ -319,6 +336,34 @@ def _apply_lifecycle_settings(app: App, payload: AppUpdate, settings: Settings) 
         app.poll_interval_seconds = payload.poll_interval_seconds
 
 
+def _apply_git_credential(
+    db: Session, app: App, payload: AppUpdate, user: User, settings: Settings
+) -> None:
+    """Attach, replace or (explicit null) detach the app's credential. A new
+    one's access is tested first. An app's own credential (scope "app") goes
+    with it. No rebuild: the image doesn't change - redeploy to build with it."""
+    if "git_credential_id" not in payload.model_fields_set:
+        return
+    old = app.git_credential
+    if payload.git_credential_id == app.git_credential_id:
+        return
+    cred = None
+    if payload.git_credential_id is not None:
+        cred = attachable_credential(db, payload.git_credential_id, user, app.id, app.repo_url)
+        check_access(cred, app.repo_url, app.branch, settings)
+    app.git_credential = cred
+    db.flush()
+    if old is not None and old.scope == GitCredentialScope.app and not apps_using(db, [old.id]):
+        db.delete(old)
+    activity.record(
+        db,
+        app.slug,
+        f"repository access: {cred.name if cred else 'none (public repository)'}",
+        "info",
+        user.email,
+    )
+
+
 @router.patch("/apps/{app_id}", response_model=AppOut)
 def update_app(
     app_id: str,
@@ -331,6 +376,7 @@ def update_app(
     needs_rebuild = _apply_rebuild_fields(app, payload, settings)
     _apply_access_control(app, payload, user, settings)
     _apply_lifecycle_settings(app, payload, settings)
+    _apply_git_credential(db, app, payload, user, settings)
     if needs_rebuild and app.state != AppState.building:
         app.pending_action = PendingAction.deploy
     return to_app_out(app, settings)
@@ -409,12 +455,13 @@ def build_logs(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    _visible(db, app_id, user)
+    app = _visible(db, app_id, user)
     build = db.get(Build, build_id)
     if build is None or build.app_id != app_id:
         raise HTTPException(404, "build not found")
     live = inspect.build_log_tail(build_id, settings)
-    return live or build.error or "[no logs available]"
+    text = live or build.error or "[no logs available]"
+    return gitcred.redact_credential(app.git_credential, text, settings)
 
 
 @router.get("/apps/{app_id}/logs", response_class=PlainTextResponse)

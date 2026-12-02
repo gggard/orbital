@@ -96,6 +96,7 @@ warn_redundant_casts = true
 source_paths = [
     "src/orbital/api/security.py",
     "src/orbital/crypto.py",
+    "src/orbital/gitcred.py",
     "src/orbital/registry_auth.py",
     "src/orbital/schemas.py",
 ]
@@ -115,5 +116,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_api.py",
     "tests/test_static_apps.py",
     "tests/test_build_inputs_properties.py",
+    "tests/test_gitcred.py",
+    "tests/test_git_credentials.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

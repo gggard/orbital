@@ -2,8 +2,9 @@
 FROM python:3.12-slim-bookworm
 
 # https mirrors: some build environments block outbound port 80
+# git and ssh: the poller and the access test of git credentials (issue #356)
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update && apt-get install -y --no-install-recommends git \
+    && apt-get update && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 app
 

@@ -172,3 +172,25 @@ def test_agent_conventions(orbital, tmp_path):
     assert login.code == 0, login.stderr
     assert orbital("whoami").json["role"] == "admin"
     assert orbital("health").code == 0
+
+
+def test_git_credentials_never_echo_their_secret(orbital, tmp_path):
+    """A CI job stores a token from its secret store, through stdin: no
+    output ever shows it again (attaching it to an app is covered by the
+    cluster tier, against a private repository; cli/tests/test_contract.py
+    covers the API side)."""
+    token = "ghp_" + "l0c4lE2E" * 5
+    created = orbital("credentials", "create", "ci-token", "--host", "github.com",
+                      "--token-file", "-", "--group", "admins", input=token)  # fmt: skip
+    assert created.code == 0, created.stderr
+    assert created.json["owner_groups"] == ["admins"]
+    listed = orbital("credentials", "list")
+    assert [c["name"] for c in listed.json] == ["ci-token"]
+    for result in (created, listed, orbital("credentials", "list", "-o", "table")):
+        assert token not in result.stdout + result.stderr
+
+    unknown = orbital("apps", "create", "p", "--repo", "https://github.com/a/b",
+                      "--git-credential", "nope")  # fmt: skip
+    assert unknown.code == 4, unknown.stderr
+    assert orbital("credentials", "delete", "ci-token", "--yes").code == 0
+    assert orbital("credentials", "list").json == []

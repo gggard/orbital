@@ -19,8 +19,10 @@ import Typography from "@mui/material/Typography";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import GroupPicker from "@/components/GroupPicker";
+import RepositoryAccess from "@/components/RepositoryAccess";
 import TagPicker from "@/components/TagPicker";
 import { createApp, useMe } from "@/lib/api";
+import { type RepositoryAccessChoice, choiceComplete, withRepositoryAccess } from "@/lib/gitcred";
 import type { AppType } from "@/lib/types";
 import { mono } from "@/theme";
 
@@ -49,19 +51,21 @@ export default function CreateAppDialog({
   const [groups, setGroups] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [secrets, setSecrets] = useState("");
+  const [access, setAccess] = useState<RepositoryAccessChoice>({ mode: "none" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const isStatic = appType === "static";
   const slugOk = SLUG_RE.test(slug);
-  const canSubmit = slugOk && repoUrl.trim() !== "" && !busy;
+  const canSubmit =
+    slugOk && repoUrl.trim() !== "" && choiceComplete(access, repoUrl) && !busy;
 
   const submit = async () => {
     setBusy(true);
     setError("");
     try {
       const effectivePublic = isPublic && mayPublish;
-      const app = await createApp({
+      const body = {
         slug,
         repo_url: repoUrl.trim(),
         branch: branch.trim() || "main",
@@ -73,7 +77,11 @@ export default function CreateAppDialog({
         allowed_groups: effectivePublic ? [] : groups,
         tags,
         secrets_toml: isStatic ? undefined : secrets.trim() || undefined,
-      });
+      };
+      // a new credential is created first; the app's creation tests its access
+      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) =>
+        createApp(credentialId ? { ...body, git_credential_id: credentialId } : body),
+      );
       onClose();
       router.push(`/apps/${app.id}`);
     } catch (e) {
@@ -108,6 +116,7 @@ export default function CreateAppDialog({
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value)}
           />
+          <RepositoryAccess repoUrl={repoUrl} slug={slug} value={access} onChange={setAccess} />
           <Stack direction="row" spacing={2}>
             <TextField
               label="Branch"

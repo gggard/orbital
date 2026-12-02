@@ -85,6 +85,9 @@ export default function OverviewTab({ app }: Readonly<{ app: AppOut }>) {
             <Row label="Repository">
               <CopyField value={app.repo_url} href={app.repo_url} />
             </Row>
+            {app.git_credential_name && (
+              <Row label="Repository access">credential {app.git_credential_name}</Row>
+            )}
             <Row label="Branch">{app.branch}</Row>
             <DefinitionFields app={app} />
             <Row label="Visibility">{visibilityLabel(app)}</Row>

@@ -1,9 +1,16 @@
 """build_job() manifest generation for both app types."""
 
 from orbital.config import Settings
+from orbital.gitcred import GIT_ASKPASS_SH, GitAuth
 from orbital.k8s import scripts
-from orbital.k8s.builder import REGISTRY_CA_CERT_PATH, build_job, build_support_configmap
-from orbital.models import App, AppType, Build
+from orbital.k8s.builder import (
+    GIT_CREDENTIAL_DIR,
+    REGISTRY_CA_CERT_PATH,
+    build_job,
+    build_support_configmap,
+    git_credential_secret,
+)
+from orbital.models import App, AppType, Build, GitCredentialKind
 
 
 def _app(app_type=AppType.streamlit, **overrides) -> App:
@@ -30,6 +37,15 @@ def _build() -> Build:
     return Build(id="bld000000001", app_id="abc123def456", commit_sha="aaa111")
 
 
+def _pod_spec(job: dict) -> dict:
+    return job["spec"]["template"]["spec"]
+
+
+def _container(job: dict, name: str) -> dict:
+    spec = _pod_spec(job)
+    return next(c for c in spec["initContainers"] + spec["containers"] if c["name"] == name)
+
+
 def test_build_job_streamlit_uses_python_version_base_image():
     settings = Settings()
     job = build_job(_app(), _build(), settings)
@@ -38,9 +54,7 @@ def test_build_job_streamlit_uses_python_version_base_image():
     assert job["metadata"]["name"] == "build-bld000000001"
     assert job["metadata"]["namespace"] == settings.builds_namespace
 
-    init_env = {
-        e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["initContainers"][0]["env"]
-    }
+    init_env = {e["name"]: e["value"] for e in _container(job, "detect")["env"]}
     assert init_env["BASE_IMAGE"] == f"{settings.registry_push_url}/streamlit-base:py3.12"
     assert init_env["APP_TYPE"] == "streamlit"
     assert init_env["MAIN_FILE"] == "app.py"
@@ -50,9 +64,7 @@ def test_build_job_static_uses_static_base_image_and_skips_python_version():
     settings = Settings()
     job = build_job(_app(AppType.static), _build(), settings)
 
-    init_env = {
-        e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["initContainers"][0]["env"]
-    }
+    init_env = {e["name"]: e["value"] for e in _container(job, "detect")["env"]}
     assert init_env["BASE_IMAGE"] == f"{settings.registry_push_url}/{settings.static_base_image}"
     assert init_env["APP_TYPE"] == "static"
     assert init_env["BUILD_COMMAND"] == "npm run build"
@@ -165,3 +177,83 @@ def test_build_job_registry_tls_enabled_sets_insecure_false_and_mounts_ca():
     assert len(ca_mounts) == 1
     assert ca_mounts[0]["name"] == "scripts"
     assert ca_mounts[0]["mountPath"] == REGISTRY_CA_CERT_PATH
+
+
+# -- private repositories (issue #356) ------------------------------------------------
+
+TOKEN = GitAuth(GitCredentialKind.https_token, "github.com", "ghp_" + "t" * 36, "x-access-token")
+DEPLOY_KEY = GitAuth(
+    GitCredentialKind.ssh_key, "github.com", "-----BEGIN OPENSSH PRIVATE KEY-----\nk\n",
+    known_hosts="github.com ssh-ed25519 AAAA\n",
+)  # fmt: skip
+
+
+def test_clone_and_dockerfile_generation_are_separate_init_containers():
+    """fetch clones, detect generates the Dockerfile: the credential can be
+    mounted into the clone step alone."""
+    job = build_job(_app(), _build(), Settings())
+    assert [c["name"] for c in _pod_spec(job)["initContainers"]] == ["fetch", "detect"]
+    assert _container(job, "fetch")["command"] == ["sh", "/scripts/fetch.sh"]
+    assert _container(job, "detect")["command"] == ["sh", "/scripts/detect.sh"]
+    fetch_env = {e["name"] for e in _container(job, "fetch")["env"]}
+    assert {"REPO_URL", "BRANCH", "COMMIT_SHA"} <= fetch_env
+    assert "BUILD_COMMAND" not in fetch_env and "REPO_URL" not in {
+        e["name"] for e in _container(job, "detect")["env"]
+    }
+
+
+def test_public_repository_builds_mount_no_credential():
+    job = build_job(_app(), _build(), Settings())
+    assert "git-credential" not in {v["name"] for v in _pod_spec(job)["volumes"]}
+    assert not {"ORBITAL_GIT_CREDENTIAL_DIR", "ORBITAL_GIT_HOST"} & {
+        e["name"] for e in _container(job, "fetch")["env"]
+    }
+
+
+def test_credential_is_mounted_into_the_clone_step_only():
+    job = build_job(_app(), _build(), Settings(), auth=TOKEN)
+    volume = next(v for v in _pod_spec(job)["volumes"] if v["name"] == "git-credential")
+    assert volume["secret"] == {"secretName": "build-bld000000001-git", "defaultMode": 0o444}
+    spec = _pod_spec(job)
+    mounted = {
+        c["name"]
+        for c in spec["initContainers"] + spec["containers"]
+        if any(m["name"] == "git-credential" for m in c["volumeMounts"])
+    }
+    assert mounted == {"fetch"}  # not detect, never BuildKit
+    mount = next(
+        m for m in _container(job, "fetch")["volumeMounts"] if m["name"] == "git-credential"
+    )
+    assert mount == {"name": "git-credential", "mountPath": GIT_CREDENTIAL_DIR, "readOnly": True}
+    env = {e["name"]: e["value"] for e in _container(job, "fetch")["env"]}
+    assert env["ORBITAL_GIT_CREDENTIAL_DIR"] == GIT_CREDENTIAL_DIR
+    assert env["ORBITAL_GIT_HOST"] == "github.com"
+    # the secret itself is in no container's environment or command
+    assert TOKEN.secret not in str(job)
+
+
+def test_credential_secret_for_a_token():
+    secret = git_credential_secret(_app(), _build(), TOKEN, Settings())
+    assert secret["metadata"]["name"] == "build-bld000000001-git"
+    assert secret["metadata"]["namespace"] == Settings().builds_namespace
+    assert secret["metadata"]["labels"] == {
+        "app.orbital.io/managed-by": "control-plane",
+        "app.orbital.io/app-id": "abc123def456",
+        "app.orbital.io/build-id": "bld000000001",
+    }
+    assert secret["type"] == "kubernetes.io/basic-auth"
+    assert secret["stringData"] == {"username": "x-access-token", "password": TOKEN.secret}
+
+
+def test_credential_secret_for_a_deploy_key():
+    secret = git_credential_secret(_app(), _build(), DEPLOY_KEY, Settings())
+    assert secret["type"] == "kubernetes.io/ssh-auth"
+    assert secret["stringData"] == {
+        "ssh-privatekey": DEPLOY_KEY.secret,
+        "known_hosts": DEPLOY_KEY.known_hosts,
+    }
+
+
+def test_support_configmap_carries_the_askpass_helper():
+    data = build_support_configmap(Settings())["data"]
+    assert data["git-askpass.sh"] == GIT_ASKPASS_SH

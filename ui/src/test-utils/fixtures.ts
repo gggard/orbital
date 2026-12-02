@@ -1,4 +1,12 @@
-import type { AppOut, BuildOut, Me, ScanOut, TokenOut, VulnerabilityOut } from "@/lib/types";
+import type {
+  AppOut,
+  BuildOut,
+  GitCredentialOut,
+  Me,
+  ScanOut,
+  TokenOut,
+  VulnerabilityOut,
+} from "@/lib/types";
 
 export function makeApp(overrides: Partial<AppOut> = {}): AppOut {
   return {
@@ -28,6 +36,8 @@ export function makeApp(overrides: Partial<AppOut> = {}): AppOut {
     poll_enabled: false,
     poll_interval_seconds: null,
     last_polled_at: null,
+    git_credential_id: null,
+    git_credential_name: null,
     last_active_at: "",
     created_at: "2026-11-01T10:00:00Z",
     updated_at: "2026-11-01T10:00:00Z",
@@ -108,6 +118,23 @@ export function makeToken(overrides: Partial<TokenOut> = {}): TokenOut {
     expires_at: "2027-01-30T10:00:00Z",
     last_used_at: null,
     revoked_at: null,
+    ...overrides,
+  };
+}
+
+export function makeCredential(overrides: Partial<GitCredentialOut> = {}): GitCredentialOut {
+  return {
+    id: "c1",
+    name: "team-github",
+    kind: "https_token",
+    scope: "group",
+    host: "github.com",
+    username: null,
+    owner_groups: ["team"],
+    created_by: "dev@example.com",
+    created_at: "2026-11-01T10:00:00Z",
+    last_used_at: null,
+    apps: [],
     ...overrides,
   };
 }

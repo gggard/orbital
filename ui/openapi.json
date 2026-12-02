@@ -1275,6 +1275,111 @@
         }
       }
     },
+    "/api/v1/git-credentials": {
+      "get": {
+        "tags": [
+          "git-credentials"
+        ],
+        "summary": "List Credentials",
+        "description": "The credentials you can see (never their secret).",
+        "operationId": "list_credentials_api_v1_git_credentials_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GitCredentialOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Credentials Api V1 Git Credentials Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "git-credentials"
+        ],
+        "summary": "Create Credential",
+        "operationId": "create_credential_api_v1_git_credentials_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitCredentialCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCredentialOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/git-credentials/{credential_id}": {
+      "delete": {
+        "tags": [
+          "git-credentials"
+        ],
+        "summary": "Delete Credential",
+        "operationId": "delete_credential_api_v1_git_credentials__credential_id__delete",
+        "parameters": [
+          {
+            "name": "credential_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Credential Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metrics": {
       "get": {
         "tags": [
@@ -1735,6 +1840,28 @@
             ],
             "title": "Last Polled At"
           },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
+          },
+          "git_credential_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Name"
+          },
           "last_active_at": {
             "type": "string",
             "format": "date-time",
@@ -1828,6 +1955,8 @@
           "poll_enabled",
           "poll_interval_seconds",
           "last_polled_at",
+          "git_credential_id",
+          "git_credential_name",
           "last_active_at",
           "created_at",
           "updated_at",
@@ -2248,6 +2377,18 @@
               }
             ],
             "title": "Poll Interval Seconds"
+          },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
           }
         },
         "type": "object",
@@ -2434,6 +2575,28 @@
             ],
             "title": "Last Polled At"
           },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
+          },
+          "git_credential_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Name"
+          },
           "last_active_at": {
             "type": "string",
             "format": "date-time",
@@ -2478,6 +2641,8 @@
           "poll_enabled",
           "poll_interval_seconds",
           "last_polled_at",
+          "git_credential_id",
+          "git_credential_name",
           "last_active_at",
           "created_at",
           "updated_at"
@@ -2663,6 +2828,18 @@
               }
             ],
             "title": "Poll Interval Seconds"
+          },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
           }
         },
         "type": "object",
@@ -2793,6 +2970,198 @@
           "created_at"
         ],
         "title": "EventOut"
+      },
+      "GitCredentialCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GitCredentialKind"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/GitCredentialScope",
+            "default": "app"
+          },
+          "owner_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Groups"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "private_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Private Key"
+          },
+          "known_hosts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Hosts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "host"
+        ],
+        "title": "GitCredentialCreate",
+        "description": "A credential for private repositories (issue #356). The secret - an\nHTTPS token, or an SSH private key - is write-only: no response ever\ncontains it."
+      },
+      "GitCredentialKind": {
+        "type": "string",
+        "enum": [
+          "https_token",
+          "ssh_key"
+        ],
+        "title": "GitCredentialKind",
+        "description": "How a private repository is reached (issue #356)."
+      },
+      "GitCredentialOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GitCredentialKind"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/GitCredentialScope"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "owner_groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Owner Groups"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "apps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Apps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "scope",
+          "host",
+          "username",
+          "owner_groups",
+          "created_by",
+          "created_at",
+          "last_used_at",
+          "apps"
+        ],
+        "title": "GitCredentialOut",
+        "description": "A git credential as listed: never its secret."
+      },
+      "GitCredentialScope": {
+        "type": "string",
+        "enum": [
+          "app",
+          "group",
+          "platform"
+        ],
+        "title": "GitCredentialScope",
+        "description": "Who may use a git credential (orbital.api.security)."
       },
       "GroupsOut": {
         "properties": {

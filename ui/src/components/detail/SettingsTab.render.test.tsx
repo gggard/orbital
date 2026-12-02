@@ -1,32 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import SettingsTab from "./SettingsTab";
-import { makeApp, makeMe } from "@/test-utils/fixtures";
+import { makeApp, makeCredential, makeMe } from "@/test-utils/fixtures";
 import { addChip, removeChip } from "@/test-utils/pickers";
-import type { Me } from "@/lib/types";
+import type { GitCredentialOut, Me } from "@/lib/types";
 
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const patchApp = vi.fn();
 const deleteApp = vi.fn();
+const createGitCredential = vi.fn();
+const deleteGitCredential = vi.fn();
 let me: Me | undefined;
+let credentials: GitCredentialOut[] = [];
 vi.mock("@/lib/api", () => ({
   useMe: () => ({ data: me }),
   useTags: () => ({ data: { tags: ["prod", "beta"] }, isLoading: false }),
+  useGitCredentials: () => ({ data: credentials }),
   patchApp: (...a: unknown[]) => patchApp(...a),
   deleteApp: (...a: unknown[]) => deleteApp(...a),
+  createGitCredential: (...a: unknown[]) => createGitCredential(...a),
+  deleteGitCredential: (...a: unknown[]) => deleteGitCredential(...a),
 }));
 
-// Save buttons in render order: tags, source, polling, hibernation
+// Save buttons in render order: tags, source, repository access, polling, hibernation
 const saveButton = (i: number) => screen.getAllByRole("button", { name: /^save$/i })[i];
 const switches = () => screen.getAllByRole("switch");
 
 beforeEach(() => {
   patchApp.mockReset().mockResolvedValue({});
   deleteApp.mockReset().mockResolvedValue({});
+  createGitCredential.mockReset().mockResolvedValue(makeCredential({ id: "new-cred", scope: "app" }));
+  deleteGitCredential.mockReset().mockResolvedValue({});
   push.mockReset();
   me = makeMe();
+  credentials = [];
 });
 
 describe("SettingsTab source", () => {
@@ -122,10 +131,10 @@ describe("SettingsTab polling", () => {
 
     fireEvent.change(field, { target: { value: "2" } });
     expect(screen.getByText("must be at least 5 min (platform minimum)")).toBeInTheDocument();
-    expect(saveButton(2)).toBeDisabled();
+    expect(saveButton(3)).toBeDisabled();
 
     fireEvent.change(field, { target: { value: "15" } });
-    fireEvent.click(saveButton(2));
+    fireEvent.click(saveButton(3));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith("auto-update settings saved"));
     expect(patchApp).toHaveBeenCalledWith("a1", { poll_enabled: true, poll_interval_seconds: 900 });
   });
@@ -135,7 +144,7 @@ describe("SettingsTab polling", () => {
     render(<SettingsTab app={makeApp({ poll_enabled: true, poll_interval_seconds: 600 })} onSaved={vi.fn()} />);
     expect(screen.getByLabelText("Check interval (minutes)")).toHaveValue(10);
     fireEvent.click(switches()[0]);
-    fireEvent.click(saveButton(2));
+    fireEvent.click(saveButton(3));
     expect(await screen.findByText("poll failed")).toBeInTheDocument();
     expect(patchApp).toHaveBeenCalledWith("a1", { poll_enabled: false, poll_interval_seconds: 600 });
   });
@@ -153,10 +162,10 @@ describe("SettingsTab hibernation", () => {
 
     fireEvent.change(field, { target: { value: "48" } });
     expect(screen.getByText("must be at most 24h (platform maximum)")).toBeInTheDocument();
-    expect(saveButton(3)).toBeDisabled();
+    expect(saveButton(4)).toBeDisabled();
 
     fireEvent.change(field, { target: { value: "1.5" } });
-    fireEvent.click(saveButton(3));
+    fireEvent.click(saveButton(4));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith("hibernation settings saved"));
     expect(patchApp).toHaveBeenCalledWith("a1", { hibernate_enabled: true, hibernate_after_seconds: 5400 });
   });
@@ -165,7 +174,7 @@ describe("SettingsTab hibernation", () => {
     patchApp.mockRejectedValue(new Error("hibernate failed"));
     render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
     fireEvent.click(switches()[1]);
-    fireEvent.click(saveButton(3));
+    fireEvent.click(saveButton(4));
     expect(await screen.findByText("hibernate failed")).toBeInTheDocument();
     expect(patchApp).toHaveBeenCalledWith("a1", { hibernate_enabled: true });
   });
@@ -198,5 +207,81 @@ describe("SettingsTab danger zone", () => {
     fireEvent.click(screen.getByRole("button", { name: /delete this app/i }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /cancel/i }));
     expect(deleteApp).not.toHaveBeenCalled();
+  });
+});
+
+describe("SettingsTab repository access", () => {
+  const privateApp = (overrides = {}) =>
+    makeApp({ repo_url: "https://github.com/org/private", slug: "private", ...overrides });
+  const access = () => screen.getByRole("combobox", { name: /repository access/i });
+  const pick = (label: RegExp | string) => {
+    fireEvent.mouseDown(access());
+    fireEvent.click(within(screen.getByRole("listbox")).getByText(label));
+  };
+
+  it("attaches a credential and says the next build uses it", async () => {
+    credentials = [makeCredential({ id: "c1" })];
+    patchApp.mockResolvedValue(privateApp({ git_credential_id: "c1" }));
+    const onSaved = vi.fn();
+    render(<SettingsTab app={privateApp()} onSaved={onSaved} />);
+    expect(saveButton(2)).toBeDisabled();
+    pick(/^team-github/);
+    fireEvent.click(saveButton(2));
+    await vi.waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith("repository access saved — redeploy to build with it"),
+    );
+    expect(patchApp).toHaveBeenCalledWith("a1", { git_credential_id: "c1" });
+  });
+
+  it("detaches it with an explicit null", async () => {
+    credentials = [makeCredential({ id: "c1" })];
+    patchApp.mockResolvedValue(privateApp());
+    render(<SettingsTab app={privateApp({ git_credential_id: "c1" })} onSaved={vi.fn()} />);
+    expect(access()).toHaveTextContent("team-github");
+    pick("None — public repository");
+    fireEvent.click(saveButton(2));
+    await vi.waitFor(() => expect(patchApp).toHaveBeenCalledWith("a1", { git_credential_id: null }));
+  });
+
+  it("keeps this app's own credential selectable, not another app's", () => {
+    credentials = [
+      makeCredential({ id: "mine", name: "private", scope: "app", apps: ["private"] }),
+      makeCredential({ id: "theirs", name: "other", scope: "app", apps: ["other"] }),
+    ];
+    render(<SettingsTab app={privateApp({ git_credential_id: "mine" })} onSaved={vi.fn()} />);
+    fireEvent.mouseDown(access());
+    const options = within(screen.getByRole("listbox"));
+    expect(options.getByText(/^private — HTTPS token · this app's/)).toBeInTheDocument();
+    expect(options.queryByText(/^other/)).not.toBeInTheDocument();
+  });
+
+  it("replaces it with a new token, named not to clash", async () => {
+    credentials = [makeCredential({ id: "mine", name: "private", scope: "app", apps: ["private"] })];
+    patchApp.mockResolvedValue(privateApp({ git_credential_id: "new-cred" }));
+    render(<SettingsTab app={privateApp({ git_credential_id: "mine" })} onSaved={vi.fn()} />);
+    pick("New credential…");
+    expect(screen.getByLabelText("Credential name")).toHaveValue("private-2");
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "ghp_rotated" } });
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: "oauth2" } });
+    fireEvent.click(saveButton(2));
+    await vi.waitFor(() => expect(patchApp).toHaveBeenCalledWith("a1", { git_credential_id: "new-cred" }));
+    expect(createGitCredential).toHaveBeenCalledWith({
+      name: "private-2",
+      kind: "https_token",
+      host: "github.com",
+      scope: "app",
+      token: "ghp_rotated",
+      username: "oauth2",
+    });
+  });
+
+  it("shows a failed access test and drops the credential it created", async () => {
+    patchApp.mockRejectedValue(new Error("repository access test with git credential 'private' failed"));
+    render(<SettingsTab app={privateApp()} onSaved={vi.fn()} />);
+    pick("New credential…");
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "ghp_wrong" } });
+    fireEvent.click(saveButton(2));
+    expect(await screen.findByText(/access test .* failed/)).toBeInTheDocument();
+    expect(deleteGitCredential).toHaveBeenCalledWith("new-cred");
   });
 });

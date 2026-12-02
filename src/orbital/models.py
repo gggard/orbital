@@ -110,6 +110,21 @@ class Severity(str, enum.Enum):
     unknown = "unknown"
 
 
+class GitCredentialKind(str, enum.Enum):
+    """How a private repository is reached (issue #356)."""
+
+    https_token = "https_token"  # a token sent as the HTTPS password
+    ssh_key = "ssh_key"  # an SSH deploy key, with the host's known_hosts entry
+
+
+class GitCredentialScope(str, enum.Enum):
+    """Who may use a git credential (orbital.api.security)."""
+
+    app = "app"  # one app: its creator attaches it once, then it's that app's
+    group = "group"  # apps of its owner_groups (attached by their creators)
+    platform = "platform"  # any app (created by admins)
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -194,9 +209,16 @@ class App(Base):
     # only calls `git ls-remote` once per interval rather than every tick
     last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
+    # Private repositories (issue #356): the credential the build's clone and
+    # the poller's `git ls-remote` use; None for a public repository
+    git_credential_id: Mapped[str | None] = mapped_column(
+        ForeignKey("git_credentials.id"), default=None
+    )
+
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
 
+    git_credential: Mapped["GitCredential | None"] = relationship()
     builds: Mapped[list["Build"]] = relationship(
         back_populates="app", cascade=_CASCADE_DELETE_ORPHAN, order_by="Build.created_at"
     )
@@ -353,3 +375,36 @@ class PlatformCheck(Base):
     status: Mapped[str] = mapped_column(String(20))
     detail: Mapped[str | None] = mapped_column(Text, default=None)
     checked_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+
+
+class GitCredential(Base):
+    """Access to a private git repository (issue #356): an HTTPS token or an
+    SSH deploy key, used by builds (a build-scoped Kubernetes Secret,
+    k8s/builder.py) and by the poller (gitutil.py).
+
+    The secret (token or private key) is encrypted with crypto.py, like app
+    secrets, and never returned by the API. It is only sent to `host`: an
+    app can use the credential only if its repository is on that host.
+    """
+
+    __tablename__ = "git_credentials"
+
+    id: Mapped[str] = mapped_column(String(12), primary_key=True, default=_uuid)
+    # unique, like app slugs: `--git-credential NAME` and orbital.toml name it
+    name: Mapped[str] = mapped_column(String(63), unique=True, index=True)
+    kind: Mapped[GitCredentialKind] = mapped_column(Enum(GitCredentialKind))
+    scope: Mapped[GitCredentialScope] = mapped_column(Enum(GitCredentialScope))
+    # the git host's name (no scheme or port), lowercase
+    host: Mapped[str] = mapped_column(String(253))
+    # https_token: the user name sent with the token (None: gitcred.DEFAULT_USERNAME)
+    username: Mapped[str | None] = mapped_column(String(100), default=None)
+    # encrypted (crypto.encrypt): the token, or the SSH private key
+    secret: Mapped[str] = mapped_column(Text)
+    # ssh_key: the host's public keys (known_hosts lines) - not secret
+    known_hosts: Mapped[str | None] = mapped_column(Text, default=None)
+    # scope "group": the groups whose creators may use and delete it
+    owner_groups: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
+    # the last build, poll or access test that used it
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)

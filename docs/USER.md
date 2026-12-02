@@ -13,7 +13,10 @@ Settings tab), your role doesn't include it — see your platform admin.
    - **Slug** — becomes your URL: `<slug>.<apps-domain>` (or
      `<apps-domain>/app/<slug>` on platforms configured for path routing).
      Lowercase letters, digits, dashes.
-   - **Git repository URL** — any reachable git host (public repos in v1).
+   - **Git repository URL** — any reachable git host: `https://host/org/repo`,
+     or for SSH `git@host:org/repo`.
+   - **Repository access** — *None* for a public repository; for a private
+     one, a credential (see [Private repositories](#private-repositories)).
    - **Branch** (default `main`) and **main file** (default
      `streamlit_app.py`), the path of the Streamlit script relative to the
      repository root.
@@ -28,6 +31,45 @@ Settings tab), your role doesn't include it — see your platform admin.
    build log. First builds typically take 1–3 minutes.
 
 ![An app's Overview tab: its definition and the build it runs](images/app-detail.png)
+
+### Private repositories
+
+A private repository needs a **git credential**: an HTTPS token, or an SSH
+deploy key. Pick one under *Repository access* in the New app dialog (or in
+**Settings → Repository access** for an existing app), or choose *New
+credential…* and paste it:
+
+| Kind | Repository URL | What to paste |
+|---|---|---|
+| HTTPS token | `https://host/org/repo` | a **read-only** token, and the user name your host wants with it: `x-access-token` (GitHub, the default), `oauth2` (GitLab), `x-token-auth` (Bitbucket) |
+| SSH deploy key | `git@host:org/repo` or `ssh://host/org/repo` | an **unencrypted** private key whose public half you added to the repository as a read-only deploy key, and the host's `known_hosts` lines (`ssh-keyscan host`; check them against the fingerprints your git host publishes) |
+
+![The New app dialog with Repository access set to a new HTTPS token for the app](images/user-private-repo.png)
+
+- **Access is tested when you save**: the platform lists the branch with the
+  credential (`git ls-remote`), so a wrong token is refused right away, not
+  at the first build. Changing the credential doesn't rebuild: click
+  **Redeploy** to build with it.
+- **A credential is write-only**: once saved, nobody can read it back
+  through the console, the CLI or the API, not even you. Lists show its name,
+  kind, host, creator and when it was last used.
+- **It's only sent to its own host**: a credential for `github.com` can't be
+  used with a repository anywhere else, and a token only goes over HTTPS.
+- **Who can use it**: a new credential is your app's own (it's deleted with
+  the app, or when the app switches to another one). Turn on *Share with my
+  groups* to let the other apps of your groups use it too: a team then
+  enters a token once instead of in every app. Admins can also create
+  platform-wide credentials, which every app may use. Only creators of a
+  credential's groups (and admins) can attach or delete it; a credential an
+  app still uses can't be deleted.
+- **Prefer narrow credentials**: a deploy key or a fine-grained token that
+  reads only the repositories you deploy. Anyone who can manage an app can
+  deploy any repository its credential reads — and a shared credential
+  reaches everything it can read for all of its groups' creators.
+
+From a terminal: `orbital credentials create`, then
+`orbital apps create … --git-credential NAME` (see the
+[CLI guide](CLI.md#private-repositories)).
 
 ### Dependencies
 
@@ -80,9 +122,10 @@ Notes:
 - **Reboot** restarts the app without rebuilding (clears memory and
   `st.cache_*`).
 - Changing branch / main file / Python version in **Settings** triggers a
-  rebuild.
+  rebuild. Changing *Repository access* doesn't: redeploy to build with the
+  new credential.
 
-![The Settings tab: tags, source, deploy webhook, polling, hibernation](images/user-app-settings.png)
+![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
 
 ## 3. Secrets
 

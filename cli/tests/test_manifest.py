@@ -68,6 +68,27 @@ def test_parse_rejects(text, message):
     assert message in e.value.message
 
 
+def test_git_credential_is_a_name():
+    spec = manifest.parse('slug = "a"\nrepo_url = "x"\ngit_credential = "team-github"')
+    assert spec["git_credential"] == "team-github"
+    with pytest.raises(CliError, match="git_credential must be a str"):
+        manifest.parse('slug = "a"\nrepo_url = "x"\ngit_credential = 1')
+
+
+def test_plan_compares_git_credential_names():
+    spec = manifest.parse(
+        'slug = "demo"\nrepo_url = "https://github.com/x/y"\ngit_credential = "gh"'
+    )
+    plan = manifest.plan(spec, make_app(git_credential_name="gh"), redeploy=False)
+    assert plan.action == "none"
+    plan = manifest.plan(spec, make_app(git_credential_name=None), redeploy=False)
+    assert plan.changes == {"git_credential": {"from": None, "to": "gh"}}
+    assert not plan.rebuild_by_patch  # a credential alone doesn't rebuild
+    # "" means none: a public repository
+    none = manifest.parse('slug = "demo"\nrepo_url = "https://github.com/x/y"\ngit_credential = ""')
+    assert manifest.plan(none, make_app(git_credential_name=None), redeploy=False).action == "none"
+
+
 def test_load_missing_file(tmp_path):
     with pytest.raises(CliError) as e:
         manifest.load(tmp_path / "nope.toml")

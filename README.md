@@ -29,6 +29,9 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
   the same way, as a second app type alongside Streamlit. No build step
   needed by default; set a build command (e.g. `npm run build`) and output
   directory for anything that needs one.
+- **Private repositories** — an HTTPS token or SSH deploy key per app, or
+  shared by a team's apps; encrypted at rest, write-only, tested when it's
+  entered, and handed only to the build's clone step.
 - **Automatic redeploys** — a per-app webhook (GitHub, GitLab, Gitea, or
   generic) triggers a rebuild on push; unchanged dependencies reuse the
   cached layer for fast rebuilds.

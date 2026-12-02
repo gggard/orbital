@@ -472,6 +472,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/git-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Credentials
+         * @description The credentials you can see (never their secret).
+         */
+        get: operations["list_credentials_api_v1_git_credentials_get"];
+        put?: never;
+        /** Create Credential */
+        post: operations["create_credential_api_v1_git_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/git-credentials/{credential_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Credential */
+        delete: operations["delete_credential_api_v1_git_credentials__credential_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -661,6 +699,10 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Git Credential Id */
+            git_credential_id: string | null;
+            /** Git Credential Name */
+            git_credential_name: string | null;
             /**
              * Last Active At
              * Format: date-time
@@ -841,6 +883,8 @@ export interface components {
             poll_enabled?: boolean;
             /** Poll Interval Seconds */
             poll_interval_seconds?: number | null;
+            /** Git Credential Id */
+            git_credential_id?: string | null;
         };
         /** AppOut */
         AppOut: {
@@ -896,6 +940,10 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Git Credential Id */
+            git_credential_id: string | null;
+            /** Git Credential Name */
+            git_credential_name: string | null;
             /**
              * Last Active At
              * Format: date-time
@@ -950,6 +998,8 @@ export interface components {
             poll_enabled?: boolean | null;
             /** Poll Interval Seconds */
             poll_interval_seconds?: number | null;
+            /** Git Credential Id */
+            git_credential_id?: string | null;
         };
         /** BuildOut */
         BuildOut: {
@@ -995,6 +1045,72 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * GitCredentialCreate
+         * @description A credential for private repositories (issue #356). The secret - an
+         *     HTTPS token, or an SSH private key - is write-only: no response ever
+         *     contains it.
+         */
+        GitCredentialCreate: {
+            /** Name */
+            name: string;
+            kind: components["schemas"]["GitCredentialKind"];
+            /** Host */
+            host: string;
+            /** @default app */
+            scope?: components["schemas"]["GitCredentialScope"];
+            /** Owner Groups */
+            owner_groups?: string[] | null;
+            /** Username */
+            username?: string | null;
+            /** Token */
+            token?: string | null;
+            /** Private Key */
+            private_key?: string | null;
+            /** Known Hosts */
+            known_hosts?: string | null;
+        };
+        /**
+         * GitCredentialKind
+         * @description How a private repository is reached (issue #356).
+         * @enum {string}
+         */
+        GitCredentialKind: "https_token" | "ssh_key";
+        /**
+         * GitCredentialOut
+         * @description A git credential as listed: never its secret.
+         */
+        GitCredentialOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            kind: components["schemas"]["GitCredentialKind"];
+            scope: components["schemas"]["GitCredentialScope"];
+            /** Host */
+            host: string;
+            /** Username */
+            username: string | null;
+            /** Owner Groups */
+            owner_groups: string[];
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Apps */
+            apps: string[];
+        };
+        /**
+         * GitCredentialScope
+         * @description Who may use a git credential (orbital.api.security).
+         * @enum {string}
+         */
+        GitCredentialScope: "app" | "group" | "platform";
         /** GroupsOut */
         GroupsOut: {
             /** Groups */
@@ -2169,6 +2285,90 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_credentials_api_v1_git_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitCredentialOut"][];
+                };
+            };
+        };
+    };
+    create_credential_api_v1_git_credentials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitCredentialCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitCredentialOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_credential_api_v1_git_credentials__credential_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

@@ -133,6 +133,8 @@ def make_app(**overrides: Any) -> dict:
         "poll_enabled": False,
         "poll_interval_seconds": None,
         "last_polled_at": None,
+        "git_credential_id": None,
+        "git_credential_name": None,
         "last_active_at": "2026-11-28T10:00:00Z",
         "created_at": "2026-11-28T10:00:00Z",
         "updated_at": "2026-11-28T10:00:00Z",

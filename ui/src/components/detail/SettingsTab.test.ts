@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeAccessDirty,
   computeDirty,
   computeHibernateDirty,
   computePollDirty,
@@ -35,6 +36,8 @@ function app(overrides: Partial<AppOut>): AppOut {
     poll_enabled: false,
     poll_interval_seconds: null,
     last_polled_at: null,
+    git_credential_id: null,
+    git_credential_name: null,
     last_active_at: "",
     created_at: "",
     updated_at: "",
@@ -137,5 +140,19 @@ describe("intervalHelperText", () => {
 
   it("falls back to a generic hint when nothing is known", () => {
     expect(intervalHelperText(false, [false, false])).toBe("leave blank to use the platform default");
+  });
+});
+
+describe("computeAccessDirty", () => {
+  it("is dirty when the choice differs from the app's credential, or is a new one", () => {
+    const none = app({ git_credential_id: null });
+    const withCred = app({ git_credential_id: "c1" });
+    expect(computeAccessDirty(none, { mode: "none" })).toBe(false);
+    expect(computeAccessDirty(none, { mode: "existing", id: "c1" })).toBe(true);
+    expect(computeAccessDirty(withCred, { mode: "existing", id: "c1" })).toBe(false);
+    expect(computeAccessDirty(withCred, { mode: "existing", id: "c2" })).toBe(true);
+    expect(computeAccessDirty(withCred, { mode: "none" })).toBe(true);
+    const fresh = { name: "n", username: "", token: "", privateKey: "", knownHosts: "", share: false };
+    expect(computeAccessDirty(withCred, { mode: "new", credential: fresh })).toBe(true);
   });
 });

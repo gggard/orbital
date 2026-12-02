@@ -1,8 +1,8 @@
 """Build Job and supporting ConfigMap manifests."""
 
-from .. import registry_auth
+from .. import gitcred, registry_auth
 from ..config import Settings
-from ..models import App, AppType, Build
+from ..models import App, AppType, Build, GitCredentialKind
 from . import scripts
 
 SUPPORT_CONFIGMAP = "orbital-build-support"
@@ -14,6 +14,9 @@ REGISTRY_CA_CERT_PATH = "/etc/buildkit/certs/ca.crt"
 # the build pod's shared emptyDir: fetch clones into it, BuildKit builds from it
 WORKSPACE_DIR = "/workspace"
 SRC_DIR = f"{WORKSPACE_DIR}/src"
+# where a private repository's build-scoped credential Secret is mounted, in
+# the fetch (clone) init container only (issue #356)
+GIT_CREDENTIAL_DIR = "/git-credential"
 
 
 def build_support_configmap(settings: Settings) -> dict:
@@ -21,6 +24,7 @@ def build_support_configmap(settings: Settings) -> dict:
         "fetch.sh": scripts.FETCH_SH,
         "detect.sh": scripts.DETECT_SH,
         "build.sh": scripts.BUILD_SH,
+        "git-askpass.sh": gitcred.GIT_ASKPASS_SH,
         "buildkitd.toml": scripts.buildkitd_toml(
             settings.registry_push_url,
             ca_cert_path=REGISTRY_CA_CERT_PATH if settings.registry_tls_enabled else None,
@@ -62,6 +66,41 @@ def _registry_auth_env(app: App, settings: Settings) -> list[dict]:
     return [{"name": "REGISTRY_AUTH", "value": registry_auth.basic_auth(user, password)}]
 
 
+def git_secret_name(build_id: str) -> str:
+    return f"build-{build_id}-git"
+
+
+def git_credential_secret(
+    app: App, build: Build, auth: gitcred.GitAuth, settings: Settings
+) -> dict:
+    """The build-scoped Secret holding a private repository's credential
+    (issue #356): mounted only into the fetch init container (not BuildKit,
+    never the app's pods), owned by the build Job so it goes with it, and
+    deleted by the reconciler as soon as the build ends. Typed as the
+    standard basic-auth / ssh-auth Secret it is."""
+    if auth.kind is GitCredentialKind.https_token:
+        secret_type = "kubernetes.io/basic-auth"
+        data = {"username": auth.username, "password": auth.secret}
+    else:
+        secret_type = "kubernetes.io/ssh-auth"
+        data = {"ssh-privatekey": auth.secret, "known_hosts": auth.known_hosts}
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": git_secret_name(build.id),
+            "namespace": settings.builds_namespace,
+            "labels": {
+                "app.orbital.io/managed-by": "control-plane",
+                "app.orbital.io/app-id": app.id,
+                "app.orbital.io/build-id": build.id,
+            },
+        },
+        "type": secret_type,
+        "stringData": data,
+    }
+
+
 def configured_base_image(app: App, settings: Settings) -> str:
     """The app's base image as configured (by tag, normally); builds use it
     pinned by digest (digests.base_image)."""
@@ -71,7 +110,79 @@ def configured_base_image(app: App, settings: Settings) -> str:
     return settings.base_image_for(app.python_version)
 
 
-def build_job(app: App, build: Build, settings: Settings, base_image: str | None = None) -> dict:
+def _init_containers(
+    app: App, build: Build, settings: Settings, base_image: str, auth: gitcred.GitAuth | None
+) -> list[dict]:
+    """fetch (clone, with the git credential, if any) then detect (generate
+    the Dockerfile): two containers so that the credential is mounted into
+    the clone step alone. Both read untrusted repository content: Pod
+    Security "restricted", whatever the build mode."""
+    common = {
+        "image": settings.git_image,
+        "securityContext": _FETCH_SECURITY,
+        "resources": {
+            "requests": {"cpu": "100m", "memory": "128Mi"},
+            "limits": {"cpu": "1", "memory": "1Gi"},
+        },
+    }
+    workspace_env = [
+        {"name": "SRC_DIR", "value": SRC_DIR},
+        # a pod-private emptyDir, not the shared /tmp
+        {"name": "HOME", "value": WORKSPACE_DIR},
+    ]
+    mounts = [
+        {"name": "workspace", "mountPath": WORKSPACE_DIR},
+        {"name": "scripts", "mountPath": "/scripts"},
+    ]
+    fetch_env = [
+        {"name": "REPO_URL", "value": app.repo_url},
+        {"name": "BRANCH", "value": app.branch},
+        {"name": "COMMIT_SHA", "value": build.commit_sha or ""},
+        *workspace_env,
+    ]
+    fetch_mounts: list[dict] = list(mounts)
+    if auth is not None:
+        fetch_env += [
+            {"name": "ORBITAL_GIT_CREDENTIAL_DIR", "value": GIT_CREDENTIAL_DIR},
+            {"name": "ORBITAL_GIT_HOST", "value": auth.host},
+        ]
+        fetch_mounts.append(
+            {"name": "git-credential", "mountPath": GIT_CREDENTIAL_DIR, "readOnly": True}
+        )
+    return [
+        {
+            "name": "fetch",
+            **common,
+            "command": ["sh", "/scripts/fetch.sh"],
+            "env": fetch_env,
+            "volumeMounts": fetch_mounts,
+        },
+        {
+            "name": "detect",
+            **common,
+            "command": ["sh", "/scripts/detect.sh"],
+            "env": [
+                {"name": "APP_TYPE", "value": app.app_type.value},
+                {"name": "MAIN_FILE", "value": app.main_file or ""},
+                {"name": "BUILD_COMMAND", "value": app.build_command or ""},
+                {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
+                {"name": "BASE_IMAGE", "value": base_image},
+                *workspace_env,
+            ],
+            "volumeMounts": mounts,
+        },
+    ]
+
+
+def build_job(
+    app: App,
+    build: Build,
+    settings: Settings,
+    base_image: str | None = None,
+    auth: gitcred.GitAuth | None = None,
+) -> dict:
+    """The build Job. `auth`: the app's git credential, whose Secret
+    (git_credential_secret) the reconciler creates alongside."""
     push_image = settings.app_image(app.id, build.id, pull=False)
     base_image = base_image or configured_base_image(app, settings)
     labels = {
@@ -138,41 +249,7 @@ def build_job(app: App, build: Build, settings: Settings, base_image: str | None
                 "spec": {
                     "restartPolicy": "Never",
                     "automountServiceAccountToken": False,
-                    "initContainers": [
-                        {
-                            "name": "fetch",
-                            "image": settings.git_image,
-                            "command": [
-                                "sh",
-                                "-c",
-                                "sh /scripts/fetch.sh && sh /scripts/detect.sh",
-                            ],
-                            "env": [
-                                {"name": "REPO_URL", "value": app.repo_url},
-                                {"name": "BRANCH", "value": app.branch},
-                                {"name": "COMMIT_SHA", "value": build.commit_sha or ""},
-                                {"name": "APP_TYPE", "value": app.app_type.value},
-                                {"name": "MAIN_FILE", "value": app.main_file or ""},
-                                {"name": "BUILD_COMMAND", "value": app.build_command or ""},
-                                {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
-                                {"name": "BASE_IMAGE", "value": base_image},
-                                {"name": "SRC_DIR", "value": SRC_DIR},
-                                # a pod-private emptyDir, not the shared /tmp
-                                {"name": "HOME", "value": WORKSPACE_DIR},
-                            ],
-                            # clones and inspects untrusted repository content:
-                            # Pod Security "restricted", whatever the build mode
-                            "securityContext": _FETCH_SECURITY,
-                            "resources": {
-                                "requests": {"cpu": "100m", "memory": "128Mi"},
-                                "limits": {"cpu": "1", "memory": "1Gi"},
-                            },
-                            "volumeMounts": [
-                                {"name": "workspace", "mountPath": WORKSPACE_DIR},
-                                {"name": "scripts", "mountPath": "/scripts"},
-                            ],
-                        }
-                    ],
+                    "initContainers": _init_containers(app, build, settings, base_image, auth),
                     "containers": [
                         {
                             "name": "buildkit",
@@ -200,8 +277,23 @@ def build_job(app: App, build: Build, settings: Settings, base_image: str | None
                         {"name": "workspace", "emptyDir": {}},
                         {"name": "scripts", "configMap": {"name": SUPPORT_CONFIGMAP}},
                         {"name": "buildkit-state", "emptyDir": {}},
+                        *_git_credential_volume(build, auth),
                     ],
                 },
             },
         },
     }
+
+
+def _git_credential_volume(build: Build, auth: gitcred.GitAuth | None) -> list[dict]:
+    if auth is None:
+        return []
+    # 0444: the fetch container runs as uid 1000 and the files belong to
+    # root; no other container mounts the volume. fetch.sh copies the SSH key
+    # to a 0600 file of its own before ssh reads it.
+    return [
+        {
+            "name": "git-credential",
+            "secret": {"secretName": git_secret_name(build.id), "defaultMode": 0o444},
+        }
+    ]

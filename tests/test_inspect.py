@@ -29,7 +29,7 @@ def test_build_log_tail_reads_each_container_with_tail(core):
     settings = Settings()
     out = build_log_tail("bld1", settings, tail=50)
 
-    assert out == "--- fetch ---\nhello\n--- buildkit ---\nhello"
+    assert out == "--- fetch ---\nhello\n--- detect ---\nhello\n--- buildkit ---\nhello"
     core.read_namespaced_pod_log.assert_any_call(
         "pod-1",
         settings.builds_namespace,
@@ -37,7 +37,7 @@ def test_build_log_tail_reads_each_container_with_tail(core):
         tail_lines=50,
         _preload_content=False,
     )
-    assert core.read_namespaced_pod_log.return_value.release_conn.call_count == 2
+    assert core.read_namespaced_pod_log.return_value.release_conn.call_count == 3
 
 
 def test_scan_log_reads_untruncated_log_of_default_container(core):
