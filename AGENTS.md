@@ -54,6 +54,10 @@ together with the code:
   listed in `tests/test_manifest_policy.py` / `tests/test_chart.py` and the
   table in docs/ADMIN.md.
 - **Release version strings** must all agree (`tests/test_versions.py`).
+- **Snapshots** of the reconciler's lifecycle and the Kubernetes objects
+  (`tests/snapshots/`): a change to what the reconciler writes or to a
+  manifest fails them; regenerate with `ORBITAL_UPDATE_SNAPSHOTS=1` and
+  review the diff.
 
 And by habit:
 
@@ -95,7 +99,8 @@ And by habit:
   alert. Registry credentials (`registry_auth.sign`, HMAC-SHA256) are one:
   docs/ADMIN.md, "Registry access".
 - Mutation testing (`mutmut`, weekly, docs/DEVELOPMENT.md) covers the
-  security-critical modules. A surviving mutant needs a test that kills it,
+  security-critical modules, the app routes, the reconciler and the
+  Kubernetes objects; all mutants are killed today. A surviving mutant needs a test that kills it,
   or `# pragma: no mutate` with a comment showing the change can't alter
   behaviour; don't silence survivors to raise the score.
 - Cluster e2e failures can be slow and quiet. The PostgreSQL job stops at the
