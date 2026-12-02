@@ -23,7 +23,6 @@ shown.
 from __future__ import annotations
 
 import base64
-import binascii
 import os
 import re
 import shlex
@@ -161,7 +160,7 @@ def normalize_private_key(value: str) -> str:
         ) from e
     except UnsupportedAlgorithm as e:
         raise CredentialError(f"unsupported private key: {e}") from e
-    except (ValueError, binascii.Error) as e:
+    except ValueError as e:  # (binascii.Error, bad base64, is one too)
         raise CredentialError(_NOT_A_PRIVATE_KEY) from e
     return key
 
@@ -192,7 +191,7 @@ def normalize_known_hosts(value: str) -> str:
 def _is_base64(value: str) -> bool:
     try:
         return bool(base64.b64decode(value, validate=True))
-    except (binascii.Error, ValueError):
+    except ValueError:  # (binascii.Error is one)
         return False
 
 

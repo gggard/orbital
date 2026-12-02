@@ -2425,14 +2425,26 @@ export interface operations {
                     "application/json": components["schemas"]["GitCredentialOut"];
                 };
             };
-            /** @description Validation Error */
+            /** @description a group credential without one of your groups, or a platform-wide one by a non-admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the name is already in use */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description an invalid secret, host, name or scope (never echoing the secret) */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
         };
     };
@@ -2455,6 +2467,27 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description your role, or the credential's scope, doesn't let you delete it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown credential, or one you can't see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description apps still use it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

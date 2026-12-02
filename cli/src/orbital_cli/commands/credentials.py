@@ -133,47 +133,49 @@ def create_credential(
     if _wants_deploy_key(token_file, private_key_file):
         if token_file is not None or username is not None:
             raise usage("--token-file/--username are for HTTPS tokens, not SSH deploy keys")
-        if (
-            private_key_file is not None
-            and known_hosts_file is not None
-            and (str(private_key_file) == str(known_hosts_file) == "-")
-        ):
-            raise usage("only one of the files can be read from stdin")
-        known_hosts = (
-            _read(known_hosts_file, "known_hosts")
-            if known_hosts_file is not None
-            else _env(KNOWN_HOSTS_ENV)
-        )
-        if known_hosts is None:
-            raise usage(
-                f"an SSH deploy key needs the host's known_hosts lines: set {KNOWN_HOSTS_ENV} "
-                "or pass --known-hosts-file (ssh-keyscan HOST > FILE)"
-            )
-        private_key = (
-            _read(private_key_file, "private key")
-            if private_key_file is not None
-            else _env(PRIVATE_KEY_ENV)
-        )
-        payload |= {"kind": "ssh_key", "private_key": private_key, "known_hosts": known_hosts}
+        payload |= _deploy_key(private_key_file, known_hosts_file)
     else:
         if known_hosts_file is not None:
             raise usage("--known-hosts-file is for SSH deploy keys (with --private-key-file)")
-        if token_file is not None:
-            token = _read(token_file, "token")
-        elif (from_env := _env(TOKEN_ENV)) is not None:
-            token = from_env
-        elif s.interactive:
-            token = typer.prompt("Token", hide_input=True, err=True)
-        else:
-            raise usage(f"pass the token in {TOKEN_ENV}, or with --token-file FILE ('-' for stdin)")
-        payload |= {"kind": "https_token", "token": token.strip()}
+        payload |= {"kind": "https_token", "token": _token(token_file, s.interactive)}
         if username is not None:
             payload["username"] = username
     if platform:
         payload["scope"] = "platform"
     elif group:
         payload |= {"scope": "group", "owner_groups": group}
-    created = s.client.post("/git-credentials", json=payload)
+    _show_created(s.client.post("/git-credentials", json=payload))
+
+
+def _from_file_or_env(path: Path | None, what: str, env: str) -> str | None:
+    """The file's content if one is given (wins), else the variable's."""
+    return _read(path, what) if path is not None else _env(env)
+
+
+def _deploy_key(private_key_file: Path | None, known_hosts_file: Path | None) -> dict[str, Any]:
+    if str(private_key_file) == str(known_hosts_file) == "-":
+        raise usage("only one of the files can be read from stdin")
+    known_hosts = _from_file_or_env(known_hosts_file, "known_hosts", KNOWN_HOSTS_ENV)
+    if known_hosts is None:
+        raise usage(
+            f"an SSH deploy key needs the host's known_hosts lines: set {KNOWN_HOSTS_ENV} "
+            "or pass --known-hosts-file (ssh-keyscan HOST > FILE)"
+        )
+    private_key = _from_file_or_env(private_key_file, "private key", PRIVATE_KEY_ENV)
+    return {"kind": "ssh_key", "private_key": private_key, "known_hosts": known_hosts}
+
+
+def _token(token_file: Path | None, interactive: bool) -> str:
+    token = _from_file_or_env(token_file, "token", TOKEN_ENV)
+    if token is None and interactive:
+        token = typer.prompt("Token", hide_input=True, err=True)
+    if token is None:
+        raise usage(f"pass the token in {TOKEN_ENV}, or with --token-file FILE ('-' for stdin)")
+    return token.strip()
+
+
+def _show_created(created: dict) -> None:
+    s = get_state()
     if s.fmt == "json":
         emit(created, "json")
     elif s.fmt == "name":
@@ -181,7 +183,7 @@ def create_credential(
     else:
         emit(created, s.fmt, fields=[(c.header.lower(), c.get) for c in CREDENTIAL_COLUMNS])
         if not s.quiet:
-            info(f"use it with: orbital apps create|update ... --git-credential {name}")
+            info(f"use it with: orbital apps create|update ... --git-credential {created['name']}")
 
 
 def _wants_deploy_key(token_file: Path | None, private_key_file: Path | None) -> bool:

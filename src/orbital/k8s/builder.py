@@ -6,6 +6,7 @@ from ..models import App, AppType, Build, GitCredentialKind
 from . import scripts
 
 SUPPORT_CONFIGMAP = "orbital-build-support"
+MANAGED_BY_LABEL = "app.orbital.io/managed-by"
 
 # Fixed in-container path the registry CA cert is mounted at (via the
 # existing "scripts" ConfigMap volume, subPath registry-ca.crt) when
@@ -38,7 +39,7 @@ def build_support_configmap(settings: Settings) -> dict:
         "metadata": {
             "name": SUPPORT_CONFIGMAP,
             "namespace": settings.builds_namespace,
-            "labels": {"app.orbital.io/managed-by": "control-plane"},
+            "labels": {MANAGED_BY_LABEL: "control-plane"},
         },
         "data": data,
     }
@@ -91,7 +92,7 @@ def git_credential_secret(
             "name": git_secret_name(build.id),
             "namespace": settings.builds_namespace,
             "labels": {
-                "app.orbital.io/managed-by": "control-plane",
+                MANAGED_BY_LABEL: "control-plane",
                 "app.orbital.io/app-id": app.id,
                 "app.orbital.io/build-id": build.id,
             },
@@ -182,7 +183,7 @@ def build_job(
     push_image = settings.app_image(app.id, build.id, pull=False)
     base_image = base_image or configured_base_image(app, settings)
     labels = {
-        "app.orbital.io/managed-by": "control-plane",
+        MANAGED_BY_LABEL: "control-plane",
         "app.orbital.io/app-id": app.id,
         "app.orbital.io/build-id": build.id,
     }

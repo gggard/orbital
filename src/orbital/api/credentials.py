@@ -76,31 +76,37 @@ def _validated_secret(payload: GitCredentialCreate) -> tuple[str, str | None, st
     rather than by pydantic so that a 422 never echoes the secret."""
     try:
         if payload.kind == GitCredentialKind.https_token:
-            for field in ("private_key", "known_hosts"):
-                if getattr(payload, field) is not None:
-                    raise gitcred.CredentialError(f"{field} is only valid for ssh_key credentials")
-            if payload.token is None:
-                raise gitcred.CredentialError("an https_token credential needs a token")
-            username = payload.username
-            return (
-                gitcred.check_token(payload.token),
-                gitcred.check_username(username) if username is not None else None,
-                None,
-            )
-        for field in ("token", "username"):
-            if getattr(payload, field) is not None:
-                raise gitcred.CredentialError(f"{field} is only valid for https_token credentials")
-        if payload.private_key is None or payload.known_hosts is None:
-            raise gitcred.CredentialError(
-                "an ssh_key credential needs a private_key and known_hosts"
-            )
-        return (
-            gitcred.normalize_private_key(payload.private_key),
-            None,
-            gitcred.normalize_known_hosts(payload.known_hosts),
-        )
+            return _token_secret(payload)
+        return _deploy_key_secret(payload)
     except gitcred.CredentialError as e:
         raise HTTPException(422, str(e)) from e
+
+
+def _token_secret(payload: GitCredentialCreate) -> tuple[str, str | None, None]:
+    for field in ("private_key", "known_hosts"):
+        if getattr(payload, field) is not None:
+            raise gitcred.CredentialError(f"{field} is only valid for ssh_key credentials")
+    if payload.token is None:
+        raise gitcred.CredentialError("an https_token credential needs a token")
+    username = payload.username
+    return (
+        gitcred.check_token(payload.token),
+        gitcred.check_username(username) if username is not None else None,
+        None,
+    )
+
+
+def _deploy_key_secret(payload: GitCredentialCreate) -> tuple[str, None, str]:
+    for field in ("token", "username"):
+        if getattr(payload, field) is not None:
+            raise gitcred.CredentialError(f"{field} is only valid for https_token credentials")
+    if payload.private_key is None or payload.known_hosts is None:
+        raise gitcred.CredentialError("an ssh_key credential needs a private_key and known_hosts")
+    return (
+        gitcred.normalize_private_key(payload.private_key),
+        None,
+        gitcred.normalize_known_hosts(payload.known_hosts),
+    )
 
 
 def _owner_groups(payload: GitCredentialCreate, user: User) -> list[str]:
@@ -118,7 +124,19 @@ def _owner_groups(payload: GitCredentialCreate, user: User) -> list[str]:
     return list(dict.fromkeys(groups))
 
 
-@router.post("", response_model=GitCredentialOut, status_code=201)
+@router.post(
+    "",
+    response_model=GitCredentialOut,
+    status_code=201,
+    responses={
+        403: {
+            "description": "a group credential without one of your groups, or a platform-wide "
+            "one by a non-admin"
+        },
+        409: {"description": "the name is already in use"},
+        422: {"description": "an invalid secret, host, name or scope (never echoing the secret)"},
+    },
+)
 def create_credential(
     payload: GitCredentialCreate,
     db: DbSession,
@@ -161,7 +179,14 @@ def list_credentials(
     ]
 
 
-@router.delete("/{credential_id}")
+@router.delete(
+    "/{credential_id}",
+    responses={
+        403: {"description": "your role, or the credential's scope, doesn't let you delete it"},
+        404: {"description": "unknown credential, or one you can't see"},
+        409: {"description": "apps still use it"},
+    },
+)
 def delete_credential(
     credential_id: str,
     db: DbSession,

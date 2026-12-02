@@ -1409,15 +1409,14 @@
               }
             }
           },
+          "403": {
+            "description": "a group credential without one of your groups, or a platform-wide one by a non-admin"
+          },
+          "409": {
+            "description": "the name is already in use"
+          },
           "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
+            "description": "an invalid secret, host, name or scope (never echoing the secret)"
           }
         }
       }
@@ -1448,6 +1447,15 @@
                 "schema": {}
               }
             }
+          },
+          "403": {
+            "description": "your role, or the credential's scope, doesn't let you delete it"
+          },
+          "404": {
+            "description": "unknown credential, or one you can't see"
+          },
+          "409": {
+            "description": "apps still use it"
           },
           "422": {
             "description": "Validation Error",
