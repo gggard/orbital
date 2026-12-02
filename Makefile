@@ -101,7 +101,7 @@ docs-build:
 
 # Container images for cluster deployment (see docs/INSTALL.md)
 IMAGE_PREFIX ?= localhost:45000/orbital
-TAG ?= 0.3.2
+TAG ?= 0.4.0
 
 images:
 	docker build -t $(IMAGE_PREFIX)/control-plane:$(TAG) .
