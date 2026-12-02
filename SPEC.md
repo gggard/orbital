@@ -76,7 +76,7 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 ### 4.2 Automatic redeploys
 
-- **FR-2.1** Each app has a unique webhook endpoint (`POST /webhooks/apps/{id}/{token}`) accepting generic, GitHub, GitLab, and Gitea push payloads. A push to the tracked branch triggers a redeploy.
+- **FR-2.1** Each app has a unique webhook endpoint (`POST /webhooks/apps/{id}/{token}`) accepting generic, GitHub, GitLab, and Gitea push payloads. A push to the tracked branch triggers a redeploy; pushes to other refs, other events, and a push of the commit the app already runs or is building are acknowledged and ignored. A body that isn't a git host's payload (a generic sender) always redeploys. A push received during a build schedules a redeploy once that build ends. An optional per-app webhook secret makes the git host's signature mandatory (HMAC-SHA256 `X-Hub-Signature-256` / `X-Gitea-Signature`, or GitLab's `X-Gitlab-Token`).
 - **FR-2.2** As a fallback for git hosts that cannot deliver webhooks into the cluster, per-app polling can be enabled (configurable interval, default 10 min, platform-configurable minimum 1 min) comparing the remote branch head to the deployed commit.
 - **FR-2.3** If the changed commit does not touch the dependency file (§4.3) or the Python version, the build reuses the cached dependency layer — only the code layer is rebuilt (fast path). Dependency changes trigger a full dependency install.
 - **FR-2.4** Redeploy triggers are rate-limited per app (default: max 5 per minute); excess triggers are coalesced into one trailing redeploy.
@@ -321,6 +321,7 @@ All endpoints under `/api/v1`, authenticated by dashboard session or personal AP
 | `GET /apps/{id}/viewers` / `PUT /apps/{id}/viewers` | Manage private-app allowlist |
 | `GET /apps/{id}/analytics` | View counts, unique viewers, last visited |
 | `POST /webhooks/apps/{id}/{token}` | Git push webhook (unauthenticated; token in path + optional HMAC) |
+| `POST /apps/{id}/webhook-secret` / `DELETE /apps/{id}/webhook-secret` | Generate (shown once) / remove the webhook secret |
 | `GET /authz` | Internal: allowlist decision for auth proxy |
 | `GET /platform/config` | Supported Python versions, tiers, domains (admin: PATCH) |
 

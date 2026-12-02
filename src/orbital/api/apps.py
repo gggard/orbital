@@ -1,3 +1,4 @@
+import secrets as pysecrets
 import tomllib
 from datetime import UTC, datetime
 from typing import Annotated
@@ -26,6 +27,7 @@ from ..schemas import (
     SecretsIn,
     TagsOut,
     VulnerabilityOut,
+    WebhookSecretOut,
 )
 from .security import (
     User,
@@ -112,6 +114,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,
         url=settings.app_url(app.slug),
         webhook_path=f"/webhooks/apps/{app.id}/{app.webhook_token}",
+        webhook_secret_set=app.webhook_secret is not None,
         hibernate_enabled=app.hibernate_enabled,
         hibernate_after_seconds=app.hibernate_after_seconds,
         poll_enabled=app.poll_enabled,
@@ -499,6 +502,37 @@ def put_secrets(
     )
     app.secrets_dirty = True
     return {"status": "secrets updated; app will restart"}
+
+
+@router.post("/apps/{app_id}/webhook-secret", response_model=WebhookSecretOut)
+def rotate_webhook_secret(
+    app_id: str,
+    db: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Generate a new webhook secret, replacing any previous one. From now
+    on the push webhook requires deliveries signed with it. Returned once:
+    only its existence is shown afterwards (`webhook_secret_set`)."""
+    app = _changeable(db, app_id, user)
+    secret = pysecrets.token_urlsafe(32)
+    app.webhook_secret = crypto.encrypt(secret, settings)
+    activity.record(db, app.slug, "webhook secret changed", "info", user.email)
+    return WebhookSecretOut(secret=secret)
+
+
+@router.delete("/apps/{app_id}/webhook-secret", status_code=202)
+def delete_webhook_secret(
+    app_id: str,
+    db: DbSession,
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Remove the webhook secret: deliveries are no longer required to be signed."""
+    app = _changeable(db, app_id, user)
+    if app.webhook_secret is not None:
+        app.webhook_secret = None
+        activity.record(db, app.slug, "webhook secret removed", "warning", user.email)
+    return {"status": "webhook secret removed"}
 
 
 @router.get("/apps/{app_id}/scans", response_model=list[ScanOut])

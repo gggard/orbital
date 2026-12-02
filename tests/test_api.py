@@ -230,26 +230,47 @@ def test_webhook_rate_limited_per_app(client, monkeypatch):
         get_settings.cache_clear()
 
 
-def test_webhook_ignored_while_building_or_deleting(client):
+def test_webhook_during_a_build_schedules_the_next_one(client):
+    """The running build cloned the branch before the push: dropping the
+    push left its commit undeployed (#365)."""
     from orbital import db
     from orbital.models import App, AppState, PendingAction
 
     body = make_app(client).json()
-    with db.session_scope() as session:
+    with db.session_scope(write=True) as session:
         app = session.get(App, body["id"])
         app.state = AppState.building
+        app.pending_action = PendingAction.none
 
     r = client.post(body["webhook_path"])
     assert r.status_code == 202
-    assert r.json()["status"].startswith("ignored")
-
+    assert r.json()["status"] == "deploy scheduled after the current build"
     with db.session_scope() as session:
+        assert session.get(App, body["id"]).pending_action == PendingAction.deploy
+
+
+def test_webhook_ignored_while_deleting(client):
+    from orbital import db
+    from orbital.models import App, AppState, PendingAction
+
+    body = make_app(client).json()
+    with db.session_scope(write=True) as session:
         app = session.get(App, body["id"])
         app.state = AppState.running
         app.pending_action = PendingAction.delete
 
     r = client.post(body["webhook_path"])
     assert r.json()["status"].startswith("ignored")
+
+    with db.session_scope(write=True) as session:
+        app = session.get(App, body["id"])
+        app.state = AppState.deleting
+        app.pending_action = PendingAction.none
+
+    r = client.post(body["webhook_path"])
+    assert r.json()["status"].startswith("ignored")
+    with db.session_scope() as session:
+        assert session.get(App, body["id"]).pending_action == PendingAction.none
 
 
 def test_delete_marks_deleting(client):

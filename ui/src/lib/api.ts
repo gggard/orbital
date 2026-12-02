@@ -19,6 +19,7 @@ import type {
   TokenCreated,
   TokenOut,
   VulnerabilityOut,
+  WebhookSecretOut,
 } from "./types";
 
 export class ApiError extends Error {
@@ -219,6 +220,13 @@ export const putSecrets = (id: string, secrets_toml: string) =>
     method: "PUT",
     body: JSON.stringify({ secrets_toml }),
   });
+
+// a new secret, replacing any previous one; returned once
+export const rotateWebhookSecret = (id: string) =>
+  api<WebhookSecretOut>(`/api/v1/apps/${id}/webhook-secret`, { method: "POST" });
+
+export const deleteWebhookSecret = (id: string) =>
+  api(`/api/v1/apps/${id}/webhook-secret`, { method: "DELETE" });
 
 export const createToken = (body: TokenCreate) =>
   api<TokenCreated>("/api/v1/me/tokens", { method: "POST", body: JSON.stringify(body) });

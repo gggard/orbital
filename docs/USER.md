@@ -70,7 +70,16 @@ Notes:
 
 - **On push**: in Settings → *Deploy webhook*, copy the webhook URL into your
   git host (GitHub/GitLab/Gitea → Webhooks, trigger on push). Every push to
-  the tracked branch redeploys automatically.
+  the tracked branch redeploys automatically; pushes to other branches and
+  tags are ignored, and so is a push of the commit the app already runs. A
+  push that arrives during a build is deployed by the next build, which
+  starts as soon as the current one ends.
+- **Webhook secret** (recommended): in the same section, *Generate secret*
+  shows a secret once. Paste it into the webhook's *Secret* field (GitHub,
+  Gitea) or *Secret token* (GitLab). From then on, deliveries that aren't
+  signed with it are refused, so the webhook URL alone no longer lets
+  anyone trigger a redeploy. *Rotate secret* replaces it (update the git
+  host too); *Remove secret* accepts unsigned deliveries again.
 - **By polling**: if your git host can't reach this cluster to deliver a
   webhook, enable *Poll for updates* in Settings instead — the platform
   periodically checks the tracked branch for new commits (default interval

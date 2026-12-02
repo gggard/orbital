@@ -10,12 +10,16 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const patchApp = vi.fn();
 const deleteApp = vi.fn();
+const rotateWebhookSecret = vi.fn();
+const deleteWebhookSecret = vi.fn();
 let me: Me | undefined;
 vi.mock("@/lib/api", () => ({
   useMe: () => ({ data: me }),
   useTags: () => ({ data: { tags: ["prod", "beta"] }, isLoading: false }),
   patchApp: (...a: unknown[]) => patchApp(...a),
   deleteApp: (...a: unknown[]) => deleteApp(...a),
+  rotateWebhookSecret: (...a: unknown[]) => rotateWebhookSecret(...a),
+  deleteWebhookSecret: (...a: unknown[]) => deleteWebhookSecret(...a),
 }));
 
 // Save buttons in render order: tags, source, polling, hibernation
@@ -25,6 +29,8 @@ const switches = () => screen.getAllByRole("switch");
 beforeEach(() => {
   patchApp.mockReset().mockResolvedValue({});
   deleteApp.mockReset().mockResolvedValue({});
+  rotateWebhookSecret.mockReset().mockResolvedValue({ secret: "s3cret-value" });
+  deleteWebhookSecret.mockReset().mockResolvedValue({});
   push.mockReset();
   me = makeMe();
 });
@@ -85,6 +91,40 @@ describe("SettingsTab source", () => {
   it("shows the full webhook URL", () => {
     render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
     expect(screen.getByText(`${window.location.origin}/webhooks/a1/token`)).toBeInTheDocument();
+  });
+});
+
+describe("SettingsTab webhook secret", () => {
+  it("generates a secret and shows it once", async () => {
+    const onSaved = vi.fn();
+    render(<SettingsTab app={makeApp()} onSaved={onSaved} />);
+    expect(screen.queryByRole("button", { name: "Remove secret" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Generate secret" }));
+    expect(await screen.findByText("s3cret-value")).toBeInTheDocument();
+    expect(screen.getByText(/won.t be shown again/)).toBeInTheDocument();
+    expect(rotateWebhookSecret).toHaveBeenCalledWith("a1");
+    expect(onSaved).toHaveBeenCalledWith("webhook secret generated");
+  });
+
+  it("rotates and removes an existing secret, after confirmation", async () => {
+    const onSaved = vi.fn();
+    render(<SettingsTab app={makeApp({ webhook_secret_set: true })} onSaved={onSaved} />);
+    expect(screen.getByText(/unsigned ones are refused/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rotate secret" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove secret" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(deleteWebhookSecret).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith("webhook secret removed"));
+    expect(deleteWebhookSecret).toHaveBeenCalledWith("a1");
+  });
+
+  it("shows the error when generating fails", async () => {
+    rotateWebhookSecret.mockRejectedValue(new Error("app is being deleted"));
+    render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Generate secret" }));
+    expect(await screen.findByText("app is being deleted")).toBeInTheDocument();
   });
 });
 

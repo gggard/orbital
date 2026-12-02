@@ -157,6 +157,9 @@ class App(Base):
     webhook_token: Mapped[str] = mapped_column(
         String(64), default=lambda: pysecrets.token_urlsafe(24)
     )
+    # Optional; when set, webhook deliveries must be signed with it (HMAC-SHA256,
+    # or GitLab's X-Gitlab-Token). Encrypted at rest like secrets_toml.
+    webhook_secret: Mapped[str | None] = mapped_column(Text, default=None)
 
     current_build_id: Mapped[str | None] = mapped_column(String(12), default=None)
     current_image: Mapped[str | None] = mapped_column(String(500), default=None)

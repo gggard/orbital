@@ -168,6 +168,20 @@ class ReconcilerMachine(RuleBasedStateMachine):
         # 409: the app is being deleted
         assert self.api.patch(f"/api/v1/apps/{app}", json=change).status_code in (200, 404, 409)
 
+    @rule(app=apps, branch=st.sampled_from(["main", "release"]))
+    def push_webhook(self, app, branch):
+        """A git host's push webhook for the branch's head, in any state:
+        during a build it schedules the next one (#365)."""
+        r = self.api.get(f"/api/v1/apps/{app}")
+        if r.status_code == 404:
+            return
+        payload = {"ref": f"refs/heads/{branch}", "after": CURRENT["heads"][branch]}
+        r = self.api.post(
+            r.json()["webhook_path"], json=payload, headers={"X-GitHub-Event": "push"}
+        )
+        # 404: deleted in between; 429: the per-app webhook rate limit
+        assert r.status_code in (202, 404, 429), r.text
+
     # -- cluster outcomes ------------------------------------------------------------
 
     def _finish_one(self, namespace: str, pick: int, ok: bool) -> None:
