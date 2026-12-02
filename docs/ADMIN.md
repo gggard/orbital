@@ -392,7 +392,9 @@ Where a credential lives:
   through `GIT_ASKPASS` or `GIT_SSH_COMMAND` from files, never in the URL
   or on a command line, so the clone (and the image) holds no credential.
   The Secret is owned by the build Job and the reconciler deletes it as
-  soon as the build ends, without waiting for the Job's TTL.
+  soon as the build ends, without waiting for the Job's TTL. (The chart lets
+  the control plane create, list, patch and delete Secrets in the builds
+  namespace for this - never read them back.)
 - **For the control plane's own `git ls-remote`** (the access test when a
   credential is attached, each build's commit lookup, polling), in files of
   a private temporary directory, deleted when git exits.

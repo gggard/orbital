@@ -279,6 +279,16 @@ def _control_plane_env(docs: list[dict]) -> dict[str, str]:
     return {e["name"]: e.get("value") for e in container["env"]}
 
 
+def test_builds_rbac_covers_the_build_credential_secrets():
+    """A private repository's build gets a credential Secret (issue #356):
+    the control plane creates it, makes the Job own it, lists and deletes
+    it - and never needs to read one back."""
+    role = next(d for d in manifests() if _name(d) == "Role/orbital-builds")
+    secret_rules = [r for r in role["rules"] if "secrets" in r["resources"]]
+    verbs = ["list", "create", "patch", "delete"]
+    assert secret_rules == [{"apiGroups": [""], "resources": ["secrets"], "verbs": verbs}]
+
+
 def test_network_policy_check_rbac_and_settings():
     """The probe pod (docs/ADMIN.md, "Network policies"): the control plane
     may create pods in the apps namespace and delete only the probe, and
