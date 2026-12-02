@@ -29,7 +29,7 @@ dev = [
     "ruff>=0.17.6",
     "mypy>=2.4.1",
     "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
-    "pyyaml>=6.0.3",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
+    "pyyaml>=6.0.4",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
     "mutmut>=3.3",
 ]
 docs = [
