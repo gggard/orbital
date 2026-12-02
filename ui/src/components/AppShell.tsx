@@ -6,6 +6,7 @@ import LightModeOutlinedIcon from "@mui/icons-material/LightModeOutlined";
 import KeyOutlinedIcon from "@mui/icons-material/KeyOutlined";
 import LoginIcon from "@mui/icons-material/Login";
 import LogoutIcon from "@mui/icons-material/Logout";
+import VpnKeyOutlinedIcon from "@mui/icons-material/VpnKeyOutlined";
 import Alert from "@mui/material/Alert";
 import AppBar from "@mui/material/AppBar";
 import Avatar from "@mui/material/Avatar";
@@ -51,6 +52,36 @@ function AdminLink() {
     >
       <AdminPanelSettingsOutlinedIcon sx={{ fontSize: 17 }} />
       Admin
+    </Box>
+  );
+}
+
+// the git credentials page (private repositories): for every signed-in role,
+// viewers see the credentials of their groups and apps (never a secret)
+function CredentialsLink() {
+  const { data: me } = useMe();
+  if (!me) return null;
+  return (
+    <Box
+      component={Link}
+      href="/credentials"
+      aria-label="git credentials"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.75,
+        color: "text.secondary",
+        textDecoration: "none",
+        fontSize: 13,
+        fontWeight: 600,
+        px: 1.25,
+        py: 0.75,
+        borderRadius: 1,
+        "&:hover": { bgcolor: "action.hover" },
+      }}
+    >
+      <VpnKeyOutlinedIcon sx={{ fontSize: 17 }} />
+      Credentials
     </Box>
   );
 }
@@ -207,6 +238,7 @@ export default function AppShell({ children }: { readonly children: React.ReactN
           </Typography>
           <Box sx={{ flexGrow: 1 }} />
           <ThemeToggle />
+          <CredentialsLink />
           <AdminLink />
           <UserMenuDivider />
           <UserMenu />

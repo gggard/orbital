@@ -1,4 +1,5 @@
-"""Turn an APP argument (slug or id) into the app object."""
+"""Turn an APP argument (slug or id) into the app object, and a git
+credential's name (or id) into the credential."""
 
 from __future__ import annotations
 
@@ -27,3 +28,20 @@ def resolve_app(client: Client, ref: str) -> dict:
     if app is None:
         raise CliError(f"app {ref!r} not found", ExitCode.NOT_FOUND, http_status=404)
     return app
+
+
+def resolve_credential(client: Client, ref: str) -> dict:
+    """The git credential you can see whose name or id is `ref`: names are
+    unique, like slugs."""
+    credentials = client.get("/git-credentials")
+    for cred in credentials:
+        if cred["name"] == ref:
+            return cred
+    for cred in credentials:
+        if cred["id"] == ref:
+            return cred
+    raise CliError(
+        f"git credential {ref!r} not found (see `orbital credentials list`)",
+        ExitCode.NOT_FOUND,
+        http_status=404,
+    )

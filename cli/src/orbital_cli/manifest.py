@@ -16,8 +16,11 @@
     enabled = false
     interval_seconds = 300
 
-Field names and rules follow the API's AppCreate body. Secrets are
-deliberately not accepted: the manifest is committed.
+Field names and rules follow the API's AppCreate body, except
+`git_credential`: the *name* of a private repository's credential
+(`orbital credentials list`; "" for none), not its id. Secrets are
+deliberately not accepted: the manifest is committed (and a credential's
+secret never is: only its name).
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ _STR = (
     "python_version",
     "build_command",
     "output_dir",
+    "git_credential",
 )
 _BOOL = ("public",)
 _LIST = ("allowed_groups", "owner_groups", "tags")
@@ -55,6 +59,8 @@ IMMUTABLE = ("repo_url", "app_type")  # can't be PATCHed; slug is the identity
 REBUILD_FIELDS = ("branch", "main_file", "python_version", "build_command", "output_dir")
 SET_FIELDS = ("allowed_groups", "owner_groups")  # order doesn't matter
 CASE_INSENSITIVE_SET_FIELDS = ("tags",)  # the server dedupes tags case-insensitively
+# manifest keys shown by the API under another name
+APP_KEYS = {"git_credential": "git_credential_name"}
 
 
 def parse(text: str, source: str = "orbital.toml") -> dict[str, Any]:
@@ -123,6 +129,8 @@ def load(path: Path) -> dict[str, Any]:
 
 
 def _norm(key: str, value: Any) -> Any:
+    if key == "git_credential":
+        return value or None  # "" and None: no credential
     if key in SET_FIELDS and isinstance(value, list):
         return sorted(set(value))
     if key in CASE_INSENSITIVE_SET_FIELDS and isinstance(value, list):
@@ -204,7 +212,7 @@ def plan(spec: dict[str, Any], app: dict | None, *, redeploy: bool) -> Plan:
     for key, wanted in spec.items():
         if key in ("slug", *IMMUTABLE):
             continue
-        current = app.get(key)
+        current = app.get(APP_KEYS.get(key, key))
         if _norm(key, wanted) != _norm(key, current):
             changes[key] = {"from": current, "to": wanted}
 

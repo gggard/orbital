@@ -70,6 +70,12 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get, list, create, update, patch]
+  # a private repository's build-scoped git credential (issue #356): created
+  # with its build Job, made owned by it (patch), deleted when the build ends
+  # or its app is deleted (list) - never read back
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list, create, patch, delete]
   - apiGroups: [""]
     resources: [pods, pods/log]
     verbs: [get, list, watch]

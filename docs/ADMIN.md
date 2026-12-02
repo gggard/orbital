@@ -66,7 +66,9 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `POST /api/v1/me/tokens` | authenticated | token gets your current groups |
 | `GET /api/v1/apps` | authenticated | lists only apps you can see |
 | `GET /api/v1/tags` | authenticated | tags of apps you can see |
-| `POST /api/v1/apps` | creator | non-admins must keep one of their groups in `owner_groups` |
+| `GET /api/v1/git-credentials` | authenticated | lists only credentials you can see (platform-wide, your groups', your apps'), never their secret |
+| `POST /api/v1/apps` | creator | non-admins must keep one of their groups in `owner_groups`; a `git_credential_id` must be one you may use |
+| `POST /api/v1/git-credentials` | creator | group credentials must include one of your groups; platform-wide ones: admins only |
 | `GET /api/v1/apps/{app_id}` | visible |  |
 | `POST /api/v1/apps/{app_id}/wake` | visible | anyone who can open the app may wake it (SPEC FR-8.3) |
 | `GET /api/v1/apps/{app_id}/builds` | visible |  |
@@ -76,7 +78,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `GET /api/v1/apps/{app_id}/analytics` | visible |  |
 | `GET /api/v1/apps/{app_id}/scans` | visible |  |
 | `GET /api/v1/apps/{app_id}/scans/{scan_id}/vulnerabilities` | visible |  |
-| `PATCH /api/v1/apps/{app_id}` | managed | making an app public may be restricted to `publicSharingGroups`; only admins may transfer ownership away from their groups |
+| `PATCH /api/v1/apps/{app_id}` | managed | making an app public may be restricted to `publicSharingGroups`; only admins may transfer ownership away from their groups; a `git_credential_id` must be one you may use |
 | `DELETE /api/v1/apps/{app_id}` | managed |  |
 | `POST /api/v1/apps/{app_id}/deploy` | managed |  |
 | `POST /api/v1/apps/{app_id}/reboot` | managed |  |
@@ -85,6 +87,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `POST /api/v1/apps/{app_id}/webhook-secret` | managed | the new secret is shown once, in this response |
 | `DELETE /api/v1/apps/{app_id}/webhook-secret` | managed |  |
 | `POST /api/v1/apps/{app_id}/scan` | managed |  |
+| `DELETE /api/v1/git-credentials/{credential_id}` | managed | relative to the credential's `owner_groups` (an app's credential: its app's); platform-wide ones: admins only; 409 while an app uses it |
 | `GET /api/v1/admin/overview` | admin |  |
 | `GET /api/v1/admin/activity` | admin |  |
 | `GET /api/v1/admin/scans` | admin |  |
@@ -364,6 +367,61 @@ head has moved since the last deployed build.
   retried at the next interval — same as a webhook delivery that never
   arrives needs a fresh push.
 
+### Private repositories
+
+Apps can build from private repositories with a **git credential** (issue
+#356): an HTTPS token or an SSH deploy key, created by their developers (see
+[USER.md](USER.md#private-repositories)). Three scopes: one app's own (the
+default, deleted with the app), a group's (`owner_groups`: their creators
+may attach and delete it), and platform-wide, which only admins create and
+every app may use — create one only for a credential that may read every
+repository it can reach on behalf of every creator. Who may do what is in
+the generated permission tables above.
+
+Where a credential lives:
+
+- **In the database**, its secret (the token or the private key) encrypted
+  with the same key as app secrets (see
+  [Secrets encryption](#secrets-encryption)), in `git_credentials`. The API
+  never returns it: lists show its name, kind, host, scope, creator, the
+  apps using it and its last use.
+- **For a build**, in a build-scoped Secret `build-<build-id>-git` in the
+  builds namespace (`kubernetes.io/basic-auth` or `kubernetes.io/ssh-auth`),
+  mounted only into the build pod's `fetch` init container, which clones —
+  not into `detect`, never into BuildKit or the app's pods. Git gets it
+  through `GIT_ASKPASS` or `GIT_SSH_COMMAND` from files, never in the URL
+  or on a command line, so the clone (and the image) holds no credential.
+  The Secret is owned by the build Job and the reconciler deletes it as
+  soon as the build ends, without waiting for the Job's TTL. (The chart lets
+  the control plane create, list, patch and delete Secrets in the builds
+  namespace for this - never read them back.)
+- **For the control plane's own `git ls-remote`** (the access test when a
+  credential is attached, each build's commit lookup, polling), in files of
+  a private temporary directory, deleted when git exits.
+
+A credential is only sent to its own host: the API refuses to attach it to
+an app on another host, HTTPS tokens only go over `https://`, the reconciler
+checks again before each use, and the askpass helper answers no other host
+(a redirect elsewhere gets nothing). SSH host keys are always checked
+against the credential's `known_hosts` (`StrictHostKeyChecking=yes`).
+Credentials are redacted from build logs, build errors and app errors.
+
+Network: the control plane needs to reach the git hosts (it already does
+for polling and commit lookups; the image ships `git` and `ssh`). Build
+pods reach the internet but, with the chart's NetworkPolicies, not
+`networkPolicy.privateCidrs`: for a git host **inside** your network (on a
+private address), add a NetworkPolicy in the builds namespace that allows
+egress to it (policies add up; the chart's own stays as is).
+
+**Rotation**: create the new credential, switch each app to it (each switch
+tests access), then delete the old one, which is refused while an app still
+uses it. For an app's own credential, *Settings → Repository access → New
+credential…* replaces it in one step. Changing an app's credential doesn't
+rebuild it: the next deploy (or poll) uses the new one. The activity feed
+records each change ("repository access: NAME"), and each credential's last
+use shows which ones are stale. Revoke a leaked token at the git host first:
+deleting it here doesn't invalidate it there.
+
 ### Resource tiers
 
 Per-app requests/limits are platform-wide (`apps.resources.*`). Raising them
@@ -588,7 +646,10 @@ Every app's `secrets.toml` (`App.secrets_toml`) is encrypted at rest with a
 platform-wide symmetric key before it's written to the database, and only
 decrypted at the two points that need plaintext: the owner-facing
 `GET /api/v1/apps/{id}/secrets` response, and the Kubernetes `Secret` the
-control plane builds for the running app.
+control plane builds for the running app. The secrets of
+[git credentials](#private-repositories) are encrypted with the same key,
+and decrypted only for git: the build's credential Secret and the control
+plane's own `git ls-remote` (no API response contains them).
 
 - **Provisioning**: set `secrets.encryptionKey` (a 32-byte, base64-encoded
   key) or `secrets.existingSecret` (name of a pre-existing Secret with an
@@ -605,7 +666,10 @@ control plane builds for the running app.
   not re-encrypt existing rows. After rotating, re-enter each app's secrets
   once via `PUT /api/v1/apps/{id}/secrets` (or the console) using the new
   key; until then, apps whose secrets predate the rotation will fail to
-  redeploy (decryption error surfaces in the reconciler logs).
+  redeploy (decryption error surfaces in the reconciler logs). Git
+  credentials too: create them again and switch the apps to them; until
+  then their builds fail with "can't be decrypted with the platform's
+  encryption key".
 - **Upgrading from a version before this feature** (v0.1.0): set the key;
   at startup the control plane encrypts the plaintext `secrets_toml` rows
   that version wrote (logged as "encrypted the plaintext secrets of N
@@ -617,8 +681,8 @@ A backup is three things, kept apart:
 
 | What | Where | Why |
 |---|---|---|
-| The database | below | apps, builds, scans, tokens, activity, encrypted secrets |
-| The secrets encryption key | your secret store, **not** next to the backups | without it the backup's app secrets can't be decrypted; with it, anyone holding a backup can |
+| The database | below | apps, builds, scans, tokens, activity, encrypted secrets and git credentials |
+| The secrets encryption key | your secret store, **not** next to the backups | without it the backup's app secrets and git credentials can't be decrypted; with it, anyone holding a backup can |
 | Your Helm values | version control | to reinstall the same platform |
 
 Running apps don't need backing up: the reconciler recreates them from the
@@ -650,7 +714,7 @@ kubectl -n orbital-platform cp orbital-platform/$(kubectl -n orbital-platform ge
 
 **Verify** a backup at any time, without touching the live database. It
 checks integrity, upgrades a temporary copy to the running version, and
-checks the configured key decrypts every app's secrets:
+checks the configured key decrypts every app's secrets and git credential:
 
 ```bash
 kubectl -n orbital-platform exec -i deploy/orbital-control-plane -- \
@@ -719,7 +783,7 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
 
 | Symptom | Likely cause / fix |
 |---|---|
-| App stuck `building` | `kubectl -n streamlit-builds logs job/build-<id>` (containers `fetch`, `buildkit`); commonest causes: bad main-file path, unresolvable dependencies, registry unreachable |
+| App stuck `building` | `kubectl -n streamlit-builds logs job/build-<id>` (containers `fetch`, `detect`, `buildkit`); commonest causes: bad main-file path, unresolvable dependencies, registry unreachable, a private repository without (or with a revoked) git credential |
 | `build_failed`: "not supported" | repo uses `Pipfile`/conda only, or `packages.txt` expectations — Python deps only (see [USER.md](USER.md)) |
 | Rootless build fails with `newuidmap` errors | cluster lacks user-namespace support → `builds.rootless=false` |
 | `deploy_failed`: ImagePullBackOff | nodes can't resolve `registry.pullPrefix` — verify a node can pull the app image manually |
@@ -774,7 +838,10 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
 - App secrets live in the platform database (encrypted at rest, see
   [Secrets encryption](#secrets-encryption)) **and** as plaintext Kubernetes
   Secrets in `streamlit-apps` (required so app pods can read them) —
-  restrict access to both.
+  restrict access to both. Git credentials of private repositories are in
+  the database (encrypted) and, while a build clones, in a build-scoped
+  Secret in the builds namespace: restrict who may read Secrets there too
+  (see [Private repositories](#private-repositories)).
 - The demo Keycloak in `deploy/auth/` runs in dev mode with fixed passwords:
   demos only, never production.
 - **Rate limiting** (issue #82): `/api/auth/login` and `/api/auth/callback`
@@ -820,7 +887,7 @@ weakens any of this fails CI.
 | Scan pods (`streamlit-scans`) | **restricted** | no service-account token |
 | NetworkPolicy probe pod (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits; see [Network policies](#network-policies) |
 | Control plane, console | **restricted** | run as uid 1000 |
-| Build pods: `fetch` init container | **restricted** | it clones untrusted repositories, so it gets none of BuildKit's exceptions |
+| Build pods: `fetch` and `detect` init containers | **restricted** | they clone and inspect untrusted repositories, so they get none of BuildKit's exceptions |
 | Build pods: `buildkit` container, rootless (default) | baseline, except confinement | unconfined seccomp and AppArmor, and privilege escalation for the setuid `newuidmap`: what [rootless BuildKit requires](https://github.com/moby/buildkit/blob/master/docs/rootless.md) |
 | Build pods: `buildkit` container, `builds.rootless=false` | privileged | see [Privileged builds](#privileged-builds) |
 | In-cluster registry (`registry.internal.enabled`, off by default) | **baseline** | the upstream `registry:2` image runs as root; its gateway and authz containers meet **restricted** |

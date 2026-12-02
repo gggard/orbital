@@ -203,21 +203,27 @@ def verify(backup_path: Path, *, key: str | None) -> Report:
             rows = conn.execute(
                 text("SELECT slug, secrets_toml FROM apps WHERE secrets_toml IS NOT NULL")
             ).all()
+            # git credentials (issue #356) are encrypted with the same key
+            credentials = conn.execute(text("SELECT name, secret FROM git_credentials")).all()
         engine.dispose()
+        encrypted = [(f"app {slug}: secrets do", value) for slug, value in rows] + [
+            (f"git credential {name} does", value) for name, value in credentials
+        ]
         if key is None:
-            if rows:
+            if encrypted:
                 problems.append(
-                    f"{len(rows)} app(s) store secrets but no encryption key was given: "
+                    f"{len(rows)} app(s) store secrets and {len(credentials)} git "
+                    "credential(s) are stored, but no encryption key was given: "
                     "set ORBITAL_SECRETS_ENCRYPTION_KEY to check them"
                 )
         else:
             fernet = Fernet(key)
-            for slug, ciphertext in rows:
+            for what, ciphertext in encrypted:
                 try:
                     fernet.decrypt(ciphertext.encode())
                     checked += 1
                 except InvalidToken:
-                    problems.append(f"app {slug}: secrets do not decrypt with this key")
+                    problems.append(f"{what} not decrypt with this key")
         after = _row_counts(copy)
         lost = {t: n for t, n in before.items() if after.get(t, 0) < n and t != "apps_old"}
         if lost:

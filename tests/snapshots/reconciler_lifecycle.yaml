@@ -12,12 +12,29 @@ set up:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -98,6 +115,16 @@ set up:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     secret streamlit-apps/orbital-registry-pull:
       apiVersion: v1
@@ -141,12 +168,29 @@ builds started:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -227,6 +271,16 @@ builds started:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     job streamlit-builds/build-<build-1>:
       apiVersion: batch/v1
@@ -258,8 +312,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -267,6 +320,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -381,8 +470,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -390,6 +478,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -550,12 +674,29 @@ builds started:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -636,6 +777,16 @@ builds started:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -905,8 +1056,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -914,6 +1064,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -1028,8 +1214,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -1037,6 +1222,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -1242,12 +1463,29 @@ builds started:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -1328,6 +1566,16 @@ builds started:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -1597,8 +1845,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -1606,6 +1853,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -1720,8 +2003,7 @@ builds started:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -1729,6 +2011,42 @@ builds started:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -2086,12 +2404,29 @@ scanned:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -2172,6 +2507,16 @@ scanned:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -2441,8 +2786,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -2450,6 +2794,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -2564,8 +2944,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -2573,6 +2952,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -2930,12 +3345,29 @@ scanned:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -3016,6 +3448,16 @@ scanned:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -3285,8 +3727,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -3294,6 +3735,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -3408,8 +3885,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -3417,6 +3893,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -3774,12 +4286,29 @@ scanned:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -3860,6 +4389,16 @@ scanned:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -4129,8 +4668,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -4138,6 +4676,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -4252,8 +4826,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -4261,6 +4834,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -4619,12 +5228,29 @@ scanned:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -4705,6 +5331,16 @@ scanned:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -4973,8 +5609,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -4982,6 +5617,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -5096,8 +5767,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -5105,6 +5775,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -5465,12 +6171,29 @@ scanned:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -5551,6 +6274,16 @@ scanned:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -5819,8 +6552,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -5828,6 +6560,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -5942,8 +6710,7 @@ scanned:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -5951,6 +6718,42 @@ scanned:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -6312,12 +7115,29 @@ awake:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -6398,6 +7218,16 @@ awake:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -6667,8 +7497,7 @@ awake:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -6676,6 +7505,42 @@ awake:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -6790,8 +7655,7 @@ awake:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -6799,6 +7663,42 @@ awake:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -7161,12 +8061,29 @@ awake:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -7247,6 +8164,16 @@ awake:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -7516,8 +8443,7 @@ awake:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/sales
@@ -7525,6 +8451,42 @@ awake:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: streamlit
               - name: MAIN_FILE
@@ -7639,8 +8601,7 @@ awake:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -7648,6 +8609,42 @@ awake:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -8010,12 +9007,29 @@ build failed:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -8096,6 +9110,16 @@ build failed:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -8335,129 +9359,6 @@ build failed:
                   name: app-<app-1>
                   port:
                     number: 80
-    job streamlit-builds/build-<build-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: build-<build-1>
-        namespace: streamlit-builds
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/build-id: <build-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 900
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/build-id: <build-1>
-            annotations:
-              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            initContainers:
-            - name: fetch
-              image: alpine/git:latest
-              command:
-              - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
-              env:
-              - name: REPO_URL
-                value: https://github.com/acme/sales
-              - name: BRANCH
-                value: main
-              - name: COMMIT_SHA
-                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
-              - name: APP_TYPE
-                value: streamlit
-              - name: MAIN_FILE
-                value: app.py
-              - name: BUILD_COMMAND
-                value: ''
-              - name: OUTPUT_DIR
-                value: .
-              - name: BASE_IMAGE
-                value: registry.internal:5000/streamlit-base:py3.12
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-            containers:
-            - name: buildkit
-              image: moby/buildkit:rootless
-              command:
-              - sh
-              - /scripts/build.sh
-              env:
-              - name: IMAGE
-                value: registry.internal:5000/apps/<app-1>:<build-1>
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: BUILDKITD_FLAGS
-                value: --oci-worker-no-process-sandbox
-              - name: REGISTRY_AUTH
-                value: <credential>
-              - name: REGISTRY_INSECURE
-                value: 'true'
-              securityContext:
-                seccompProfile:
-                  type: Unconfined
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /home/user/.config/buildkit/buildkitd.toml
-                subPath: buildkitd.toml
-              - name: buildkit-state
-                mountPath: /home/user/.local/share/buildkit
-              resources:
-                requests:
-                  cpu: 500m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: workspace
-              emptyDir: {}
-            - name: scripts
-              configMap:
-                name: orbital-build-support
-            - name: buildkit-state
-              emptyDir: {}
     job streamlit-builds/build-<build-3>:
       apiVersion: batch/v1
       kind: Job
@@ -8488,8 +9389,7 @@ build failed:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -8497,6 +9397,42 @@ build failed:
                 value: main
               - name: COMMIT_SHA
                 value: beefbeefbeefbeefbeefbeefbeefbeefbeefbeef
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -8581,6 +9517,164 @@ build failed:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
+    job streamlit-builds/build-<build-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-1>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/build-id: <build-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/build-id: <build-1>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/sales
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: streamlit
+              - name: MAIN_FILE
+                value: app.py
+              - name: BUILD_COMMAND
+                value: ''
+              - name: OUTPUT_DIR
+                value: .
+              - name: BASE_IMAGE
+                value: registry.internal:5000/streamlit-base:py3.12
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-1>:<build-1>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
     job streamlit-builds/build-<build-2>:
       apiVersion: batch/v1
       kind: Job
@@ -8611,8 +9705,7 @@ build failed:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -8620,6 +9713,42 @@ build failed:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -8995,12 +10124,29 @@ build failed:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -9081,6 +10227,16 @@ build failed:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     deployment streamlit-apps/app-<app-2>:
       apiVersion: apps/v1
@@ -9320,129 +10476,6 @@ build failed:
                   name: app-<app-1>
                   port:
                     number: 80
-    job streamlit-builds/build-<build-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: build-<build-1>
-        namespace: streamlit-builds
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/build-id: <build-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 900
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/build-id: <build-1>
-            annotations:
-              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            initContainers:
-            - name: fetch
-              image: alpine/git:latest
-              command:
-              - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
-              env:
-              - name: REPO_URL
-                value: https://github.com/acme/sales
-              - name: BRANCH
-                value: main
-              - name: COMMIT_SHA
-                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
-              - name: APP_TYPE
-                value: streamlit
-              - name: MAIN_FILE
-                value: app.py
-              - name: BUILD_COMMAND
-                value: ''
-              - name: OUTPUT_DIR
-                value: .
-              - name: BASE_IMAGE
-                value: registry.internal:5000/streamlit-base:py3.12
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-            containers:
-            - name: buildkit
-              image: moby/buildkit:rootless
-              command:
-              - sh
-              - /scripts/build.sh
-              env:
-              - name: IMAGE
-                value: registry.internal:5000/apps/<app-1>:<build-1>
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: BUILDKITD_FLAGS
-                value: --oci-worker-no-process-sandbox
-              - name: REGISTRY_AUTH
-                value: <credential>
-              - name: REGISTRY_INSECURE
-                value: 'true'
-              securityContext:
-                seccompProfile:
-                  type: Unconfined
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /home/user/.config/buildkit/buildkitd.toml
-                subPath: buildkitd.toml
-              - name: buildkit-state
-                mountPath: /home/user/.local/share/buildkit
-              resources:
-                requests:
-                  cpu: 500m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: workspace
-              emptyDir: {}
-            - name: scripts
-              configMap:
-                name: orbital-build-support
-            - name: buildkit-state
-              emptyDir: {}
     job streamlit-builds/build-<build-3>:
       apiVersion: batch/v1
       kind: Job
@@ -9473,8 +10506,7 @@ build failed:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -9482,6 +10514,42 @@ build failed:
                 value: main
               - name: COMMIT_SHA
                 value: beefbeefbeefbeefbeefbeefbeefbeefbeefbeef
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -9566,6 +10634,164 @@ build failed:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
+    job streamlit-builds/build-<build-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-1>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/build-id: <build-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/build-id: <build-1>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/sales
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: streamlit
+              - name: MAIN_FILE
+                value: app.py
+              - name: BUILD_COMMAND
+                value: ''
+              - name: OUTPUT_DIR
+                value: .
+              - name: BASE_IMAGE
+                value: registry.internal:5000/streamlit-base:py3.12
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-1>:<build-1>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
     job streamlit-builds/build-<build-2>:
       apiVersion: batch/v1
       kind: Job
@@ -9596,8 +10822,7 @@ build failed:
               image: alpine/git:latest
               command:
               - sh
-              - -c
-              - sh /scripts/fetch.sh && sh /scripts/detect.sh
+              - /scripts/fetch.sh
               env:
               - name: REPO_URL
                 value: https://github.com/acme/handbook
@@ -9605,6 +10830,42 @@ build failed:
                 value: main
               - name: COMMIT_SHA
                 value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
               - name: APP_TYPE
                 value: static
               - name: MAIN_FILE
@@ -9981,12 +11242,29 @@ deleted, orphan swept:
       data:
         fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
           \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
-          https:http:ssh\" GIT_TERMINAL_PROMPT=0\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\n\
-          git clone --depth 50 --branch \"$BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif\
-          \ [ -n \"${COMMIT_SHA:-}\" ]; then\n  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\"\
-          \ 2>/dev/null; then\n    echo \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch]\
-          \ WARNING: commit $COMMIT_SHA not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch]\
-          \ at commit $(git rev-parse HEAD)\"\n"
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
         detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file and generates Dockerfile.orbital.\n\
           # Search order (SPEC 4.3): entrypoint directory first, then repository root.\n# Priority: uv.lock\
           \ (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\
@@ -10067,6 +11345,16 @@ deleted, orphan swept:
           ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
           \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
           \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
         buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
     secret streamlit-apps/orbital-registry-pull:
       apiVersion: v1

@@ -61,6 +61,34 @@ test.describe("New app dialog", () => {
   });
 });
 
+test.describe("private repositories", () => {
+  test("a new credential that can't read the repository creates nothing", async ({ page, request }) => {
+    // .invalid never resolves: the access test fails, whatever the network
+    const slug = uniqueSlug("priv");
+    await page.goto("/");
+    await page.getByRole("button", { name: "New app", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel("Git repository URL").fill("https://git.invalid/acme/private");
+    await dialog.getByRole("combobox", { name: "Repository access" }).click();
+    await page.getByRole("option", { name: "New credential…" }).click();
+    await expect(dialog.getByLabel("Credential name")).toHaveValue(slug);
+    await dialog.getByLabel("Token").fill("ghp_e2e_not_a_real_token");
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+
+    await expect(dialog.getByRole("alert")).toContainText(
+      `repository access test with git credential '${slug}' failed`,
+      { timeout: 45_000 },
+    );
+    await expect(dialog.getByRole("alert")).not.toContainText("ghp_e2e_not_a_real_token");
+    // neither the app nor the credential exists
+    const apps: { slug: string }[] = await (await request.get("/api/v1/apps")).json();
+    expect(apps.map((a) => a.slug)).not.toContain(slug);
+    const credentials: { name: string }[] = await (await request.get("/api/v1/git-credentials")).json();
+    expect(credentials.map((c) => c.name)).not.toContain(slug);
+  });
+});
+
 test.describe("app settings", () => {
   test("settings persist across a reload", async ({ page, request }) => {
     const app = await createAppViaApi(request, {

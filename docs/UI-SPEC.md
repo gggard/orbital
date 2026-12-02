@@ -29,12 +29,14 @@
   ├─ tab: Secrets     TOML editor
   ├─ tab: Sharing     public/private + allowed groups
   └─ tab: Settings    branch/main file/python, webhook, danger zone
+/credentials          Git credentials for private repositories
+/tokens               Personal API tokens (user menu)
 /admin                Reconciler logs (admins only)
 ```
 
-Top-level layout: slim AppBar (product name, admin shield icon for admins,
-theme toggle) + content container (max-width `lg`). No side nav — two levels
-only.
+Top-level layout: slim AppBar (product name, theme toggle, *Credentials*
+link for every role, admin shield icon for admins) + content container
+(max-width `lg`). No side nav — two levels only.
 
 ## 3. Screens
 
@@ -82,6 +84,13 @@ MUI `Dialog` from the overview:
   v1: static "3.12"), visibility (`public` switch), allowed groups
   (`Autocomplete freeSolo multiple` chips, shown only when private),
   secrets TOML (optional, collapsible, monospace multiline).
+- **Repository access** (`RepositoryAccess`): none (public repository), one
+  of the listed credentials that fit the repository URL (same host; a token
+  for `https://`, a deploy key for SSH; an app's own credential only while
+  unattached), or *New credential…* (token + optional username, or private
+  key + known hosts; "Share with my groups" switch when the user has
+  groups). A new one is created first and deleted again if the app can't
+  be created (its access test failed, say).
 - Client-side validation: slug pattern `[a-z0-9-]`, required fields.
 - Submit → `POST /api/v1/apps` → close + navigate to the new app's detail.
 - API errors shown inline (409 slug taken, 422 validation).
@@ -118,7 +127,29 @@ Below: MUI `Tabs`.
   with copy button + hint for GitHub/GitLab/Gitea · **Danger zone**:
   outlined red card with Delete (confirm dialog typing the slug).
 
-### 3.4 Reconciler logs (`/admin`)
+### 3.4 Git credentials (`/credentials`)
+
+Every signed-in role (the AppBar's *Credentials* link). Header: "Git
+credentials" + one-line explanation + **New credential** (creators and
+admins). Table of `GET /api/v1/git-credentials`: name (with kind, and the
+username of a token), host (monospace), who can use it ("Apps of
+<groups>", "One app" / "One app (not attached yet)", "Every app
+(platform-wide)"), used by (app chips linking to the apps the user can
+see), created by, last used (relative, full date in a tooltip), and a
+delete button — shown only where the API would allow it (`mayDeleteCredential`,
+the console's copy of the permission rule), disabled with a tooltip while
+apps use it, confirmed by a dialog that reminds to revoke a leaked secret
+at the git host. Empty state explains the two ways to create one.
+
+**New git credential** dialog: kind toggle (HTTPS token / SSH deploy key),
+name and host (checked client-side: no scheme, port or path), the secret
+fields shared with Repository access (`CredentialSecretFields`), and *Who
+can use it*: one app (default), the apps of groups (a group picker,
+defaulting to the user's groups), or every app (admins only); the broader
+two show a warning. Secrets are write-only: nothing fills them from the API.
+The app Overview's *Repository access* row links here.
+
+### 3.5 Reconciler logs (`/admin`)
 
 Admins only (403-style `Alert` for everyone else; the AppBar shield icon is
 hidden for non-admins). `LogPane` fed by `GET /api/v1/admin/logs?tail=500`,

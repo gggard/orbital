@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import DbSession
-from ..models import ApiToken, App, ensure_aware
+from ..models import ApiToken, App, GitCredential, GitCredentialScope, ensure_aware
 
 
 @dataclass
@@ -125,3 +125,43 @@ def require_publish(user: User, settings: Settings) -> None:
             "making apps public is restricted on this platform "
             f"(allowed groups: {', '.join(settings.public_sharing_groups)})",
         )
+
+
+# -- git credentials (issue #356) -------------------------------------------------------
+# `bound` is the app using an app-scoped credential (None while unattached,
+# and for the other scopes, which aren't tied to one app).
+
+
+def can_see_credential(user: User, cred: GitCredential, bound: App | None) -> bool:
+    """Listing a credential never shows its secret: platform-wide ones are
+    listed to everyone, group ones to their groups' members, an app's to
+    those who see the app (its creator, until it's attached)."""
+    if user.is_admin or cred.scope == GitCredentialScope.platform:
+        return True
+    if cred.scope == GitCredentialScope.group:
+        return bool(set(user.groups) & set(cred.owner_groups or []))
+    if bound is not None:
+        return can_see(user, bound)
+    return cred.created_by == user.email
+
+
+def can_manage_credential(user: User, cred: GitCredential, bound: App | None) -> bool:
+    """Delete it: creators who see it (of its groups, of its app for an
+    app's), and admins. Platform-wide ones: admins only."""
+    if user.is_admin:
+        return True
+    if user.role != "creator" or cred.scope == GitCredentialScope.platform:
+        return False
+    return can_see_credential(user, cred, bound)
+
+
+def can_attach_credential(user: User, cred: GitCredential, bound: App | None) -> bool:
+    """Whether `user` may give an app they manage this credential. A creator
+    only attaches credentials of their own groups, or platform-wide ones; an
+    app's credential stays with the first app it's attached to (`bound`),
+    and until then it's its creator's."""
+    if cred.scope == GitCredentialScope.app and bound is not None:
+        return False
+    if user.is_admin or cred.scope == GitCredentialScope.platform:
+        return True
+    return can_manage_credential(user, cred, None)  # nothing bound: see above

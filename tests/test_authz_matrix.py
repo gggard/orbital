@@ -59,6 +59,15 @@ def _body(method: str, path: str, identity: str) -> dict | None:
         return {"secrets_toml": 'KEY = "v"\n'}
     if (method, path) == ("POST", f"{API}/me/tokens"):
         return {"name": f"t-{identity}"}
+    if (method, path) == ("POST", f"{API}/git-credentials"):
+        # a group credential (default owner groups: the caller's)
+        return {
+            "name": f"cred-{identity}".replace("_", "-"),
+            "kind": "https_token",
+            "host": "github.com",
+            "token": "ghp_" + "x" * 36,
+            "scope": "group",
+        }
     return None
 
 
@@ -98,7 +107,7 @@ def platform(tmp_path, monkeypatch):
     monkeypatch.setenv("ORBITAL_CREATOR_GROUPS", '["data-team", "other-team"]')
     monkeypatch.setenv("ORBITAL_VIEWER_GROUPS", '["analysts"]')
     get_settings.cache_clear()
-    from orbital import db
+    from orbital import crypto, db
     from orbital.k8s import inspect
     from orbital.main import app
     from orbital.models import (
@@ -106,6 +115,9 @@ def platform(tmp_path, monkeypatch):
         AppState,
         Build,
         BuildPhase,
+        GitCredential,
+        GitCredentialKind,
+        GitCredentialScope,
         ScanResult,
         ScanStatus,
         Severity,
@@ -163,11 +175,26 @@ def platform(tmp_path, monkeypatch):
                     severity=Severity.high,
                 )
             )
+            # a group credential of the app's owner groups, used by the app:
+            # deleting it reaches the operation, which refuses (409, in use)
+            cred = GitCredential(
+                name="team-github",
+                kind=GitCredentialKind.https_token,
+                scope=GitCredentialScope.group,
+                host="github.com",
+                secret=crypto.encrypt("ghp_" + "s" * 36, get_settings()),
+                owner_groups=["data-team", "analysts"],
+                created_by="owner@example.com",
+            )
+            session.add(cred)
+            session.flush()
+            row.git_credential_id = cred.id
             ids = {
                 "app_id": app_id,
                 "build_id": build.id,
                 "scan_id": scan.id,
                 "token_id": owner_token_id,
+                "credential_id": cred.id,
             }
 
         yield client, tokens, ids

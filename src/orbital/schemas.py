@@ -4,10 +4,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from . import gitcred
 from .models import (
     AppState,
     AppType,
     BuildPhase,
+    GitCredentialKind,
+    GitCredentialScope,
     NetworkPolicyStatus,
     PendingAction,
     ScanStatus,
@@ -69,6 +72,7 @@ REPO_URL_RE = re.compile(
     rf"|{_USER}@{_HOST}:(?!-))[^\s]+$"
 )
 MAX_REPO_URL_LENGTH = 2048
+CREDENTIAL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 MAX_BRANCH_LENGTH = 255
 _BRANCH_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//")
 
@@ -117,6 +121,9 @@ class AppCreate(BaseModel):
     poll_interval_seconds: int | None = Field(
         default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
     )
+    # a private repository's credential (GET /git-credentials); its access
+    # to the repository's branch is tested before the app is created
+    git_credential_id: str | None = Field(default=None, max_length=12)
 
     @field_validator("repo_url")
     @classmethod
@@ -180,6 +187,9 @@ class AppUpdate(BaseModel):
     poll_interval_seconds: int | None = Field(
         default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
     )
+    # unlike the other fields, an explicit null changes something: it detaches
+    # the app's credential (a public repository); left out, it's unchanged
+    git_credential_id: str | None = Field(default=None, max_length=12)
 
     @field_validator("branch")
     @classmethod
@@ -281,6 +291,9 @@ class AppOut(BaseModel):
     poll_enabled: bool
     poll_interval_seconds: int | None
     last_polled_at: datetime | None
+    # the credential of a private repository, None for a public one
+    git_credential_id: str | None
+    git_credential_name: str | None
     last_active_at: datetime
     created_at: datetime
     updated_at: datetime
@@ -391,6 +404,61 @@ class AnalyticsOut(BaseModel):
     last_viewed_at: datetime | None
     daily: list[AnalyticsDailyPoint]  # last 30 days
     viewers: list[AnalyticsViewer]  # named viewers, most recently seen first
+
+
+class GitCredentialCreate(BaseModel):
+    """A credential for private repositories (issue #356). The secret - an
+    HTTPS token, or an SSH private key - is write-only: no response ever
+    contains it."""
+
+    name: str = Field(min_length=1, max_length=63)
+    kind: GitCredentialKind
+    # the git host it's for (no scheme, port or path): it's only ever sent there
+    host: str = Field(min_length=1, max_length=253)
+    # app: for one app (attached once, by you); group: for the apps of
+    # owner_groups; platform: for every app (admins only)
+    scope: GitCredentialScope = GitCredentialScope.app
+    owner_groups: list[str] | None = None  # scope "group"; default: your groups
+    username: str | None = None  # https_token; default "x-access-token"
+    token: str | None = None  # https_token
+    private_key: str | None = None  # ssh_key: unencrypted, OpenSSH or PEM
+    known_hosts: str | None = None  # ssh_key: the host's keys (ssh-keyscan HOST)
+
+    @field_validator("name")
+    @classmethod
+    def name_safe(cls, v: str) -> str:
+        if not CREDENTIAL_NAME_RE.match(v):
+            raise ValueError(
+                "name may only contain letters, digits, '.', '_' and '-' "
+                "(starting with a letter or digit)"
+            )
+        return v
+
+    @field_validator("host")
+    @classmethod
+    def host_valid(cls, v: str) -> str:
+        return gitcred.normalize_host(v)
+
+    # The secret and kind-specific fields are checked by the handler
+    # (api/credentials.py), not here: pydantic's 422 errors echo the input -
+    # for a model validator, the whole body, secret included.
+
+
+class GitCredentialOut(BaseModel):
+    """A git credential as listed: never its secret."""
+
+    id: str
+    name: str
+    kind: GitCredentialKind
+    scope: GitCredentialScope
+    host: str
+    username: str | None
+    owner_groups: list[str]
+    created_by: str
+    created_at: datetime
+    last_used_at: datetime | None
+    # slugs of the apps using it that you can see
+    apps: list[str]
 
 
 class TokenCreate(BaseModel):

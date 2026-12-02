@@ -5,8 +5,9 @@
   plus the hardening the README promises for untrusted app code: read-only
   root filesystem, no service-account token, CPU/memory limits, size-limited
   scratch volumes, secrets mounted read-only (never as env vars).
-- Build pods: the fetch init container (it clones untrusted repositories)
-  meets "restricted" too; the BuildKit container may deviate only in the
+- Build pods: the fetch and detect init containers (they clone and inspect
+  untrusted repositories) meet "restricted" too, with or without a private
+  repository's git credential; the BuildKit container may deviate only in the
   documented ways its mode requires (BUILDKIT_EXCEPTIONS). Any other
   deviation - a new weakening - fails.
 
@@ -19,8 +20,9 @@ import pytest
 from pod_security import BASELINE, RESTRICTED, containers, pod_spec_of, violations
 
 from orbital.config import Settings
+from orbital.gitcred import GitAuth
 from orbital.k8s import builder, resources, scanner
-from orbital.models import App, AppType, Build, ScanResult
+from orbital.models import App, AppType, Build, GitCredentialKind, ScanResult
 
 APP_ID = "abc123def456"
 
@@ -146,30 +148,38 @@ BUILD_CONFIGS = [
     for app_type in AppType
     for tls in (False, True)
 ]
+# a private repository's build mounts its git credential (issue #356)
+GIT_AUTH = GitAuth(GitCredentialKind.https_token, "github.com", "t" * 40)
 
 
-def _build_job(mode, app_type, tls) -> dict:
+def _build_job(mode, app_type, tls, auth: GitAuth | None = None) -> dict:
     settings = Settings(buildkit_rootless=mode == "rootless", registry_tls_enabled=tls)
     build = Build(id="bld000000001", app_id=APP_ID, commit_sha="a" * 40)
-    return builder.build_job(_app(app_type, secrets=False), build, settings)
+    return builder.build_job(_app(app_type, secrets=False), build, settings, auth=auth)
 
 
+@pytest.mark.parametrize("auth", [None, GIT_AUTH], ids=["public", "private-repo"])
 @pytest.mark.parametrize(("mode", "app_type", "tls"), BUILD_CONFIGS)
-def test_build_pods_deviate_only_as_documented(mode, app_type, tls):
+def test_build_pods_deviate_only_as_documented(mode, app_type, tls, auth):
     """Exactly the documented exceptions: a new deviation is a weakening; a
     missing one means the exception list (and the docs) should shrink."""
-    found = violations(_build_job(mode, app_type, tls), RESTRICTED)
+    found = violations(_build_job(mode, app_type, tls, auth), RESTRICTED)
     assert sorted(set(found)) == sorted(BUILDKIT_EXCEPTIONS[mode])
 
 
+@pytest.mark.parametrize("auth", [None, GIT_AUTH], ids=["public", "private-repo"])
 @pytest.mark.parametrize(("mode", "app_type", "tls"), BUILD_CONFIGS)
-def test_build_fetch_container_meets_restricted(mode, app_type, tls):
-    """The fetch init container clones untrusted repositories: it gets none
-    of BuildKit's exceptions, and it has resource limits."""
-    job = _build_job(mode, app_type, tls)
-    assert [v for v in violations(job, RESTRICTED) if "[fetch]" in v] == []
-    fetch = next(c for c in pod_spec_of(job)["initContainers"] if c["name"] == "fetch")
-    assert {"cpu", "memory"} <= set(fetch["resources"]["limits"])
+def test_build_init_containers_meet_restricted(mode, app_type, tls, auth):
+    """The init containers clone (fetch) and inspect (detect) untrusted
+    repositories: they get none of BuildKit's exceptions, and they have
+    resource limits."""
+    job = _build_job(mode, app_type, tls, auth)
+    found = violations(job, RESTRICTED)
+    assert [v for v in found if "[fetch]" in v or "[detect]" in v] == []
+    init = pod_spec_of(job)["initContainers"]
+    assert [c["name"] for c in init] == ["fetch", "detect"]
+    for container in init:
+        assert {"cpu", "memory"} <= set(container["resources"]["limits"]), container["name"]
 
 
 @pytest.mark.parametrize("mode", ["rootless", "privileged"])

@@ -5,6 +5,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
+import { generateKeyPairSync } from "node:crypto";
 import { createAppViaApi, openTab, stateChip } from "../e2e/helpers";
 import { CONSOLE_URL } from "../playwright.screenshots.config";
 
@@ -102,6 +103,14 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await dialog.getByLabel("Main file").fill("app.py");
   await dialog.getByLabel("Main file").blur(); // no field highlighted in the picture
   await shot(dialog, "user-new-app-dialog");
+  // a private repository: a new token for this app (the field shows no secret)
+  await dialog.getByRole("combobox", { name: "Repository access" }).click();
+  await page.getByRole("option", { name: "New credential…" }).click();
+  await dialog.getByLabel("Token").fill("github_pat_11ABCDEFG0example");
+  await dialog.getByLabel("Token").blur();
+  await shot(dialog, "user-private-repo");
+  await dialog.getByRole("combobox", { name: "Repository access" }).click();
+  await page.getByRole("option", { name: "None — public repository" }).click();
   await dialog.getByRole("combobox", { name: "App type" }).click();
   await page.getByRole("option", { name: "Static site" }).click();
   await dialog.getByLabel("Slug").fill("handbook-v2");
@@ -145,5 +154,58 @@ test("documentation screenshots", async ({ page, playwright }) => {
     page.getByText("You can now view your Streamlit app"),
   ).toBeVisible();
   await shot(page, "user-app-logs");
+
+  // -- USER.md §1: private repositories (git credentials) ------------------------------
+  // the demo's git hosts answer every access test (e2e/demo_app.py)
+  const credential = async (data: Record<string, unknown>) => {
+    const res = await request.post("/api/v1/git-credentials", { data });
+    expect(res.status(), await res.text()).toBe(201);
+    return (await res.json()) as { id: string };
+  };
+  const team = await credential({
+    name: "acme-github",
+    kind: "https_token",
+    host: "github.com",
+    token: "github_pat_11ABCDEFG0demo0token",
+    scope: "group",
+    owner_groups: ["data-science"],
+  });
+  const attached = await request.patch(`/api/v1/apps/${sales.id}`, {
+    data: { git_credential_id: team.id },
+  });
+  expect(attached.status(), await attached.text()).toBe(200);
+  await credential({
+    name: "gitlab-internal",
+    kind: "https_token",
+    host: "gitlab.internal.example.com",
+    username: "oauth2",
+    token: "glpat-demo0token0value",
+    scope: "platform",
+  });
+  await credential({
+    name: "forecast-deploy-key",
+    kind: "ssh_key",
+    host: "github.com",
+    private_key: generateKeyPairSync("ed25519")
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString(),
+    known_hosts:
+      "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+  });
+  await page.goto("/credentials");
+  await expect(page.getByRole("row").filter({ hasText: "acme-github" })).toContainText(
+    "sales-dashboard",
+  );
+  await page.waitForLoadState("networkidle");
+  await shot(page, "user-git-credentials");
+  await page.getByRole("button", { name: "New credential" }).click();
+  const newCredential = page.getByRole("dialog", { name: "New git credential" });
+  await newCredential.getByRole("textbox", { name: "Name", exact: true }).fill("ml-models");
+  await newCredential.getByRole("textbox", { name: "Host", exact: true }).fill("github.com");
+  await newCredential.getByLabel("Token").fill("github_pat_11ABCDEFG0example");
+  await newCredential.getByLabel("The apps of groups").check();
+  await newCredential.getByLabel("Token").blur();
+  await shot(newCredential, "user-new-git-credential");
+  await page.keyboard.press("Escape");
   await request.dispose();
 });

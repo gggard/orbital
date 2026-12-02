@@ -14,8 +14,15 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import CopyField from "@/components/CopyField";
+import RepositoryAccess from "@/components/RepositoryAccess";
 import TagPicker from "@/components/TagPicker";
 import { deleteApp, deleteWebhookSecret, patchApp, rotateWebhookSecret, useMe } from "@/lib/api";
+import {
+  type RepositoryAccessChoice,
+  choiceComplete,
+  choiceFor,
+  withRepositoryAccess,
+} from "@/lib/gitcred";
 import type { AppOut } from "@/lib/types";
 
 const PYTHON_VERSIONS = ["3.12"];
@@ -40,6 +47,11 @@ export function computeDirty(
     fields.mainFile !== (app.main_file ?? "") ||
     fields.python !== (app.python_version ?? "")
   );
+}
+
+export function computeAccessDirty(app: AppOut, access: RepositoryAccessChoice): boolean {
+  if (access.mode === "new") return true;
+  return (access.mode === "existing" ? access.id : null) !== app.git_credential_id;
 }
 
 export function computeHibernateDirty(
@@ -262,6 +274,11 @@ export default function SettingsTab({
   const [pollBusy, setPollBusy] = useState(false);
   const [pollError, setPollError] = useState("");
 
+  const [access, setAccess] = useState<RepositoryAccessChoice>(choiceFor(app.git_credential_id));
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessError, setAccessError] = useState("");
+  const accessDirty = computeAccessDirty(app, access);
+
   const dirty = computeDirty(app, isStatic, { branch, mainFile, python, buildCommand, outputDir });
   const hibernateDirty = computeHibernateDirty(app, hibernateEnabled, hibernateHours);
   const pollDirty = computePollDirty(app, pollEnabled, pollMinutes);
@@ -323,6 +340,23 @@ export default function SettingsTab({
       setHibernateError(e instanceof Error ? e.message : String(e));
     } finally {
       setHibernateBusy(false);
+    }
+  };
+
+  const saveAccess = async () => {
+    setAccessBusy(true);
+    setAccessError("");
+    try {
+      // an explicit null detaches the credential
+      const saved = await withRepositoryAccess(access, app.repo_url, me?.groups ?? [], (credentialId) =>
+        patchApp(app.id, { git_credential_id: credentialId }),
+      );
+      setAccess(choiceFor(saved.git_credential_id));
+      onSaved("repository access saved — redeploy to build with it");
+    } catch (e) {
+      setAccessError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAccessBusy(false);
     }
   };
 
@@ -409,6 +443,48 @@ export default function SettingsTab({
               {dirty && (
                 <Typography variant="caption" color="text.secondary">
                   saving triggers a rebuild + redeploy
+                </Typography>
+              )}
+            </Stack>
+          </Stack>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>
+            Repository access
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            The credential builds and polling use to read <b>{app.repo_url}</b>, if it&apos;s a
+            private repository.
+          </Typography>
+          {accessError && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {accessError}
+            </Alert>
+          )}
+          <Stack spacing={2}>
+            <RepositoryAccess
+              repoUrl={app.repo_url}
+              slug={app.slug}
+              appSlug={app.slug}
+              value={access}
+              onChange={setAccess}
+            />
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+              <Button
+                variant="contained"
+                startIcon={<SaveIcon />}
+                disabled={!accessDirty || !choiceComplete(access, app.repo_url)}
+                loading={accessBusy}
+                onClick={saveAccess}
+              >
+                Save
+              </Button>
+              {accessDirty && (
+                <Typography variant="caption" color="text.secondary">
+                  access is tested on save; the next build uses it
                 </Typography>
               )}
             </Stack>

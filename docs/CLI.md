@@ -181,6 +181,61 @@ add `--wait` to block until it is running with the new secrets.
 printf '%s' "$APP_SECRETS_TOML" | orbital secrets set my-app -f - --wait
 ```
 
+## Private repositories
+
+A private repository needs a git credential: an HTTPS token or an SSH
+deploy key. Create it once, then name it when you create or update an app.
+The secret comes from an environment variable, a file or stdin (or a hidden
+prompt on a terminal), never from a command-line argument, and no command
+or API response ever shows it again.
+
+| Secret | Environment variable | Or |
+|---|---|---|
+| HTTPS token | `ORBITAL_GIT_TOKEN` | `--token-file FILE` (`-` for stdin), a prompt on a terminal |
+| SSH private key | `ORBITAL_GIT_PRIVATE_KEY` | `--private-key-file FILE` (`-` for stdin) |
+| The host's `known_hosts` lines (not secret) | `ORBITAL_GIT_KNOWN_HOSTS` | `--known-hosts-file FILE` |
+
+A file given explicitly wins over the environment. Without a file, the
+variable that's set decides the kind (setting both `ORBITAL_GIT_TOKEN` and
+`ORBITAL_GIT_PRIVATE_KEY` is refused as ambiguous); an empty variable
+counts as unset.
+
+```bash
+# an HTTPS token from your CI secret store, for this one app
+ORBITAL_GIT_TOKEN="$SALES_REPO_TOKEN" orbital credentials create sales-gh --host github.com
+orbital apps create sales --repo https://github.com/acme/sales --git-credential sales-gh --wait
+
+# an SSH deploy key, shared with the apps of a group
+ssh-keyscan github.com > known_hosts     # check against GitHub's published fingerprints
+orbital credentials create acme-deploy --host github.com \
+  --private-key-file deploy_key --known-hosts-file known_hosts --group sales
+orbital apps update sales --git-credential acme-deploy
+```
+
+In GitHub Actions, map the repository secret into the step's environment:
+
+```yaml
+- run: orbital credentials create sales-gh --host github.com
+  env:
+    ORBITAL_GIT_TOKEN: ${{ secrets.SALES_REPO_TOKEN }}
+```
+
+- Attaching a credential tests it first (`git ls-remote` of the app's
+  branch): a wrong one fails right there, with exit code 6.
+- Changing an app's credential doesn't rebuild it; `orbital deploy APP`
+  builds with the new one. `--no-git-credential` detaches it.
+- Without `--group` or `--platform` (admins), a credential is for one app:
+  the first app you attach it to keeps it, and it's deleted with that app
+  or when the app switches to another credential.
+- `orbital credentials delete NAME` exits 5 while an app still uses it.
+- HTTPS tokens only go to `https://` repository URLs on their `--host`;
+  `--username` sets the user name sent with them (default
+  `x-access-token`, GitLab wants `oauth2`). See
+  [the user guide](USER.md#private-repositories).
+
+In `orbital.toml`, `git_credential = "NAME"` names the credential (never
+its secret); `git_credential = ""` means none.
+
 ### CI token hygiene
 
 - Create a **dedicated token** for each pipeline (`orbital tokens create ci-sales --ttl-days 30`)
@@ -256,6 +311,7 @@ public = false
 allowed_groups = ["sales"]
 owner_groups = ["sales-admins"]
 tags = ["team:sales"]
+# git_credential = "sales-gh"   # a private repository's credential, by name
 
 [hibernate]
 enabled = true
@@ -266,8 +322,9 @@ enabled = false
 # interval_seconds = 300
 ```
 
-The fields match the API's `AppCreate` body; see
-[API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
+The fields match the API's `AppCreate` body, except `git_credential`,
+which names a [credential](#private-repositories) rather than giving its
+id; see [API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
 `app_type` cannot change after creation. `apply` stops with an error if
 they differ from the live app.
 
@@ -327,7 +384,9 @@ Global options, accepted by every command:
 `--allowed-group G` (repeatable), `--owner-group G` (repeatable),
 `--tag T` (repeatable), `--hibernate/--no-hibernate`,
 `--hibernate-after-seconds N`, `--poll/--no-poll`,
-`--poll-interval-seconds N`, `--secrets-file FILE` (create only).
+`--poll-interval-seconds N`, `--git-credential NAME` (a private
+repository's credential; its access is tested first), `--no-git-credential`
+(update only), `--secrets-file FILE` (create only).
 
 ### Lifecycle
 
@@ -359,6 +418,19 @@ or times out (exit 7; the operation keeps running server-side).
 |---|---|
 | `orbital secrets get APP` | Print the app's secrets TOML to stdout (owners/admins) |
 | `orbital secrets set APP -f FILE [--wait]` | Replace the secrets TOML (`-f -` reads stdin). Validated before upload; restarts the app (`--wait` blocks until it's running with them) |
+
+### Git credentials
+
+| Command | Description |
+|---|---|
+| `orbital credentials list` | Credentials you can see: name, kind, host, scope, the apps using them, creator, last use (never the secret) |
+| `orbital credentials create NAME --host HOST [--token-file FILE\|-] [--username U]` | An HTTPS token, from `ORBITAL_GIT_TOKEN` or `--token-file` (else a hidden prompt on a terminal) |
+| `orbital credentials create NAME --host HOST [--private-key-file FILE] [--known-hosts-file FILE]` | An SSH deploy key, unencrypted, from `ORBITAL_GIT_PRIVATE_KEY` or `--private-key-file`, with the host's `known_hosts` lines from `ORBITAL_GIT_KNOWN_HOSTS` or `--known-hosts-file` |
+| `orbital credentials delete NAME [--yes]` | Delete a credential; exit 5 while an app uses it |
+
+`create` takes `--group G` (repeatable) to share the credential with the
+apps of those groups, or `--platform` (admins) for every app; by default
+it's for one app. See [Private repositories](#private-repositories).
 
 ### Observability and security
 

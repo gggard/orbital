@@ -69,10 +69,11 @@ def app_log_stream(app_id: str, settings: Settings, tail: int = 100) -> Iterator
 
 
 def build_log_tail(build_id: str, settings: Settings, tail: int = 200) -> str:
-    """Concatenated logs of the fetch (clone+detect) and buildkit containers."""
+    """Concatenated logs of the fetch (clone), detect and buildkit containers.
+    Callers showing them redact the app's git credential (gitcred.redact)."""
     chunks = []
     for pod in _pods_for(settings.builds_namespace, f"app.orbital.io/build-id={build_id}"):
-        for container in ("fetch", "buildkit"):
+        for container in ("fetch", "detect", "buildkit"):
             try:
                 text = _read_log(pod.metadata.name, settings.builds_namespace, tail, container)
                 chunks.append(f"--- {container} ---\n{text}")

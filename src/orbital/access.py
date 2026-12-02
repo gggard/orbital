@@ -122,7 +122,9 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("GET", f"{API}/apps"): Rule(Access.AUTHENTICATED, "lists only apps you can see"),
     ("GET", f"{API}/tags"): Rule(Access.AUTHENTICATED, "tags of apps you can see"),
     ("POST", f"{API}/apps"): Rule(
-        Access.CREATOR, "non-admins must keep one of their groups in `owner_groups`"
+        Access.CREATOR,
+        "non-admins must keep one of their groups in `owner_groups`; "
+        "a `git_credential_id` must be one you may use",
     ),
     ("GET", f"{API}/apps/{{app_id}}"): Rule(Access.VISIBLE),
     ("POST", f"{API}/apps/{{app_id}}/wake"): Rule(
@@ -138,7 +140,8 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("PATCH", f"{API}/apps/{{app_id}}"): Rule(
         Access.MANAGED,
         "making an app public may be restricted to `publicSharingGroups`; "
-        "only admins may transfer ownership away from their groups",
+        "only admins may transfer ownership away from their groups; "
+        "a `git_credential_id` must be one you may use",
     ),
     ("DELETE", f"{API}/apps/{{app_id}}"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/deploy"): Rule(Access.MANAGED),
@@ -150,6 +153,21 @@ POLICY: dict[tuple[str, str], Rule] = {
     ),
     ("DELETE", f"{API}/apps/{{app_id}}/webhook-secret"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/scan"): Rule(Access.MANAGED),
+    # -- git credentials (private repositories) ------------------------------------
+    ("GET", f"{API}/git-credentials"): Rule(
+        Access.AUTHENTICATED,
+        "lists only credentials you can see (platform-wide, your groups', your apps'), "
+        "never their secret",
+    ),
+    ("POST", f"{API}/git-credentials"): Rule(
+        Access.CREATOR,
+        "group credentials must include one of your groups; platform-wide ones: admins only",
+    ),
+    ("DELETE", f"{API}/git-credentials/{{credential_id}}"): Rule(
+        Access.MANAGED,
+        "relative to the credential's `owner_groups` (an app's credential: its app's); "
+        "platform-wide ones: admins only; 409 while an app uses it",
+    ),
     # -- platform administration -------------------------------------------------------
     ("GET", f"{API}/admin/overview"): Rule(Access.ADMIN),
     ("GET", f"{API}/admin/activity"): Rule(Access.ADMIN),

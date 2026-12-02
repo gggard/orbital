@@ -119,6 +119,16 @@ describe("AppShell", () => {
     expect(screen.queryByLabelText("admin dashboard")).not.toBeInTheDocument();
   });
 
+  it("links every signed-in role to the git credentials page", () => {
+    mockUseMe.mockReturnValue({ data: me({ role: "viewer" }), error: undefined, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    expect(screen.getByLabelText("git credentials")).toHaveAttribute("href", "/credentials");
+  });
+
   it("hides the user menu entirely when auth is disabled", () => {
     mockUseMe.mockReturnValue({
       data: me({ auth_enabled: false }),

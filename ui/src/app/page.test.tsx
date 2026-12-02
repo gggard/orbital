@@ -49,6 +49,8 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     poll_enabled: false,
     poll_interval_seconds: null,
     last_polled_at: null,
+    git_credential_id: null,
+    git_credential_name: null,
     last_active_at: "",
     created_at: "",
     updated_at: "",

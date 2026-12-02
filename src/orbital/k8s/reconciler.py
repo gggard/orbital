@@ -9,11 +9,11 @@ import time
 from datetime import UTC, datetime
 from typing import cast
 
-from kubernetes.client import ApiException, V1Job, V1Service
+from kubernetes.client import ApiException, V1Job, V1ObjectMeta, V1Secret, V1Service
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 
-from .. import activity, db, telemetry
+from .. import activity, db, gitcred, telemetry
 from ..config import get_settings
 from ..db import session_scope
 from ..gitutil import GitError, resolve_branch_head
@@ -25,6 +25,7 @@ from ..models import (
     AppType,
     Build,
     BuildPhase,
+    GitCredentialScope,
     PendingAction,
     ScanResult,
     ScanStatus,
@@ -109,6 +110,13 @@ def _job_outcome(job) -> tuple[str, str | None]:
     if (job.status.failed or 0) >= 1:
         return "failed", "build job failed"
     return "running", None  # pragma: no mutate (callers act on "succeeded"/"failed" only)
+
+
+def _mounts_git_credential(job) -> bool:
+    """Whether a build Job's pod mounts a git credential Secret."""
+    template = getattr(getattr(job, "spec", None), "template", None)
+    volumes = getattr(getattr(template, "spec", None), "volumes", None)
+    return any(v.name == "git-credential" for v in volumes or [])
 
 
 class Reconciler:
@@ -262,7 +270,7 @@ class Reconciler:
             # str(e), not repr(e): ApiException overrides __str__ with the
             # HTTP status/reason/body but not __repr__, which would otherwise
             # collapse to a useless "ApiException()".
-            detail = str(e).strip() or repr(e)
+            detail = self._redact(app, str(e).strip() or repr(e))
             app.error = f"{_RECONCILER_ERROR_PREFIX} {type(e).__name__}: {detail}"
         else:
             if app.error and app.error.startswith(_RECONCILER_ERROR_PREFIX):
@@ -403,16 +411,76 @@ class Reconciler:
             self._maybe_poll_git(session, app)
             self._maybe_scan(session, app)
 
+    # -- git credentials (issue #356) -----------------------------------------
+
+    def _git_auth(self, app: App) -> gitcred.GitAuth | None:
+        """The app's git credential, decrypted, after checking (again: the
+        API did on attach) that its repository is on the credential's host."""
+        cred = app.git_credential
+        if cred is None:
+            return None
+        gitcred.check_repo(cred.kind, cred.host, app.repo_url)
+        auth = gitcred.auth_for(cred, self.settings)
+        cred.last_used_at = datetime.now(UTC)
+        return auth
+
+    def _resolve_head(self, app: App, auth: gitcred.GitAuth | None) -> str:
+        if auth is None:
+            return resolve_branch_head(app.repo_url, app.branch)
+        return resolve_branch_head(app.repo_url, app.branch, auth=auth)
+
+    def _redact(self, app: App, text: str) -> str:
+        """`text` (an error, a build log) without the app's git credential."""
+        return gitcred.redact_credential(app.git_credential, text, self.settings)
+
+    def _delete_git_secret(self, build_id: str) -> None:
+        _not_found_ok(
+            client.core().delete_namespaced_secret,
+            builder.git_secret_name(build_id),
+            self.settings.builds_namespace,
+        )
+
+    def _create_build_job(
+        self, app: App, build: Build, base_image: str, auth: gitcred.GitAuth | None
+    ) -> None:
+        """The build Job and, for a private repository, its credential
+        Secret: created first (so the pod doesn't wait for it), then owned
+        by the Job, so that it goes with the Job whatever happens."""
+        ns = self.settings.builds_namespace
+        job = builder.build_job(app, build, self.settings, base_image, auth)
+        body = cast(V1Job, job)  # pragma: no mutate (cast is typing only)
+        if auth is None:
+            client.batch().create_namespaced_job(ns, body)
+            return
+        secret = builder.git_credential_secret(app, build, auth, self.settings)
+        secret_body = cast(V1Secret, secret)  # pragma: no mutate (cast is typing only)
+        client.core().create_namespaced_secret(ns, secret_body)
+        try:
+            created = client.batch().create_namespaced_job(ns, body)
+        except Exception:
+            self._delete_git_secret(build.id)
+            raise
+        # the API returns the Job it created, metadata included; the uid is
+        # None only from the tests' in-memory cluster (no owner then)
+        uid = cast(V1ObjectMeta, created.metadata).uid  # pragma: no mutate (cast is typing only)
+        if uid:
+            owner = {"apiVersion": "batch/v1", "kind": "Job", "name": job["metadata"]["name"],
+                     "uid": uid, "blockOwnerDeletion": False}  # fmt: skip
+            client.core().patch_namespaced_secret(
+                secret["metadata"]["name"], ns, {"metadata": {"ownerReferences": [owner]}}
+            )
+
     # -- build -------------------------------------------------------------
 
     def _start_build(self, session, app: App):
         try:
-            sha = resolve_branch_head(app.repo_url, app.branch)
-        except GitError as e:
+            auth = self._git_auth(app)
+            sha = self._resolve_head(app, auth)
+        except (GitError, gitcred.CredentialError) as e:
             app.state = AppState.build_failed
             app.pending_action = PendingAction.none
-            app.error = str(e)
-            log.warning("commit resolution failed for %s: %s", app.slug, e)
+            app.error = self._redact(app, str(e))
+            log.warning("commit resolution failed for %s: %s", app.slug, app.error)
             activity.record(
                 session, app.slug, _BUILD_FAILED_EVENT, "error", app.requested_by or "reconciler"
             )
@@ -444,9 +512,7 @@ class Reconciler:
         # by tag until the build reports what it pushed (_succeed_build)
         build.image = self.settings.app_image(app.id, build.id, pull=True)
 
-        job = builder.build_job(app, build, self.settings, base_image)
-        body = cast(V1Job, job)  # pragma: no mutate (cast is typing only)
-        client.batch().create_namespaced_job(self.settings.builds_namespace, body)
+        self._create_build_job(app, build, base_image, auth)
 
         app.state = AppState.building
         app.pending_action = PendingAction.none
@@ -478,6 +544,10 @@ class Reconciler:
             return
 
         outcome, message = _job_outcome(job)
+        if outcome != "running" and _mounts_git_credential(job):
+            # the clone is long done: the credential needn't wait for the
+            # Job's TTL (build_ttl_seconds keeps it for its logs)
+            self._delete_git_secret(build.id)
         if outcome == "succeeded":
             self._succeed_build(build, app)
             return
@@ -494,6 +564,8 @@ class Reconciler:
         elapsed = (datetime.now(UTC) - ensure_aware(build.created_at)).total_seconds()
         timeout = self.settings.build_timeout_seconds + _BUILD_TIMEOUT_GRACE_SECONDS
         if elapsed > timeout:
+            if _mounts_git_credential(job):
+                self._delete_git_secret(build.id)
             self._fail_build(
                 session,
                 build,
@@ -527,10 +599,10 @@ class Reconciler:
     def _fail_build(self, session, build: Build, app: App, message: str, log_tail: str = ""):
         build.phase = BuildPhase.failed
         build.finished_at = datetime.now(UTC)
-        build.error = f"{message}\n{log_tail}".strip()
+        build.error = self._redact(app, f"{message}\n{log_tail}".strip())
         telemetry.observe_build(build, app.app_type)
         app.state = AppState.build_failed
-        app.error = message
+        app.error = self._redact(app, message)
         activity.record(
             session, app.slug, _BUILD_FAILED_EVENT, "error", app.requested_by or "reconciler"
         )
@@ -715,9 +787,11 @@ class Reconciler:
             return
         app.last_polled_at = now
         try:
-            head = resolve_branch_head(app.repo_url, app.branch)
-        except GitError:
-            log.warning("git poll failed for app %s (%s)", app.slug, app.id)
+            head = self._resolve_head(app, self._git_auth(app))
+        except (GitError, gitcred.CredentialError) as e:
+            log.warning(
+                "git poll failed for app %s (%s): %s", app.slug, app.id, self._redact(app, str(e))
+            )
             return
         # (get(Build, None) is None too: the condition only saves a query)
         build_id = app.current_build_id
@@ -938,6 +1012,19 @@ class Reconciler:
         _not_found_ok(
             client.core().delete_namespaced_secret, resources.secret_name(app), s.apps_namespace
         )
+        # build Jobs own their credential Secrets, but don't wait for the
+        # garbage collector to remove them
+        for secret in (
+            client.core()
+            .list_namespaced_secret(
+                s.builds_namespace, label_selector=f"app.orbital.io/app-id={app.id}"
+            )
+            .items
+        ):
+            if secret.metadata is not None:
+                _not_found_ok(
+                    client.core().delete_namespaced_secret, secret.metadata.name, s.builds_namespace
+                )
         for jobs_namespace in (s.builds_namespace, s.scans_namespace):
             jobs = client.batch().list_namespaced_job(
                 jobs_namespace,
@@ -962,7 +1049,13 @@ class Reconciler:
         for scan in app.scan_results:
             session.delete(scan)
         session.flush()
+        cred = app.git_credential
         session.delete(app)
+        # an app's own git credential (scope "app") goes with it
+        if cred is not None and cred.scope == GitCredentialScope.app:
+            session.flush()
+            if not session.scalar(select(App.id).where(App.git_credential_id == cred.id)):
+                session.delete(cred)
 
 
 _reconciler: Reconciler | None = None

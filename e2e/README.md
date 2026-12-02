@@ -54,6 +54,20 @@ configurable: see the docstring of `test_cli_cluster.py`. On minikube, the
 first build of each Python version also waits for the chart's base-image
 jobs.
 
+### Private repositories
+
+`test_cluster_private_repo.py` (issue #356) runs a git server inside the
+cluster (namespace `orbital-e2e-git`, SSH with deploy keys generated in its
+pod) and deploys a static site from it: refused without a credential (exit
+8) and with a key the server doesn't know (exit 6, at the access test), then
+built and served with the right one. It checks that the build log names the
+key without showing it, that the build's credential Secret was mounted into
+the `fetch` init container only and is deleted once the build ends, and that
+a credential in use can't be deleted. Like the failure injection below, it
+needs `kubectl` (`ORBITAL_E2E_FAULTS=1`), and a cluster where the control
+plane and build pods may reach the git server's Service (CI's minikube
+doesn't enforce NetworkPolicy).
+
 ### Failure injection
 
 `test_cluster_failures.py` (issue #304) breaks things while

@@ -24,6 +24,12 @@ def make_app(slug="demo") -> App:
     )
 
 
+def _core(*secrets: Mock) -> Mock:
+    core = Mock()
+    core.list_namespaced_secret.return_value = Mock(items=list(secrets))
+    return core
+
+
 @pytest.fixture
 def reconciler(monkeypatch, tmp_path):
     monkeypatch.setenv("ORBITAL_DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
@@ -43,6 +49,7 @@ def test_delete_app_cleans_up_cluster_resources_and_metrics(reconciler):
     fake_networking = Mock()
     fake_apps_v1 = Mock()
     fake_core = Mock()
+    fake_core.list_namespaced_secret.return_value = Mock(items=[])  # build credential Secrets
     fake_batch = Mock()
     fake_batch.list_namespaced_job.return_value = Mock(items=[])
     session = Mock()
@@ -89,7 +96,7 @@ def test_delete_app_deletes_matching_jobs(reconciler):
     with (
         patch("orbital.k8s.reconciler.client.networking", return_value=Mock()),
         patch("orbital.k8s.reconciler.client.apps_v1", return_value=Mock()),
-        patch("orbital.k8s.reconciler.client.core", return_value=Mock()),
+        patch("orbital.k8s.reconciler.client.core", return_value=_core()),
         patch("orbital.k8s.reconciler.client.batch", return_value=fake_batch),
     ):
         reconciler._delete_app(session, app)
@@ -98,6 +105,31 @@ def test_delete_app_deletes_matching_jobs(reconciler):
     fake_batch.delete_namespaced_job.assert_any_call(
         "build-job-1", reconciler.settings.builds_namespace, propagation_policy="Background"
     )
+
+
+def test_delete_app_deletes_its_build_credential_secrets(reconciler):
+    """Build Jobs own their git credential Secrets, but deleting an app
+    doesn't wait for the garbage collector to remove them (issue #356)."""
+    app = make_app()
+    secret = Mock()
+    secret.metadata.name = "build-b1-git"
+    core = _core(Mock(metadata=None), secret)
+    fake_batch = Mock()
+    fake_batch.list_namespaced_job.return_value = Mock(items=[])
+
+    with (
+        patch("orbital.k8s.reconciler.client.networking", return_value=Mock()),
+        patch("orbital.k8s.reconciler.client.apps_v1", return_value=Mock()),
+        patch("orbital.k8s.reconciler.client.core", return_value=core),
+        patch("orbital.k8s.reconciler.client.batch", return_value=fake_batch),
+    ):
+        reconciler._delete_app(Mock(), app)
+
+    builds = reconciler.settings.builds_namespace
+    core.list_namespaced_secret.assert_called_once_with(
+        builds, label_selector=f"app.orbital.io/app-id={app.id}"
+    )
+    core.delete_namespaced_secret.assert_any_call("build-b1-git", builds)
 
 
 def test_delete_app_skips_jobs_without_metadata(reconciler):
@@ -111,7 +143,7 @@ def test_delete_app_skips_jobs_without_metadata(reconciler):
     with (
         patch("orbital.k8s.reconciler.client.networking", return_value=Mock()),
         patch("orbital.k8s.reconciler.client.apps_v1", return_value=Mock()),
-        patch("orbital.k8s.reconciler.client.core", return_value=Mock()),
+        patch("orbital.k8s.reconciler.client.core", return_value=_core()),
         patch("orbital.k8s.reconciler.client.batch", return_value=fake_batch),
     ):
         reconciler._delete_app(Mock(), app)

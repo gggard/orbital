@@ -9,10 +9,20 @@ import typer
 from .. import manifest
 from .. import wait as waiting
 from ..output import emit, emit_json, info
-from ..resolve import find_app
+from ..resolve import find_app, resolve_credential
 from ..state import get_state
 from .apps import show_app
 from .common import timeout_option
+
+
+def api_body(client, fields: dict) -> dict:
+    """Manifest fields as the API takes them: `git_credential` (a name) as
+    `git_credential_id`."""
+    body = {k: v for k, v in fields.items() if k != "git_credential"}
+    if "git_credential" in fields:
+        name = fields["git_credential"]
+        body["git_credential_id"] = resolve_credential(client, name)["id"] if name else None
+    return body
 
 
 def apply(
@@ -50,7 +60,7 @@ def apply(
         info(plan.describe())
 
     if plan.action == "create":
-        result = s.client.post("/apps", json=spec)
+        result = s.client.post("/apps", json=api_body(s.client, spec))
         before = {**result, "current_build_id": None}
     else:
         assert app is not None
@@ -58,7 +68,7 @@ def apply(
         result = app
         if plan.action == "update":
             payload = {k: c["to"] for k, c in plan.changes.items()}
-            result = s.client.patch(f"/apps/{app['id']}", json=payload)
+            result = s.client.patch(f"/apps/{app['id']}", json=api_body(s.client, payload))
         if plan.redeploy and not plan.rebuild_by_patch:
             s.client.post(f"/apps/{app['id']}/deploy")
 

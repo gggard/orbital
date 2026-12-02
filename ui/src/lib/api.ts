@@ -10,6 +10,8 @@ import type {
   AppOut,
   AppUpdate,
   BuildOut,
+  GitCredentialCreate,
+  GitCredentialOut,
   GroupsOut,
   Me,
   MetricsOut,
@@ -189,6 +191,12 @@ export const useSecrets = (id: string) =>
     revalidateOnFocus: false,
   });
 
+// git credentials for private repositories, as listed (never their secret)
+export const useGitCredentials = (enabled = true) =>
+  useSWR<GitCredentialOut[]>(enabled ? "/api/v1/git-credentials" : null, jsonFetcher, {
+    revalidateOnFocus: false,
+  });
+
 export const useTokens = () =>
   useSWR<TokenOut[]>("/api/v1/me/tokens", jsonFetcher, { revalidateOnFocus: false });
 
@@ -232,3 +240,9 @@ export const createToken = (body: TokenCreate) =>
   api<TokenCreated>("/api/v1/me/tokens", { method: "POST", body: JSON.stringify(body) });
 
 export const revokeToken = (id: string) => api(`/api/v1/me/tokens/${id}`, { method: "DELETE" });
+
+export const createGitCredential = (body: GitCredentialCreate) =>
+  api<GitCredentialOut>("/api/v1/git-credentials", { method: "POST", body: JSON.stringify(body) });
+
+export const deleteGitCredential = (id: string) =>
+  api(`/api/v1/git-credentials/${id}`, { method: "DELETE" });

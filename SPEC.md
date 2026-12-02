@@ -318,6 +318,7 @@ All endpoints under `/api/v1`, authenticated by dashboard session or personal AP
 | `GET /apps/{id}/metrics` | CPU/memory usage series vs. limits (FR-5.6; needs metrics-server) |
 | `GET /apps/{id}/builds` / `GET /builds/{id}/logs` | Build history / build logs |
 | `GET /apps/{id}/secrets` / `PUT /apps/{id}/secrets` | Read / replace secrets TOML |
+| `GET /git-credentials` / `POST /git-credentials` / `DELETE /git-credentials/{id}` | List (never the secret) / create / delete credentials for private repositories (§8); apps reference one by `git_credential_id` |
 | `GET /apps/{id}/viewers` / `PUT /apps/{id}/viewers` | Manage private-app allowlist |
 | `GET /apps/{id}/analytics` | View counts, unique viewers, last visited |
 | `POST /webhooks/apps/{id}/{token}` | Git push webhook (unauthenticated; token in path + optional HMAC) |
@@ -336,7 +337,8 @@ App code is **untrusted**. Controls, in the app runtime:
 - **NetworkPolicy**: app pods — default deny; egress allowed to the internet (apps legitimately call external APIs) but **denied** to cluster-internal CIDRs (control plane, DB, registry, kubelet, cloud metadata endpoints e.g. `169.254.169.254`); ingress only from the ingress controller / auth proxy.
 - **Quotas**: per-pod CPU/memory limits (tier), `emptyDir` size limits, `ResourceQuota` + `LimitRange` on the apps namespace, PID limits.
 - **Optional stronger sandboxing**: the spec recommends noting gVisor (`RuntimeClass: gvisor`) or Kata Containers as an admin opt-in for hostile-tenant scenarios; not required for v1 trusted-organization use.
-- **Secrets**: app secrets are only mounted into that app's pods; API access restricted to owners/admins; audit log on read-of-value and write. Git credentials for private repos are stored as Kubernetes Secrets, mounted only into build jobs.
+- **Secrets**: app secrets are only mounted into that app's pods; API access restricted to owners/admins; audit log on read-of-value and write.
+- **Git credentials** for private repos (an HTTPS token or an SSH deploy key; scoped to one app, to an owner group, or platform-wide by admins): encrypted at rest like app secrets and write-only through the API. A build gets its app's credential in a build-scoped Kubernetes Secret mounted only into the clone step (never BuildKit or the app's pods), deleted when the build ends; the control plane's own `git ls-remote` (access test on attach, commit lookup, polling) gets it through files read by `GIT_ASKPASS` / `GIT_SSH_COMMAND`, never in the URL or a command line. A credential is only sent to its own host (tokens over HTTPS only; SSH host keys pinned by the credential's `known_hosts`), and is redacted from build logs and app errors.
 - **Build isolation**: rootless BuildKit, no shared daemon, per-build ephemeral workspace, egress restricted (§5.2). A static app's `build_command` runs as an ordinary shell command inside this same isolated build job — the same trust boundary as `uv pip install`/dependency resolution for `streamlit` apps, not a new privilege crossing.
 - **Platform**: XSRF on for apps (locked config), CSRF protection on the dashboard, webhook endpoints validated by per-app token and optional provider HMAC signature.
 

@@ -101,6 +101,26 @@ def test_verify_checks_migration_and_secrets(live, tmp_path):
     assert not keyless.ok and "no encryption key" in keyless.problems[0]
 
 
+def test_verify_checks_git_credentials_decrypt(live, tmp_path):
+    """Git credentials (issue #356) are encrypted with the same key."""
+    from orbital import db
+    from orbital.models import GitCredential, GitCredentialKind, GitCredentialScope
+
+    with db.session_scope(write=True) as s:
+        s.add(GitCredential(name="gh", kind=GitCredentialKind.https_token, host="github.com",
+                            scope=GitCredentialScope.app, created_by="a",
+                            secret=Fernet(KEY).encrypt(b"ghp_token").decode()))  # fmt: skip
+    out = tmp_path / "b.db"
+    backup.create(live, out)
+    report = backup.verify(out, key=KEY)
+    assert report.ok and report.secrets_checked == 2 and report.rows["git_credentials"] == 1
+
+    wrong = backup.verify(out, key=Fernet.generate_key().decode())
+    assert "git credential gh does not decrypt with this key" in wrong.problems
+    keyless = backup.verify(out, key=None)
+    assert "1 git credential(s) are stored" in keyless.problems[0]
+
+
 def test_verify_rejects_what_is_not_an_orbital_database(tmp_path):
     junk = tmp_path / "junk.db"
     junk.write_bytes(b"not a database at all" * 100)

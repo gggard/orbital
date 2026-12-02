@@ -79,6 +79,13 @@ And by habit:
   behind a reconciler step (docs/DEVELOPMENT.md, "Concurrency tests").
 - **Deleting rows:** SQLite doesn't enforce foreign keys, but PostgreSQL
   does. Test delete paths on PostgreSQL too.
+- **Git credentials never reach a URL, a command line or a log**
+  (`gitcred.py`, issue #356): git gets them from files, through
+  `GIT_ASKPASS` / `GIT_SSH_COMMAND`; anything that stores or shows git
+  output (errors, build logs) goes through `gitcred.redact`; a build's
+  credential Secret is mounted into the `fetch` init container only (the
+  build pod has `fetch`, then `detect`, then BuildKit). Check a credential's
+  host (`gitcred.check_repo`) before every use.
 - **PR labels:** give every PR exactly one of `bug`, `enhancement` or
   `documentation`, which sort it in the release notes (`.github/release.yml`).
   `e2e` is separate: it opts the PR into the cluster tests.
