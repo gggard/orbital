@@ -154,7 +154,17 @@ def ignore_reason(
     return None
 
 
-@router.post("/webhooks/apps/{app_id}/{token}", status_code=202)
+@router.post(
+    "/webhooks/apps/{app_id}/{token}",
+    status_code=202,
+    responses={
+        401: {"description": "the app has a webhook secret and the delivery isn't signed with it"},
+        404: {"description": "unknown app, or wrong token"},
+        413: {"description": "payload larger than 5 MiB"},
+        429: {"description": "the app's webhook rate limit"},
+        503: {"description": "the app's webhook secret doesn't decrypt with the platform's key"},
+    },
+)
 def git_push_webhook(
     app_id: str,
     token: str,
@@ -190,8 +200,9 @@ def git_push_webhook(
     payload = parse_payload(body, request.headers.get("content-type", ""))
     reason = ignore_reason(app, request.headers, payload, build.commit_sha if build else None)
     if reason:
-        # reason quotes request values only through quoted()
-        log.info("webhook for app %s ignored: %s", app.slug, reason)
+        # the reason quotes request values: it goes back to the sender (git
+        # hosts show it in the webhook's delivery log), not into ours
+        log.info("webhook for app %s ignored", app.slug)
         return {"status": f"ignored ({reason})"}
 
     # during a build, the reconciler starts the next one when this one ends:

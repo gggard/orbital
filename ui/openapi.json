@@ -1590,6 +1590,21 @@
               }
             }
           },
+          "401": {
+            "description": "the app has a webhook secret and the delivery isn't signed with it"
+          },
+          "404": {
+            "description": "unknown app, or wrong token"
+          },
+          "413": {
+            "description": "payload larger than 5 MiB"
+          },
+          "429": {
+            "description": "the app's webhook rate limit"
+          },
+          "503": {
+            "description": "the app's webhook secret doesn't decrypt with the platform's key"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
