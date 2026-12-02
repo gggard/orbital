@@ -36,6 +36,10 @@ from .inspect import build_log_tail, scan_log
 
 log = logging.getLogger(__name__)
 
+# the order a pass steps through the apps: no app's outcome depends on it, but
+# a fixed one keeps runs reproducible (tests/test_reconciler_model.py replays)
+_STEP_ORDER = (App.created_at, App.id)
+
 # Grace period on top of build_timeout_seconds before the reconciler's own
 # stuck-build fallback kicks in - gives the Job's activeDeadlineSeconds (set
 # to build_timeout_seconds, see builder.build_job) a chance to surface its
@@ -111,7 +115,7 @@ class Reconciler:
     def __init__(self):
         self.settings = get_settings()
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._thread: threading.Thread | None = None  # pragma: no mutate ("" is as falsy)
         # (any time long past: the first pass samples and sweeps)
         self._last_sample = 0.0  # pragma: no mutate
         self._last_gc = 0.0  # pragma: no mutate
@@ -216,10 +220,7 @@ class Reconciler:
         a delete committed mid-tick was overwritten (PostgreSQL) or failed the
         tick with `database is locked` (SQLite) - tests/test_concurrency.py."""
         with session_scope() as session:
-            # (the id only orders apps created in the same instant)
-            app_ids = session.scalars(
-                select(App.id).order_by(App.created_at, App.id)
-            ).all()  # pragma: no mutate
+            app_ids = session.scalars(select(App.id).order_by(*_STEP_ORDER)).all()
         apps: list[App] = []
         for app_id in app_ids:
             with session_scope(write=True) as session:

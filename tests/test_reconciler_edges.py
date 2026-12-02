@@ -231,7 +231,8 @@ def _events(db) -> list[tuple[str, str, str]]:
         return [(e.text, e.level, e.actor) for e in s.scalars(select(Event)).all()]
 
 
-def test_a_build_that_cant_resolve_its_commit_fails_and_says_why(env, monkeypatch):
+@pytest.mark.parametrize("requester", ["dana@example.com", None])
+def test_a_build_that_cant_resolve_its_commit_fails_and_says_why(env, monkeypatch, requester):
     from orbital.models import App
 
     db, cluster, rec, reconciler = env
@@ -241,17 +242,18 @@ def test_a_build_that_cant_resolve_its_commit_fails_and_says_why(env, monkeypatc
         raise GitError("could not read from remote repository")
 
     monkeypatch.setattr(rec, "resolve_branch_head", unreachable)
-    app_id = _app(db, requested_by="dana@example.com")
+    app_id = _app(db, requested_by=requester)
     _step(db, reconciler, app_id, "_start_build")
     with db.session_scope() as s:
         app = s.get(App, app_id)
         assert (app.state.value, app.pending_action.value, app.error, app.requested_by) == (
             "build_failed", "none", "could not read from remote repository", None)  # fmt: skip
-    assert _events(db) == [("build failed", "error", "dana@example.com")]
+    assert _events(db) == [("build failed", "error", requester or "reconciler")]
     assert cluster.jobs(BUILDS) == []
 
 
-def test_a_build_without_its_base_image_fails_and_says_why(env, monkeypatch):
+@pytest.mark.parametrize("requester", ["dana@example.com", None])
+def test_a_build_without_its_base_image_fails_and_says_why(env, monkeypatch, requester):
     from orbital.k8s import digests
     from orbital.models import App
 
@@ -261,15 +263,16 @@ def test_a_build_without_its_base_image_fails_and_says_why(env, monkeypatch):
         raise digests.BaseImageNotReady("base image python-3.12 is still building")
 
     monkeypatch.setattr(rec.digests, "base_image", not_ready)
-    app_id = _app(db)
+    app_id = _app(db, requested_by=requester)
     _step(db, reconciler, app_id, "_start_build")
     with db.session_scope() as s:
         app = s.get(App, app_id)
-        assert (app.state.value, app.error) == (
+        assert (app.state.value, app.error, app.requested_by) == (
             "build_failed",
             "base image python-3.12 is still building",
+            None,
         )
-    assert _events(db) == [("build failed", "error", "reconciler")]
+    assert _events(db) == [("build failed", "error", requester or "reconciler")]
 
 
 @pytest.mark.parametrize(
@@ -803,3 +806,113 @@ def test_maybe_scan_prunes_the_apps_old_scans(env, monkeypatch):
     app_id = _app(db)
     _step(db, reconciler, app_id, "_maybe_scan")
     assert pruned == [app_id]
+
+
+@pytest.mark.parametrize("requester", ["dana@example.com", None])
+def test_a_build_whose_record_is_missing_fails_and_says_so(env, requester):
+    from orbital.models import App, AppState
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db, state=AppState.building, current_build_id="b0000000gone",
+                  requested_by=requester)  # fmt: skip
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        app = s.get(App, app_id)
+        assert (app.state.value, app.error, app.requested_by) == (
+            "build_failed", "build record missing", None)  # fmt: skip
+    assert _events(db) == [("build failed", "error", requester or "reconciler")]
+
+
+def test_another_true_condition_isnt_a_failure(env):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_start_build")
+    _job_status(
+        cluster, BUILDS, "build-", {"conditions": [{"type": "Suspended", "status": "True"}]}
+    )
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        assert s.get(App, app_id).state.value == "building"
+
+
+def test_a_routing_check_leaves_an_app_already_under_its_path(env, monkeypatch):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    monkeypatch.setattr(reconciler.settings, "routing_mode", "path")
+    app_id, _ = _deployed(db, cluster, reconciler)  # deployed in path mode
+    _apply(db, reconciler, app_id, "_ensure_base_path")
+    with db.session_scope() as s:
+        assert s.get(App, app_id).state.value == "running"
+    assert app_id not in reconciler._rollouts
+
+
+def _frozen(monkeypatch, rec, now):
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(rec, "datetime", _Clock)
+
+
+def test_git_polls_once_its_interval_has_passed(env, monkeypatch):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    polls = []
+    monkeypatch.setattr(rec, "resolve_branch_head", lambda url, branch: polls.append(1) or "a" * 40)
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    interval = get_settings().git_poll_default_interval_seconds
+    app_id = _app(db, poll_enabled=True, last_polled_at=now - timedelta(seconds=interval - 1))
+    _frozen(monkeypatch, rec, now)
+    _step(db, reconciler, app_id, "_maybe_poll_git")
+    assert polls == []  # a second early
+    with db.session_scope(write=True) as s:
+        s.get(App, app_id).last_polled_at = now - timedelta(seconds=interval)
+    _step(db, reconciler, app_id, "_maybe_poll_git")
+    assert polls == [1]  # exactly on time
+
+
+def test_a_scan_is_due_exactly_after_its_interval(env, monkeypatch):
+    from orbital.models import App, ScanResult, ScanStatus
+
+    db, cluster, rec, reconciler = env
+    now = datetime(2026, 12, 1, tzinfo=UTC)
+    app_id = _app(db)
+    with db.session_scope(write=True) as s:
+        finished = now - timedelta(seconds=get_settings().scan_interval_seconds)
+        done = ScanResult(app_id=app_id, image="registry/apps/x@sha256:00",
+                          status=ScanStatus.succeeded, finished_at=finished)  # fmt: skip
+        s.add(done)
+        s.flush()
+        s.get(App, app_id).last_scan_id = done_id = done.id
+    _frozen(monkeypatch, rec, now)
+    _step(db, reconciler, app_id, "_maybe_scan")
+    assert _scan(db, app_id).id != done_id
+
+
+def test_an_app_deleted_mid_pass_doesnt_stop_the_others(env, monkeypatch):
+    db, cluster, rec, reconciler = env
+    first, second = _app(db, slug="first"), _app(db, slug="second")
+    stepped, real_scope = [], rec.session_scope
+    from contextlib import contextmanager
+
+    @contextmanager
+    def scope(write=False):
+        with real_scope(write=write) as session:
+            if write:
+                real_get = session.get
+                session.get = lambda model, ident, **kw: (
+                    None if ident == first else real_get(model, ident, **kw))  # fmt: skip
+            yield session
+
+    monkeypatch.setattr(rec, "session_scope", scope)
+    monkeypatch.setattr(reconciler, "step", lambda session, app: stepped.append(app.id))
+    monkeypatch.setattr(reconciler, "_sample_metrics", lambda apps: None)
+    monkeypatch.setattr(reconciler, "_gc_orphaned_resources", lambda apps: None)
+    monkeypatch.setattr(reconciler._netpol_probe, "tick", lambda: None)
+    reconciler.tick()
+    assert stepped == [second]

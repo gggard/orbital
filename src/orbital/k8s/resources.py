@@ -75,7 +75,8 @@ def registry_pull_secret(settings: Settings) -> dict:
     pull-only registry credential (orbital.registry_auth), for the registry
     as the nodes reach it (registry_pull_prefix)."""
     user, password = registry_auth.puller_credential(settings.registry_auth_key)
-    host = settings.registry_pull_prefix.split("/", 1)[0]
+    # (the part before the first '/': any split limit gives it)
+    host = settings.registry_pull_prefix.split("/", 1)[0]  # pragma: no mutate
     config = {"auths": {host: {"auth": registry_auth.basic_auth(user, password)}}}
     return {
         "apiVersion": "v1",
