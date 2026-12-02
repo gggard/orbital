@@ -92,6 +92,12 @@ spec:
     - to:
         {{- toYaml . | nindent 8 }}
     {{- end }}
+    {{- with .Values.networkPolicy.builds.egress }}
+    # operator-configured peers, e.g. an in-cluster apt proxy (docs/ADMIN.md,
+    # "System packages")
+    - to:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -1,8 +1,9 @@
 import logging
+import re
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import model_validator
+from pydantic import ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -11,6 +12,16 @@ log = logging.getLogger(__name__)
 # Named so the default and the startup check below can't drift apart.
 INSECURE_DEFAULT_SESSION_SECRET = "dev-session-secret-change-me"
 MIN_SESSION_SECRET_LENGTH = 32
+
+# A Debian package name (Debian Policy §5.6.1): lower-case letters, digits,
+# '+', '-' and '.', at least two characters, starting with a letter or digit.
+# The build's detect.sh applies the same rule to packages.txt (issue #362).
+DEBIAN_PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+# An apt proxy or mirror URL: http(s), a host name or IPv4 address, an
+# optional port and path. No credentials, query or fragment: the URL is
+# written into the generated Dockerfile, which build logs show, and only
+# these characters are safe there and in a shell.
+APT_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?")
 
 
 class Settings(BaseSettings):
@@ -134,6 +145,16 @@ class Settings(BaseSettings):
     git_image: str = "alpine/git:latest"
     build_ttl_seconds: int = 3600
     build_timeout_seconds: int = 900
+    # System packages (issue #362): the Debian packages a Streamlit app may
+    # install with a packages.txt, from the base image's Debian release.
+    # Empty (the default): packages.txt is ignored with a warning, as before.
+    # A packages.txt that lists anything else fails the build.
+    system_packages_allowed: list[str] = []
+    # For build pods without internet egress: a proxy for apt's HTTP(S)
+    # requests, and/or a mirror that replaces http://deb.debian.org in the
+    # base image's apt sources (it must serve /debian and /debian-security).
+    apt_proxy: str = ""
+    apt_mirror: str = ""
 
     # Vulnerability scanning: periodic Trivy image scans of deployed apps.
     scan_enabled: bool = True
@@ -236,6 +257,31 @@ class Settings(BaseSettings):
     def internal_base_url(self) -> str:
         """Control plane URL as reachable from the ingress controller."""
         return f"http://{self.control_plane_service_host}:{self.control_plane_service_port}"
+
+    @field_validator("system_packages_allowed")
+    @classmethod
+    def _validate_system_packages(cls, names: list[str]) -> list[str]:
+        """Debian package names only: they reach the build's Dockerfile and
+        apt-get's command line. Duplicates are dropped."""
+        bad = [n for n in names if not DEBIAN_PACKAGE_RE.fullmatch(n)]
+        if bad:
+            raise ValueError(
+                f"ORBITAL_SYSTEM_PACKAGES_ALLOWED: {', '.join(map(repr, bad))} "
+                "is not a Debian package name (lower-case letters, digits, '+', '-' "
+                "and '.', at least two characters, starting with a letter or digit)"
+            )
+        return list(dict.fromkeys(names))
+
+    @field_validator("apt_proxy", "apt_mirror")
+    @classmethod
+    def _validate_apt_url(cls, url: str, info: ValidationInfo) -> str:
+        if url and not APT_URL_RE.fullmatch(url):
+            raise ValueError(
+                f"ORBITAL_{str(info.field_name).upper()} must be an http:// or https:// URL "
+                "(host, optional port and path; no credentials, query or fragment)"
+            )
+        # the mirror replaces "http://deb.debian.org", which has no slash after it
+        return url.rstrip("/")
 
     @model_validator(mode="after")
     def _validate_poll_and_hibernation_bounds(self) -> "Settings":

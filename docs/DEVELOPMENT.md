@@ -183,8 +183,10 @@ to admins only — an admin can share them via the same Ownership panel.
   (alpine/git init container `fetch`, with a private repository's git
   credential from a build-scoped Secret, `gitcred.py`), detects the
   dependency file in Community-Cloud order (`uv.lock` → `requirements.txt` →
-  `pyproject.toml`, `packages.txt` rejected with a warning) and generates a
-  Dockerfile on a shared base image (init container `detect`), and
+  `pyproject.toml`), checks `packages.txt` against the admin's allowlist of
+  Debian packages (`builds.systemPackages.allowed`; ignored with a warning
+  when it's empty) and generates a Dockerfile on a shared base image (init
+  container `detect`), and
   builds/pushes with rootless BuildKit to the in-cluster registry (minikube
   `registry` addon: push via cluster DNS, nodes pull via `localhost:5000`).
 - **Runtime**: per app one Deployment (hardened: non-root, read-only rootfs,

@@ -303,6 +303,81 @@ Python base images. Its bundled `nginx.conf` listens on `ORBITAL_APP_PORT`
 (default `8501`) — if you change that setting, rebuild the static base image
 to match, or static apps will fail their readiness probe.
 
+### System packages
+
+Many Python packages need a system library or tool (graphviz, poppler-utils
+for pdf2image, tesseract-ocr, libgl1 for OpenCV, fonts, ffmpeg). Apps list
+the Debian packages they need in a `packages.txt`, as on Streamlit Community
+Cloud ([USER.md](USER.md#system-packages)), and you decide which ones they
+may install (issue #362):
+
+```yaml
+builds:
+  systemPackages:
+    allowed: [graphviz, poppler-utils, tesseract-ocr, libgl1, fonts-dejavu-core]
+```
+
+(`ORBITAL_SYSTEM_PACKAGES_ALLOWED`, a JSON list.) Empty, the default, keeps
+the base images as the only system packages: `packages.txt` is ignored with
+a warning. Otherwise a build whose `packages.txt` lists only allowed packages
+installs them; one that lists anything else fails, naming the packages that
+aren't allowed and listing those that are, so the app's developer can drop
+them or ask you. Names only, checked against Debian's syntax by the chart,
+the control plane at startup, and the build for each `packages.txt`, before
+they reach the generated Dockerfile.
+
+How they're installed: `apt-get install --no-install-recommends`, from the
+base image's own Debian release and apt sources (bookworm for the default
+base images), in a build stage of its own ahead of the app's Python
+dependencies. apt's package lists and downloads stay in BuildKit cache
+mounts, outside the image. The app image still runs as uid 1000 on a
+read-only root filesystem, and the vulnerability scan covers the installed
+packages, so what you allow shows up in the apps' vulnerability reports.
+
+Choosing what to allow:
+
+- Each package's install scripts run as root inside the build (the same
+  sandbox as `uv pip install` of the app's dependencies), and its files end
+  up in the app's image: allow packages from Debian's own archive that you'd
+  install on a server yourself. App pods can't gain privileges from them
+  (no privilege escalation, so setuid binaries don't help).
+- Recommended packages are left out: allow the ones apps actually need too
+  (e.g. a font package next to `graphviz`).
+- A name must exist in every base image's release. If you add a base image
+  on another Debian release, check the allowlist against it.
+- An allowlist is a list of names: it allows those packages whatever they
+  depend on. Allowing a metapackage allows its dependencies.
+
+**Network.** Builds reach Debian's mirrors (`deb.debian.org`) over the
+internet, which the builds NetworkPolicy allows. Without that egress, point
+apt at a proxy or a mirror:
+
+```yaml
+builds:
+  systemPackages:
+    # apt's HTTP and HTTPS requests go through this proxy (e.g. apt-cacher-ng, squid)
+    aptProxy: http://apt-cacher-ng.infra.svc.cluster.local:3142
+    # replaces http://deb.debian.org in the base image's apt sources: it must serve
+    # /debian and /debian-security below it, as deb.debian.org does (e.g. an
+    # Artifactory or Nexus remote of the whole host)
+    aptMirror: https://artifactory.example.com/artifactory/deb.debian.org
+networkPolicy:
+  builds:
+    # the builds' internet rule excludes privateCidrs: allow an in-cluster proxy
+    egress:
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: infra}
+        podSelector:
+          matchLabels: {app: apt-cacher-ng}
+```
+
+(`ORBITAL_APT_PROXY`, `ORBITAL_APT_MIRROR`.) Both are plain `http://` or
+`https://` URLs, without credentials, a query or a fragment: they are written
+into the generated Dockerfile, which every build log shows. A proxy or
+mirror that needs credentials isn't supported; restrict it by network
+instead. `networkPolicy.builds.egress` takes NetworkPolicy peers
+(`ipBlock`, `namespaceSelector`, `podSelector`) for build pods only.
+
 ### Routing modes
 
 Apps are routed by **subdomain** (`<slug>.<apps-domain>`, needs wildcard DNS)
@@ -784,7 +859,9 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
 | Symptom | Likely cause / fix |
 |---|---|
 | App stuck `building` | `kubectl -n streamlit-builds logs job/build-<id>` (containers `fetch`, `detect`, `buildkit`); commonest causes: bad main-file path, unresolvable dependencies, registry unreachable, a private repository without (or with a revoked) git credential |
-| `build_failed`: "not supported" | repo uses `Pipfile`/conda only, or `packages.txt` expectations — Python deps only (see [USER.md](USER.md)) |
+| `build_failed`: "not supported" | repo uses `Pipfile`/conda only — Python deps from `uv.lock`, `requirements.txt` or `pyproject.toml` only (see [USER.md](USER.md)) |
+| `build_failed`: "not allowed on this platform" | the app's `packages.txt` lists Debian packages that aren't in `builds.systemPackages.allowed`: the app drops them or you allow them (see [System packages](#system-packages)) |
+| Build log: apt `Could not resolve` / `Unable to locate package` | build pods can't reach Debian's mirrors: check their egress, or set `builds.systemPackages.aptProxy` / `aptMirror`; or the package doesn't exist in the base image's Debian release |
 | Rootless build fails with `newuidmap` errors | cluster lacks user-namespace support → `builds.rootless=false` |
 | `deploy_failed`: ImagePullBackOff | nodes can't resolve `registry.pullPrefix` — verify a node can pull the app image manually |
 | `deploy_failed`: CrashLoopBackOff | app crashes at start — Logs tab shows stderr; often a missing secret or bad entrypoint |
@@ -913,8 +990,10 @@ endpoints:
 - **`streamlit-builds`**: no ingress at all (the control plane creates
   BuildKit Jobs and reads their logs via the Kubernetes API, never a direct
   pod connection). Egress: DNS, the registry, and otherwise-arbitrary
-  internet (git clone/pip/npm need it) — but never cluster-internal
-  (RFC1918) ranges or the cloud metadata endpoint.
+  internet (git clone/pip/npm/apt need it) — but never cluster-internal
+  (RFC1918) ranges or the cloud metadata endpoint, unless you add peers in
+  `networkPolicy.builds.egress` (e.g. an in-cluster apt proxy, see
+  [System packages](#system-packages)).
 - **`streamlit-scans`**: same as builds, but with no arbitrary internet
   egress — Trivy only needs to pull the image it's scanning from the
   registry.

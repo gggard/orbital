@@ -24,6 +24,27 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $d | toJson -}}
 {{- end -}}
 
+{{- /*
+builds.systemPackages (issue #362), checked at render time as the control
+plane checks them at startup (orbital.config: DEBIAN_PACKAGE_RE, APT_URL_RE):
+the names reach the build's Dockerfile and apt-get's command line.
+*/ -}}
+{{- define "orbital.systemPackagesJson" -}}
+{{- $sp := .Values.builds.systemPackages -}}
+{{- range $sp.allowed -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9+.-]+$" (toString .)) -}}
+{{- fail (printf "builds.systemPackages.allowed: %q is not a Debian package name (lower-case letters, digits, '+', '-' and '.', at least two characters, starting with a letter or digit)" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $key := list "aptProxy" "aptMirror" -}}
+{{- $url := toString (get $sp $key) -}}
+{{- if and $url (not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?$" $url)) -}}
+{{- fail (printf "builds.systemPackages.%s must be an http:// or https:// URL (host, optional port and path; no credentials, query or fragment)" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- $sp.allowed | toJson -}}
+{{- end -}}
+
 {{- define "orbital.authSecretName" -}}
 {{- if .Values.auth.console.existingSecret -}}
 {{ .Values.auth.console.existingSecret }}

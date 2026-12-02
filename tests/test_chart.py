@@ -30,6 +30,8 @@ from cryptography.fernet import Fernet
 from pod_security import BASELINE, RESTRICTED, pod_spec_of, violations
 from test_manifest_policy import BUILDKIT_EXCEPTIONS
 
+from orbital.config import Settings
+
 ROOT = Path(__file__).resolve().parent.parent
 CHART = ROOT / "deploy" / "chart" / "orbital"
 # throwaway credentials, generated per run: nothing secret-looking is committed
@@ -316,6 +318,72 @@ def test_network_policy_check_rbac_and_settings():
     assert env["ORBITAL_NETWORK_POLICY_ENABLED"] == "false"
     env = _control_plane_env(manifests("--set", "networkPolicy.check.image=busybox:1.37"))
     assert env["ORBITAL_NETWORK_POLICY_PROBE_IMAGE"] == "busybox:1.37"
+
+
+def test_system_packages_reach_the_control_plane(monkeypatch):
+    """builds.systemPackages (issue #362): rendered only when set, and in the
+    form the control plane's settings read."""
+    env = _control_plane_env(manifests())
+    assert not {"ORBITAL_SYSTEM_PACKAGES_ALLOWED", "ORBITAL_APT_PROXY", "ORBITAL_APT_MIRROR"} & set(
+        env
+    )
+    env = _control_plane_env(manifests(
+        "--set", "builds.systemPackages.allowed={graphviz,poppler-utils,g++}",
+        "--set", "builds.systemPackages.aptProxy=http://apt-cacher.infra:3142",
+        "--set", "builds.systemPackages.aptMirror=https://mirror.example.com/deb",
+    ))  # fmt: skip
+    assert env["ORBITAL_SYSTEM_PACKAGES_ALLOWED"] == '["graphviz","poppler-utils","g++"]'
+    for name in ("ORBITAL_SYSTEM_PACKAGES_ALLOWED", "ORBITAL_APT_PROXY", "ORBITAL_APT_MIRROR"):
+        monkeypatch.setenv(name, env[name])
+    settings = Settings()
+    assert settings.system_packages_allowed == ["graphviz", "poppler-utils", "g++"]
+    assert settings.apt_proxy == "http://apt-cacher.infra:3142"
+    assert settings.apt_mirror == "https://mirror.example.com/deb"
+
+
+def test_build_pods_may_reach_extra_egress_peers():
+    """networkPolicy.builds.egress: e.g. an in-cluster apt proxy, which the
+    builds' internet rule (privateCidrs excepted) doesn't reach - for build
+    pods only, not scans."""
+
+    def egress(docs: list[dict], namespace: str) -> list[dict]:
+        policy = next(
+            d for d in docs
+            if d["kind"] == "NetworkPolicy" and d["metadata"]["namespace"] == namespace
+        )  # fmt: skip
+        return policy["spec"]["egress"]
+
+    peer = {"namespaceSelector": {"matchLabels": {"team": "infra"}},
+            "podSelector": {"matchLabels": {"app": "apt-cacher-ng"}}}  # fmt: skip
+    default = manifests()
+    docs = manifests(
+        "--set", "networkPolicy.builds.egress[0].namespaceSelector.matchLabels.team=infra",
+        "--set", "networkPolicy.builds.egress[0].podSelector.matchLabels.app=apt-cacher-ng",
+    )  # fmt: skip
+    added = [rule for rule in egress(docs, "streamlit-builds")
+             if rule not in egress(default, "streamlit-builds")]  # fmt: skip
+    assert added == [{"to": [peer]}]
+    assert egress(docs, "streamlit-scans") == egress(default, "streamlit-scans")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["builds.systemPackages.allowed={graphviz,Graphviz}"],
+         'builds.systemPackages.allowed: "Graphviz" is not a Debian package name'),
+        (["builds.systemPackages.allowed={-y}"],
+         'builds.systemPackages.allowed: "-y" is not a Debian package name'),
+        (["builds.systemPackages.aptProxy=http://user:pw@proxy:3128"],
+         "builds.systemPackages.aptProxy must be an http:// or https:// URL"),
+        (["builds.systemPackages.aptMirror=ftp://mirror"],
+         "builds.systemPackages.aptMirror must be an http:// or https:// URL"),
+    ],
+)  # fmt: skip
+def test_system_package_values_are_checked_when_rendering(args, message):
+    """Before an install or upgrade, not when the control plane refuses to start."""
+    result = render(*[a for arg in args for a in ("--set", arg)])
+    assert result.returncode != 0
+    assert message in result.stderr
 
 
 # -- monitoring (docs/ADMIN.md, "Monitoring") -----------------------------------------

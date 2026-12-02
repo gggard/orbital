@@ -1,0 +1,3 @@
+tree
+# not on the e2e platform's allowlist
+cowsay

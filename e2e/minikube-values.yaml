@@ -16,6 +16,9 @@ console:
 
 builds:
   rootless: false  # user namespaces are unavailable inside minikube's docker driver
+  # e2e/test_cluster_system_packages.py: apps may install this Debian package
+  systemPackages:
+    allowed: [tree]
 
 # On, although CI's minikube (the bridge CNI, .github/actions/e2e-cluster)
 # doesn't enforce NetworkPolicy: e2e/test_cli_cluster.py checks that the

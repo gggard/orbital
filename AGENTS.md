@@ -94,6 +94,11 @@ And by habit:
 
 - Hypothesis state machines must draw the same way on replay: pick by index
   in creation order, not from collections keyed by random ids.
+- The build scripts (`k8s/scripts.py`) run under dash in CI and busybox in
+  build pods. Print repository content with `printf '%s\n'`, not `echo`
+  (dash's `echo` interprets backslashes), and `set -f` before splitting it
+  into words. When a test compares their output, split it with
+  `split("\n")`: `str.splitlines()` also splits on `\x1c`-`\x1e`, `\x85`...
 - Workflow steps run under `bash -e`. A function or `&&` chain whose last
   command fails ends the step silently; use `if`, or add `|| true` where a
   failure is expected.

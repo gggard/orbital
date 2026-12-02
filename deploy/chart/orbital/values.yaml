@@ -74,6 +74,21 @@ builds:
   # docs/ADMIN.md.
   rootless: true
   timeoutSeconds: 900
+  # System packages (docs/ADMIN.md, "System packages"): the Debian packages a
+  # Streamlit app may install by listing them in a packages.txt, installed
+  # from the base image's Debian release. Empty (the default): packages.txt
+  # is ignored with a warning. A packages.txt that lists anything else fails
+  # the build. Package names only, e.g. [graphviz, poppler-utils, tesseract-ocr].
+  systemPackages:
+    allowed: []
+    # Builds reach Debian's mirrors over the internet (the builds
+    # NetworkPolicy allows it). Without that egress, give apt a proxy
+    # (e.g. http://apt-cacher-ng.infra:3142) and/or a mirror that replaces
+    # http://deb.debian.org in the base image's sources (it must serve
+    # /debian and /debian-security below it). No credentials in either URL:
+    # build logs show them.
+    aptProxy: ""
+    aptMirror: ""
   # BuildKit resources for the one-off post-install base-image build Jobs
   # (baseImages.build/buildStatic below) - per-app builds (builder.py) size
   # their own Job resources independently.
@@ -135,6 +150,16 @@ networkPolicy:
   #     - namespaceSelector:
   #         matchLabels: {kubernetes.io/metadata.name: kube-system}
   registryEgress: []
+  builds:
+    # Extra NetworkPolicy peers build pods may reach, beyond DNS, the
+    # registry and the internet (which excludes privateCidrs): e.g. an apt
+    # proxy or mirror inside the cluster (builds.systemPackages):
+    #   egress:
+    #     - namespaceSelector:
+    #         matchLabels: {kubernetes.io/metadata.name: infra}
+    #       podSelector:
+    #         matchLabels: {app: apt-cacher-ng}
+    egress: []
   apps:
     # Additional CIDRs apps-namespace pods may reach beyond DNS, e.g. a
     # specific external API's IP range. See docs/ADMIN.md.

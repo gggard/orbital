@@ -3,8 +3,9 @@
 fetch.sh  - clones the repo at the requested branch/commit (init container
             "fetch", alpine/git), with the app's git credential if it has one
 detect.sh - branches on APP_TYPE: for streamlit apps, detects the Python
-            dependency file per SPEC §4.3; for static apps, optionally runs
-            an npm build. Either way, generates a Dockerfile (init container
+            dependency file and checks packages.txt against the admin's
+            allowlist per SPEC §4.3; for static apps, optionally runs an npm
+            build. Either way, generates a Dockerfile (init container
             "detect": it never sees the git credential).
 build.sh  - builds and pushes the image with rootless BuildKit (daemonless)
 """
@@ -59,7 +60,8 @@ echo "[fetch] at commit $(git rev-parse HEAD)"
 """
 
 DETECT_SH = r"""#!/bin/sh
-# Detects the app's Python dependency file and generates Dockerfile.orbital.
+# Detects the app's Python dependency file (and packages.txt) and generates
+# Dockerfile.orbital.
 # Search order (SPEC 4.3): entrypoint directory first, then repository root.
 # Priority: uv.lock (+pyproject.toml) > requirements.txt > pyproject.toml.
 set -eu
@@ -156,12 +158,69 @@ for dir in "$MAIN_DIR" "."; do
   fi
 done
 
+# System packages (SPEC 4.3, FR-3.3, issue #362): packages.txt, searched
+# like the dependency file, is honoured when every package it lists is on
+# the admin's allowlist (SYSTEM_PACKAGES_ALLOWED: space-separated names the
+# control plane has checked). Anything else fails the build: the app would
+# not work without it. Each name is checked against Debian's syntax here,
+# before it reaches the Dockerfile or a shell.
+PKG_FILE=""
 for dir in "$MAIN_DIR" "."; do
   if [ -f "$dir/packages.txt" ]; then
-    echo "[detect] WARNING: $dir/packages.txt found - Linux (apt) packages are NOT supported on this platform and will be ignored"
+    PKG_FILE="$dir/packages.txt"
     break
   fi
 done
+SYSTEM_PACKAGES=""
+if [ -n "$PKG_FILE" ] && [ -z "${SYSTEM_PACKAGES_ALLOWED:-}" ]; then
+  echo "[detect] WARNING: $PKG_FILE found - this platform allows no Linux (apt) packages; the file is ignored"
+elif [ -n "$PKG_FILE" ]; then
+  PKG_SIZE=$(wc -c < "$PKG_FILE")
+  if [ $((PKG_SIZE)) -gt 65536 ]; then
+    echo "[detect] ERROR: $PKG_FILE is larger than 64 KiB; it should list one Debian package per line"
+    exit 1
+  fi
+  # names are separated by whitespace (normally one per line); '#' starts a
+  # comment; Windows line endings are fine. No pathname expansion (set -f):
+  # the words come from the repository.
+  LOWER=abcdefghijklmnopqrstuvwxyz DIGITS=0123456789
+  INVALID="" DENIED=""
+  set -f
+  for pkg in $(sed -e 's/#.*//' "$PKG_FILE" | tr '\r' ' '); do
+    case "$pkg" in
+      [$LOWER$DIGITS]?*) ;;
+      *) INVALID="$INVALID $pkg"; continue ;;
+    esac
+    case "$pkg" in
+      *[!$LOWER$DIGITS+.-]*) INVALID="$INVALID $pkg"; continue ;;
+    esac
+    case " $SYSTEM_PACKAGES_ALLOWED " in
+      *" $pkg "*) SYSTEM_PACKAGES="$SYSTEM_PACKAGES $pkg" ;;
+      *) DENIED="$DENIED $pkg" ;;
+    esac
+  done
+  # sorted, once each: the install step (and its cached layer) depends on
+  # the set of packages, not on how the file is written
+  SYSTEM_PACKAGES=$(printf '%s\n' $SYSTEM_PACKAGES | LC_ALL=C sort -u | tr '\n' ' ')
+  SYSTEM_PACKAGES="${SYSTEM_PACKAGES# }"
+  SYSTEM_PACKAGES="${SYSTEM_PACKAGES% }"
+  set +f
+  if [ -n "$INVALID" ] || [ -n "$DENIED" ]; then
+    # printf, not echo: some shells' echo interprets backslashes in the words
+    if [ -n "$INVALID" ]; then
+      printf '%s\n' "[detect] ERROR: $PKG_FILE: not Debian package names:$INVALID"
+    fi
+    if [ -n "$DENIED" ]; then
+      printf '%s\n' "[detect] ERROR: $PKG_FILE: not allowed on this platform:$DENIED"
+    fi
+    echo "[detect] Allowed system packages: $SYSTEM_PACKAGES_ALLOWED"
+    echo "[detect] Remove the others from $PKG_FILE, or ask your admin to allow them."
+    exit 1
+  fi
+  if [ -z "$SYSTEM_PACKAGES" ]; then
+    echo "[detect] $PKG_FILE lists no packages"
+  fi
+fi
 for f in Pipfile environment.yml environment.yaml; do
   for dir in "$MAIN_DIR" "."; do
     if [ -f "$dir/$f" ]; then
@@ -175,10 +234,35 @@ for f in Pipfile environment.yml environment.yaml; do
 done
 
 DF="$SRC_DIR/Dockerfile.orbital"
-{
-  echo "FROM $BASE_IMAGE"
-  echo "WORKDIR /app"
-} > "$DF"
+if [ -n "$SYSTEM_PACKAGES" ]; then
+  # A stage of its own, before the dependency file and the code: its layer
+  # depends on the base image and the set of packages only (FR-2.3). apt's
+  # package lists and downloads go to cache mounts, never into the image.
+  # The packages come from the base image's own Debian release (its apt
+  # sources), optionally through the admin's proxy or mirror (validated by
+  # the control plane: plain URLs). The image still runs as uid 1000 (USER
+  # below).
+  echo "[detect] installing system packages from $PKG_FILE: $SYSTEM_PACKAGES"
+  APT_GET="apt-get"
+  if [ -n "${APT_PROXY:-}" ]; then
+    APT_GET="apt-get -o Acquire::http::Proxy=$APT_PROXY -o Acquire::https::Proxy=$APT_PROXY"
+  fi
+  {
+    echo "FROM $BASE_IMAGE AS system-packages"
+    printf '%s\n' "RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \\"
+    printf '%s\n' "    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \\"
+    if [ -n "${APT_MIRROR:-}" ]; then
+      printf '%s\n' "    find /etc/apt \\( -name '*.list' -o -name '*.sources' \\) -type f \\"
+      printf '%s\n' "      -exec sed -i -E 's#https?://deb\\.debian\\.org#$APT_MIRROR#g' {} + && \\"
+    fi
+    printf '%s\n' "    $APT_GET update && \\"
+    printf '%s\n' "    DEBIAN_FRONTEND=noninteractive $APT_GET install -y --no-install-recommends $SYSTEM_PACKAGES"
+    echo "FROM system-packages"
+  } > "$DF"
+else
+  echo "FROM $BASE_IMAGE" > "$DF"
+fi
+echo "WORKDIR /app" >> "$DF"
 
 case "$DEP_TYPE" in
   uvlock)

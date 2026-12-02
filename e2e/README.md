@@ -68,6 +68,19 @@ needs `kubectl` (`ORBITAL_E2E_FAULTS=1`), and a cluster where the control
 plane and build pods may reach the git server's Service (CI's minikube
 doesn't enforce NetworkPolicy).
 
+### System packages
+
+`test_cluster_system_packages.py` (issue #362) deploys
+`e2e/fixtures/system-packages`, whose `packages.txt` lists `tree`: the
+platform must allow it (`builds.systemPackages.allowed: [tree]`, set in
+`e2e/minikube-values.yaml`). The build installs it with apt, and the app's
+pod runs `tree` as uid 1000 on its read-only root filesystem. The same app
+asking for a package that isn't allowed (`not-allowed/`) fails to build
+(exit 8), and the build log names the package. It needs `kubectl`
+(`ORBITAL_E2E_FAULTS=1`) and build pods that can reach Debian's mirrors, or
+the platform's apt proxy or mirror. Like the static site, the fixture is
+deployed from `ORBITAL_E2E_STATIC_REPO` and `_BRANCH`.
+
 ### Failure injection
 
 `test_cluster_failures.py` (issue #304) breaks things while
