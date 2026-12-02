@@ -75,7 +75,8 @@ def registry_pull_secret(settings: Settings) -> dict:
     pull-only registry credential (orbital.registry_auth), for the registry
     as the nodes reach it (registry_pull_prefix)."""
     user, password = registry_auth.puller_credential(settings.registry_auth_key)
-    host = settings.registry_pull_prefix.split("/", 1)[0]
+    # (the part before the first '/': any split limit gives it)
+    host = settings.registry_pull_prefix.split("/", 1)[0]  # pragma: no mutate
     config = {"auths": {host: {"auth": registry_auth.basic_auth(user, password)}}}
     return {
         "apiVersion": "v1",
@@ -104,7 +105,8 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
     else:
         # static apps have no generic base-path mechanism (best-effort under
         # path routing - see docs/ADMIN.md); nginx just serves at "/"
-        health_path = f"{base_path}/" if base_path else "/"
+        # (with no base path both give "/": the condition is for readers)
+        health_path = f"{base_path}/" if base_path else "/"  # pragma: no mutate
     volume_mounts: list[dict[str, Any]] = [
         {"name": "tmp", "mountPath": _APP_TMP_DIR},
         {"name": "home", "mountPath": "/home/appuser"},

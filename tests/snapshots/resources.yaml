@@ -1,0 +1,749 @@
+# tests/test_resources_golden.py: regenerate with ORBITAL_UPDATE_SNAPSHOTS=1
+'deployment: streamlit with secrets':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: registry.example.com/apps/x@sha256:00
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+          - name: secrets
+            mountPath: /app/.streamlit/secrets.toml
+            subPath: secrets.toml
+            readOnly: true
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: secrets
+          secret:
+            secretName: app-0123456789ab-secrets
+'deployment: static site':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: registry.example.com/apps/y@sha256:11
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+'deployment: streamlit, path routing':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          - name: STREAMLIT_SERVER_BASE_URL_PATH
+            value: /app/sales
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /app/sales/_stcore/health
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /app/sales/_stcore/health
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+'deployment: static, path routing':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /app/sales/
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /app/sales/
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+'deployment: no registry credential':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+service:
+  apiVersion: v1
+  kind: Service
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    selector:
+      app.orbital.io/app-id: 0123456789ab
+    ports:
+    - port: 80
+      targetPort: 8501
+secret:
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: app-0123456789ab-secrets
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  stringData:
+    secrets.toml: '[db]
+
+      password = "s3cr3t"
+
+      '
+  data: {}
+registry pull secret:
+  apiVersion: v1
+  kind: Secret
+  type: kubernetes.io/dockerconfigjson
+  metadata:
+    name: orbital-registry-pull
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  data:
+    .dockerconfigjson: '{"auths": {"registry.example.com": {"auth": "cHVsbGVyOlVMWldmRmZ0amw4VEV2c3ZjZFFzVVhZYVBsWFpRMS1LM2hzZklfVTg3Z0U="}}}'
+'registry pull secret: registry with a port and a path':
+  apiVersion: v1
+  kind: Secret
+  type: kubernetes.io/dockerconfigjson
+  metadata:
+    name: orbital-registry-pull
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  data:
+    .dockerconfigjson: '{"auths": {"registry.example.com:5000": {"auth": "cHVsbGVyOlVMWldmRmZ0amw4VEV2c3ZjZFFzVVhZYVBsWFpRMS1LM2hzZklfVTg3Z0U="}}}'
+'secret: app without secrets':
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: app-0123456789ab-secrets
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  stringData:
+    secrets.toml: ''
+  data: {}
+'ingress: public, subdomain':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: sales.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: public, path routing':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: apps.example.com
+      http:
+        paths:
+        - path: /app/sales
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: static site':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: handbook.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: private, viewer auth':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/authz/0123456789ab
+      nginx.ingress.kubernetes.io/auth-signin: http://auth.apps.example.com/oauth2/start?rd=http://$host$escaped_request_uri
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: sales.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: public, activity beacon (hibernation)':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital.svc:8000/activity/0123456789ab
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: sales.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: sleeping, to the wake proxy':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: sales.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: sh-wake-proxy
+              port:
+                number: 8000
+'ingress: sleeping, hibernation off for the app':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: sales.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'wake service: by name':
+  apiVersion: v1
+  kind: Service
+  metadata:
+    name: sh-wake-proxy
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  spec:
+    type: ExternalName
+    externalName: orbital-control-plane.orbital.svc
+    ports:
+    - port: 8000
+      targetPort: 8000
+'wake service: by IP':
+  apiVersion: v1
+  kind: Service
+  metadata:
+    name: sh-wake-proxy
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  spec:
+    ports:
+    - port: 8001
+      targetPort: 8001
+'wake endpoints: by name': null
+'wake endpoints: by IP':
+  apiVersion: v1
+  kind: Endpoints
+  metadata:
+    name: sh-wake-proxy
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  subsets:
+  - addresses:
+    - ip: 10.0.0.7
+    ports:
+    - port: 8001
