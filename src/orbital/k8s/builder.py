@@ -26,6 +26,7 @@ def build_support_configmap(settings: Settings) -> dict:
         "detect.sh": scripts.DETECT_SH,
         "build.sh": scripts.BUILD_SH,
         "git-askpass.sh": gitcred.GIT_ASKPASS_SH,
+        "passwd": FETCH_PASSWD,
         "buildkitd.toml": scripts.buildkitd_toml(
             settings.registry_push_url,
             ca_cert_path=REGISTRY_CA_CERT_PATH if settings.registry_tls_enabled else None,
@@ -45,10 +46,19 @@ def build_support_configmap(settings: Settings) -> dict:
     }
 
 
+# The fetch container's /etc/passwd (mounted over the image's): ssh refuses to
+# run for a uid without an entry ("No user exists for uid 1000"), and the git
+# image has none for the uid fetch runs as - so SSH deploy keys need one.
+FETCH_UID = 1000
+FETCH_PASSWD = (
+    "root:x:0:0:root:/root:/sbin/nologin\n"
+    f"orbital:x:{FETCH_UID}:{FETCH_UID}:Orbital build:{WORKSPACE_DIR}:/sbin/nologin\n"
+)
+
 _FETCH_SECURITY = {
     "runAsNonRoot": True,
-    "runAsUser": 1000,
-    "runAsGroup": 1000,
+    "runAsUser": FETCH_UID,
+    "runAsGroup": FETCH_UID,
     "allowPrivilegeEscalation": False,
     "capabilities": {"drop": ["ALL"]},
     "seccompProfile": {"type": "RuntimeDefault"},
@@ -148,7 +158,10 @@ def _init_containers(
         {"name": "COMMIT_SHA", "value": build.commit_sha or ""},
         *workspace_env,
     ]
-    fetch_mounts: list[dict] = list(mounts)
+    fetch_mounts: list[dict] = [
+        *mounts,
+        {"name": "scripts", "mountPath": "/etc/passwd", "subPath": "passwd", "readOnly": True},
+    ]
     if auth is not None:
         fetch_env += [
             {"name": "ORBITAL_GIT_CREDENTIAL_DIR", "value": GIT_CREDENTIAL_DIR},

@@ -257,3 +257,20 @@ def test_credential_secret_for_a_deploy_key():
 def test_support_configmap_carries_the_askpass_helper():
     data = build_support_configmap(Settings())["data"]
     assert data["git-askpass.sh"] == GIT_ASKPASS_SH
+
+
+def test_the_fetch_container_knows_its_own_user():
+    """ssh refuses to run for a uid without a passwd entry ("No user exists
+    for uid 1000", found by the cluster e2e suite) and the git image has none:
+    fetch gets a passwd file whose entry is the uid it runs as."""
+    from orbital.k8s.builder import FETCH_PASSWD
+
+    job = build_job(_app(), _build(), Settings(), auth=DEPLOY_KEY)
+    fetch = _container(job, "fetch")
+    uid = fetch["securityContext"]["runAsUser"]
+    entries = [line.split(":") for line in FETCH_PASSWD.splitlines()]
+    assert [e[0] for e in entries if e[2] == str(uid) and e[3] == str(uid)] == ["orbital"]
+    assert {"name": "scripts", "mountPath": "/etc/passwd", "subPath": "passwd",
+            "readOnly": True} in fetch["volumeMounts"]  # fmt: skip
+    assert build_support_configmap(Settings())["data"]["passwd"] == FETCH_PASSWD
+    assert all(m["mountPath"] != "/etc/passwd" for m in _container(job, "detect")["volumeMounts"])
