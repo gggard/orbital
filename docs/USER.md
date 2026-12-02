@@ -67,6 +67,18 @@ credential…* and paste it:
   deploy any repository its credential reads — and a shared credential
   reaches everything it can read for all of its groups' creators.
 
+**Git credentials** (top bar → *Credentials*) lists the credentials you can
+see: their kind, host, who may use them, the apps using them, who created
+them and when they were last used — never their secret. Create one there to
+share it with your groups' apps (or, for admins, with every app), and delete
+the ones nothing uses any more; one still in use can't be deleted until its
+apps switch to another (deleting it doesn't revoke it at the git host: do
+that too if it may have leaked).
+
+![The Git credentials page: a group's token used by an app, a deploy key not attached yet and a platform-wide token](images/user-git-credentials.png)
+
+![The New git credential dialog: an HTTPS token for the apps of a group](images/user-new-git-credential.png)
+
 From a terminal or CI: `orbital credentials create` (the secret from an
 environment variable such as `ORBITAL_GIT_TOKEN`, a file or a prompt), then
 `orbital apps create … --git-credential NAME` (see the

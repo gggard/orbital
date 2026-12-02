@@ -3,7 +3,7 @@
 // and the Settings tab. The server checks all of this again; here it only
 // keeps the console's choices to the ones that can work.
 import { createGitCredential, deleteGitCredential } from "./api";
-import type { GitCredentialKind, GitCredentialOut } from "./types";
+import type { GitCredentialKind, GitCredentialOut, Me } from "./types";
 
 export type Transport = "https" | "http" | "ssh";
 
@@ -142,4 +142,24 @@ export function credentialLabel(c: GitCredentialOut): string {
   if (c.scope === "group") scope = `groups: ${c.owner_groups.join(", ")}`;
   else if (c.scope === "app") scope = c.apps.length ? "this app's" : "yours, for one app";
   return `${c.name} — ${KIND_LABELS[c.kind]} · ${scope}`;
+}
+
+// who may use a credential, in words
+export function scopeSummary(c: GitCredentialOut): string {
+  if (c.scope === "platform") return "Every app (platform-wide)";
+  if (c.scope === "group") return `Apps of ${c.owner_groups.join(", ")}`;
+  return c.apps.length ? "One app" : "One app (not attached yet)";
+}
+
+// Whether `me` may delete it — the console's copy of
+// orbital.api.security.can_manage_credential, to hide a button that would
+// only answer 403 (the API decides). Viewers never; platform-wide ones:
+// admins; a group's: creators of one of its groups; an app's: the creators
+// who can see it (of its app, or its creator while it's unattached).
+export function mayDeleteCredential(me: Me | undefined, c: GitCredentialOut): boolean {
+  if (!me) return false;
+  if (me.role === "admin") return true;
+  if (me.role !== "creator" || c.scope === "platform") return false;
+  if (c.scope === "group") return c.owner_groups.some((g) => me.groups.includes(g));
+  return true;
 }

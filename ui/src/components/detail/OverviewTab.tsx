@@ -3,8 +3,10 @@
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
+import MuiLink from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import Link from "next/link";
 import CopyField from "@/components/CopyField";
 import StateChip from "@/components/StateChip";
 import { useBuilds, useMe } from "@/lib/api";
@@ -86,7 +88,12 @@ export default function OverviewTab({ app }: Readonly<{ app: AppOut }>) {
               <CopyField value={app.repo_url} href={app.repo_url} />
             </Row>
             {app.git_credential_name && (
-              <Row label="Repository access">credential {app.git_credential_name}</Row>
+              <Row label="Repository access">
+                credential{" "}
+                <MuiLink component={Link} href="/credentials">
+                  {app.git_credential_name}
+                </MuiLink>
+              </Row>
             )}
             <Row label="Branch">{app.branch}</Row>
             <DefinitionFields app={app} />

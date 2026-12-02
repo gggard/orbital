@@ -7,6 +7,7 @@ import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import CredentialSecretFields from "@/components/CredentialSecretFields";
 import { useGitCredentials, useMe } from "@/lib/api";
 import {
   KIND_LABELS,
@@ -19,7 +20,6 @@ import {
   usableCredentials,
 } from "@/lib/gitcred";
 import type { GitCredentialKind } from "@/lib/types";
-import { mono } from "@/theme";
 
 const NONE = "__none__";
 const NEW = "__new__";
@@ -133,55 +133,7 @@ function NewCredentialFields({
         onChange={(e) => set({ name: e.target.value })}
         helperText="unique; the CLI and orbital.toml refer to it by name"
       />
-      {kind === "https_token" ? (
-        <Stack direction="row" spacing={2}>
-          <TextField
-            label="Token"
-            size="small"
-            type="password"
-            fullWidth
-            autoComplete="off"
-            value={c.token}
-            onChange={(e) => set({ token: e.target.value })}
-            helperText="a read-only token (GitHub: fine-grained, Contents: read)"
-          />
-          <TextField
-            label="Username (optional)"
-            size="small"
-            sx={{ minWidth: 180 }}
-            placeholder="x-access-token"
-            value={c.username}
-            onChange={(e) => set({ username: e.target.value })}
-            helperText="GitLab: oauth2"
-          />
-        </Stack>
-      ) : (
-        <>
-          <TextField
-            label="Private key"
-            size="small"
-            multiline
-            minRows={4}
-            autoComplete="off"
-            placeholder={"-----BEGIN OPENSSH PRIVATE KEY-----\n…"}
-            value={c.privateKey}
-            onChange={(e) => set({ privateKey: e.target.value })}
-            slotProps={{ input: { sx: { fontFamily: mono, fontSize: "0.75rem" } } }}
-            helperText="an unencrypted deploy key with read access"
-          />
-          <TextField
-            label="Known hosts"
-            size="small"
-            multiline
-            minRows={2}
-            placeholder={`${host || "github.com"} ssh-ed25519 AAAA…`}
-            value={c.knownHosts}
-            onChange={(e) => set({ knownHosts: e.target.value })}
-            slotProps={{ input: { sx: { fontFamily: mono, fontSize: "0.75rem" } } }}
-            helperText={`the host's keys: ssh-keyscan ${host || "HOST"} (check them against the host's published fingerprints)`}
-          />
-        </>
-      )}
+      <CredentialSecretFields kind={kind} host={host} value={c} onChange={set} />
       {canShare && (
         <FormControlLabel
           control={<Switch checked={c.share} onChange={(e) => set({ share: e.target.checked })} />}

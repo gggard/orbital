@@ -5,11 +5,13 @@ import {
   credentialLabel,
   emptyNewCredential,
   kindFor,
+  mayDeleteCredential,
   newCredentialName,
   repoLocation,
+  scopeSummary,
   usableCredentials,
 } from "./gitcred";
-import { makeCredential } from "@/test-utils/fixtures";
+import { makeCredential, makeMe } from "@/test-utils/fixtures";
 
 describe("repoLocation", () => {
   it.each([
@@ -106,5 +108,29 @@ describe("choiceFor and labels", () => {
     expect(credentialLabel(makeCredential({ scope: "app", apps: ["a"] }))).toBe(
       "team-github — HTTPS token · this app's",
     );
+  });
+});
+
+describe("scopeSummary", () => {
+  it("says who may use it", () => {
+    expect(scopeSummary(makeCredential({ owner_groups: ["a", "b"] }))).toBe("Apps of a, b");
+    expect(scopeSummary(makeCredential({ scope: "platform" }))).toBe("Every app (platform-wide)");
+    expect(scopeSummary(makeCredential({ scope: "app" }))).toBe("One app (not attached yet)");
+    expect(scopeSummary(makeCredential({ scope: "app", apps: ["x"] }))).toBe("One app");
+  });
+});
+
+describe("mayDeleteCredential", () => {
+  const creator = makeMe({ role: "creator", groups: ["team"] });
+  const group = (owner_groups: string[]) => makeCredential({ owner_groups });
+
+  it("follows the API's rule", () => {
+    expect(mayDeleteCredential(undefined, group(["team"]))).toBe(false);
+    expect(mayDeleteCredential(makeMe({ role: "admin", groups: [] }), makeCredential({ scope: "platform" }))).toBe(true);
+    expect(mayDeleteCredential(makeMe({ role: "viewer" }), group(["team"]))).toBe(false);
+    expect(mayDeleteCredential(creator, makeCredential({ scope: "platform" }))).toBe(false);
+    expect(mayDeleteCredential(creator, group(["team", "x"]))).toBe(true);
+    expect(mayDeleteCredential(creator, group(["other"]))).toBe(false);
+    expect(mayDeleteCredential(creator, makeCredential({ scope: "app", apps: ["a"] }))).toBe(true);
   });
 });

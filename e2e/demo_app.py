@@ -4,6 +4,8 @@ this instead of `orbital.main:app`; with no cluster behind it, it fills in
 what a real install would show:
 
 - a named signed-in user, instead of auth-disabled mode's `dev@localhost`;
+- the git hosts: `git ls-remote` (a git credential's access test) answers
+  for the demo's made-up repositories;
 - build logs and app logs, as a real build and a Streamlit app print them;
 - CPU and memory samples for running apps, with their full history.
 
@@ -19,7 +21,7 @@ import time
 
 from sqlalchemy import select
 
-from orbital import db
+from orbital import db, gitutil
 from orbital.api.security import User, get_current_user
 from orbital.k8s import inspect, metrics
 from orbital.main import app
@@ -77,6 +79,7 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
         "--- fetch ---",
         f"[fetch] cloning {repo} (branch {branch})",
         f"[fetch] at commit {commit}",
+        "--- detect ---",
         detect,
         "--- buildkit ---",
         f"[build] building and pushing {image}",
@@ -109,6 +112,16 @@ def app_log_tail(app_id: str, settings, tail: int = 500) -> str:
 def app_log_stream(app_id: str, settings, tail: int = 100):
     yield (app_log_tail(app_id, settings, tail) + "\n").encode()
 
+
+# -- git hosts ---------------------------------------------------------------------
+
+
+def resolve_branch_head(repo_url: str, branch: str, timeout: int = 30, auth=None) -> str:
+    """The demo's repositories don't exist: every branch has a head."""
+    return hashlib.sha1(f"{repo_url}#{branch}".encode()).hexdigest()
+
+
+gitutil.resolve_branch_head = resolve_branch_head
 
 inspect.build_log_tail = build_log_tail
 inspect.app_log_tail = app_log_tail
