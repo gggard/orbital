@@ -9,7 +9,7 @@ import time
 from datetime import UTC, datetime
 from typing import cast
 
-from kubernetes.client import ApiException, V1Job, V1Secret, V1Service
+from kubernetes.client import ApiException, V1Job, V1ObjectMeta, V1Secret, V1Service
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
 
@@ -460,7 +460,9 @@ class Reconciler:
         except Exception:
             self._delete_git_secret(build.id)
             raise
-        uid = created.metadata.uid if created is not None and created.metadata else None
+        # the API returns the Job it created, metadata included; the uid is
+        # None only from the tests' in-memory cluster (no owner then)
+        uid = cast(V1ObjectMeta, created.metadata).uid  # pragma: no mutate (cast is typing only)
         if uid:
             owner = {"apiVersion": "batch/v1", "kind": "Job", "name": job["metadata"]["name"],
                      "uid": uid, "blockOwnerDeletion": False}  # fmt: skip

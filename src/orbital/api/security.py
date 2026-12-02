@@ -155,15 +155,13 @@ def can_manage_credential(user: User, cred: GitCredential, bound: App | None) ->
     return can_see_credential(user, cred, bound)
 
 
-def can_attach_credential(
-    user: User, cred: GitCredential, bound: App | None, app_id: str | None
-) -> bool:
-    """Whether `user` may give app `app_id` (None: an app being created) this
-    credential. A creator only attaches credentials of their own groups, or
-    platform-wide ones; an app's credential stays with the first app it's
-    attached to, and until then it's its creator's."""
+def can_attach_credential(user: User, cred: GitCredential, bound: App | None) -> bool:
+    """Whether `user` may give an app they manage this credential. A creator
+    only attaches credentials of their own groups, or platform-wide ones; an
+    app's credential stays with the first app it's attached to (`bound`),
+    and until then it's its creator's."""
     if cred.scope == GitCredentialScope.app and bound is not None:
-        return bound.id == app_id
+        return False
     if user.is_admin or cred.scope == GitCredentialScope.platform:
         return True
     return can_manage_credential(user, cred, None)  # nothing bound: see above

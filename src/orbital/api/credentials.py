@@ -32,16 +32,20 @@ router = APIRouter(prefix="/api/v1/git-credentials", tags=["git-credentials"])
 ACCESS_TEST_TIMEOUT_SECONDS = 20
 
 
-def apps_using(db: Session, cred_ids: list[str] | None = None) -> dict[str, list[App]]:
-    """The apps using each credential (all credentials if `cred_ids` is None)."""
+def apps_by_credential(db: Session) -> dict[str, list[App]]:
+    """The apps using each credential, by credential id (slug order)."""
     query = select(App).where(App.git_credential_id.is_not(None)).order_by(App.slug)
-    if cred_ids is not None:
-        query = query.where(App.git_credential_id.in_(cred_ids))
     using: dict[str, list[App]] = defaultdict(list)
     for app in db.scalars(query):
         assert app.git_credential_id is not None
         using[app.git_credential_id].append(app)
     return using
+
+
+def credential_apps(db: Session, credential_id: str) -> list[App]:
+    """The apps using one credential (slug order)."""
+    query = select(App).where(App.git_credential_id == credential_id).order_by(App.slug)
+    return list(db.scalars(query))
 
 
 def bound_app(cred: GitCredential, apps: list[App]) -> App | None:
@@ -148,7 +152,7 @@ def list_credentials(
     user: Annotated[User, Depends(get_current_user)],
 ):
     """The credentials you can see (never their secret)."""
-    using = apps_using(db)
+    using = apps_by_credential(db)
     creds = db.scalars(select(GitCredential).order_by(GitCredential.name)).all()
     return [
         to_credential_out(c, using[c.id], user)
@@ -166,9 +170,11 @@ def delete_credential(
     # FOR UPDATE (PostgreSQL): an attach of this credential waits for the
     # delete, and the other way round (SQLite serializes writers anyway)
     cred = db.get(GitCredential, credential_id, with_for_update=True)
-    apps = apps_using(db, [credential_id])[credential_id] if cred else []
-    bound = bound_app(cred, apps) if cred else None
-    if cred is None or not can_see_credential(user, cred, bound):
+    if cred is None:
+        raise HTTPException(404, "git credential not found")
+    apps = credential_apps(db, cred.id)
+    bound = bound_app(cred, apps)
+    if not can_see_credential(user, cred, bound):
         raise HTTPException(404, "git credential not found")
     if not can_manage_credential(user, cred, bound):
         raise HTTPException(403, "read-only access: your role cannot delete this credential")
@@ -188,20 +194,23 @@ def delete_credential(
 
 
 def attachable_credential(
-    db: Session, credential_id: str, user: User, app_id: str | None, repo_url: str
+    db: Session, credential_id: str, user: User, repo_url: str
 ) -> GitCredential:
-    """The credential `user` asked to give app `app_id` (None: an app being
-    created), if they may and it fits the repository."""
+    """The credential `user` asked to give an app (one they manage, being
+    created or changed to it), if they may and it fits the repository."""
     # FOR UPDATE: two apps can't both take an unattached app credential, nor
     # an app take one being deleted
     cred = db.get(GitCredential, credential_id, with_for_update=True)
-    apps = apps_using(db, [credential_id])[credential_id] if cred else []
-    bound = bound_app(cred, apps) if cred else None
-    if cred is None or not can_see_credential(user, cred, bound):
+    if cred is None:
         raise HTTPException(422, f"unknown git credential {credential_id!r}")
-    if not can_attach_credential(user, cred, bound, app_id):
-        if bound is not None:
-            raise HTTPException(409, f"git credential {cred.name!r} belongs to another app")
+    bound = bound_app(cred, credential_apps(db, cred.id))
+    if not can_see_credential(user, cred, bound):
+        raise HTTPException(422, f"unknown git credential {credential_id!r}")
+    if bound is not None:
+        # (an app never asks for its own credential again: an unchanged
+        # git_credential_id is no change, api/apps.py)
+        raise HTTPException(409, f"git credential {cred.name!r} belongs to another app")
+    if not can_attach_credential(user, cred, None):  # nothing bound: see above
         raise HTTPException(
             403, f"you can't use git credential {cred.name!r} (not one of your groups')"
         )
@@ -216,15 +225,15 @@ def check_access(cred: GitCredential, repo_url: str, branch: str, settings: Sett
     """Test access on save: `git ls-remote` of the branch with the
     credential, so a wrong token fails when it's entered, not at the first
     build."""
-    auth = None
+    failed = f"repository access test with git credential {cred.name!r} failed"
     try:
         auth = gitcred.auth_for(cred, settings)
+    except gitcred.CredentialError as e:
+        raise HTTPException(422, f"{failed}: {e}") from e
+    try:
         gitutil.resolve_branch_head(
             repo_url, branch, timeout=ACCESS_TEST_TIMEOUT_SECONDS, auth=auth
         )
-    except (gitutil.GitError, gitcred.CredentialError) as e:
-        detail = gitcred.redact(str(e), auth.secrets if auth else [])
-        raise HTTPException(
-            422, f"repository access test with git credential {cred.name!r} failed: {detail}"
-        ) from e
+    except gitutil.GitError as e:
+        raise HTTPException(422, f"{failed}: {gitcred.redact(str(e), auth.secrets)}") from e
     cred.last_used_at = datetime.now(UTC)

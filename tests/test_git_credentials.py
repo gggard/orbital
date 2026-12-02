@@ -17,6 +17,7 @@ credential plumbing (askpass, ssh options, real git) by tests/test_gitcred.py.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -61,10 +62,12 @@ class Git:
 
     def __init__(self):
         self.calls: list[tuple[str, str, object]] = []
+        self.timeouts: list[int] = []
         self.error: str | None = None
 
     def __call__(self, repo_url, branch, timeout=30, auth=None):
         self.calls.append((repo_url, branch, auth))
+        self.timeouts.append(timeout)
         if self.error:
             raise gitutil.GitError(self.error)
         return "a" * 40
@@ -184,27 +187,50 @@ def test_create_a_deploy_key(client):
     assert "PRIVATE KEY" not in r.text and "PRIVATE KEY" not in stored_secret("deploy")
 
 
-@pytest.mark.parametrize(
+@pytest.mark.parametrize(  # fmt: skip
     ("body", "message"),
     [
-        ({"kind": "https_token"}, "needs a token"),
-        ({"kind": "https_token", "token": "short"}, "characters long"),
-        ({"kind": "https_token", "token": TOKEN + " x"}, "spaces"),
-        ({"kind": "https_token", "token": TOKEN, "username": "a b"}, "username"),
-        ({"kind": "https_token", "token": TOKEN, "private_key": "k"}, "only valid for ssh_key"),
-        ({"kind": "https_token", "token": TOKEN, "known_hosts": KNOWN_HOSTS}, "only valid for ssh"),
-        ({"kind": "ssh_key", "known_hosts": KNOWN_HOSTS}, "needs a private_key and known_hosts"),
+        ({"kind": "https_token"}, "an https_token credential needs a token"),
+        ({"kind": "https_token", "token": "short"}, "token must be 8 to 4096 characters long"),
+        (
+            {"kind": "https_token", "token": TOKEN + " x"},
+            "token must not contain spaces, line breaks or non-ASCII characters",
+        ),
+        (
+            {"kind": "https_token", "token": TOKEN, "username": "a b"},
+            "username may only contain letters, digits and . _ @ + - (at most 100)",
+        ),
+        (
+            {"kind": "https_token", "token": TOKEN, "private_key": "k"},
+            "private_key is only valid for ssh_key credentials",
+        ),
+        (
+            {"kind": "https_token", "token": TOKEN, "known_hosts": KNOWN_HOSTS},
+            "known_hosts is only valid for ssh_key credentials",
+        ),
+        (
+            {"kind": "ssh_key", "known_hosts": KNOWN_HOSTS},
+            "an ssh_key credential needs a private_key and known_hosts",
+        ),
         (
             {
                 "kind": "ssh_key",
                 "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n",
                 "known_hosts": KNOWN_HOSTS,
             },
-            "must be an SSH private key",
-        ),  # fmt: skip
-        ({"kind": "ssh_key", "private_key": "KEY", "known_hosts": "github.com"}, "HOSTS KEYTYPE"),
-        ({"kind": "ssh_key", "token": TOKEN}, "only valid for https_token"),
-        ({"kind": "https_token", "token": TOKEN, "owner_groups": ["x"]}, "only valid for group"),
+            "private_key must be an SSH private key (OpenSSH or PEM format, "
+            "-----BEGIN ... PRIVATE KEY-----)",
+        ),
+        (
+            {"kind": "ssh_key", "private_key": "KEY", "known_hosts": "github.com"},
+            "known_hosts line is not 'HOSTS KEYTYPE KEY': 'github.com' "
+            "(get the lines with: ssh-keyscan HOST)",
+        ),
+        ({"kind": "ssh_key", "token": TOKEN}, "token is only valid for https_token credentials"),
+        (
+            {"kind": "https_token", "token": TOKEN, "owner_groups": ["x"]},
+            "owner_groups is only valid for group credentials",
+        ),
     ],
 )
 def test_invalid_credentials_are_refused_without_echoing_the_secret(client, body, message):
@@ -212,7 +238,7 @@ def test_invalid_credentials_are_refused_without_echoing_the_secret(client, body
     if body.get("private_key") == "KEY":
         body["private_key"] = _key()
     r = client.post(f"{API}/git-credentials", json={"name": "bad", "host": "github.com", **body})
-    assert r.status_code == 422 and message in r.text, r.text
+    assert (r.status_code, r.json()["detail"]) == (422, message), r.text
     assert TOKEN not in r.text
     key_lines = (body.get("private_key") or "").splitlines()[1:-1]  # inside the armour
     assert not [line for line in key_lines if line in r.text]
@@ -244,11 +270,12 @@ def test_scopes(client):
     r = token_cred(client, "shared", scope="group", owner_groups=["data-team", "other-team"])
     assert r.status_code == 201 and r.json()["owner_groups"] == ["data-team", "other-team"]
     r = token_cred(client, "theirs", scope="group", owner_groups=["other-team"])
-    assert r.status_code == 403 and "your own groups" in r.text
+    assert (r.status_code, r.json()["detail"]) == (
+        403, "owner_groups must include at least one of your own groups")  # fmt: skip
     r = token_cred(client, "empty", scope="group", owner_groups=[])
-    assert r.status_code == 422
+    assert (r.status_code, r.json()["detail"]) == (422, "a group credential needs owner_groups")
     r = token_cred(client, "everyone", scope="platform")
-    assert r.status_code == 403  # admins only
+    assert (r.status_code, r.json()["detail"]) == (403, "admin only")
     as_user(client, ADMIN)
     assert token_cred(client, "everyone", scope="platform").status_code == 201
     assert (
@@ -309,7 +336,136 @@ def test_the_apps_column_lists_only_visible_apps(client):
     assert listed(client)["platform"]["apps"] == ["admins-app", "team-app"]
 
 
+def test_apps_are_listed_by_slug(client):
+    as_user(client, ADMIN)
+    cred = token_cred(client, "platform", scope="platform").json()
+    for slug in ("zeta", "alpha"):
+        create_app(client, slug, git_credential_id=cred["id"])
+    assert listed(client)["platform"]["apps"] == ["alpha", "zeta"]
+    r = client.delete(f"{API}/git-credentials/{cred['id']}")
+    assert r.json()["detail"] == (
+        "git credential 'platform' is used by 2 app(s): alpha, zeta; "
+        "change their repository access first"
+    )
+
+
 # -- attaching ----------------------------------------------------------------------
+
+
+class _Locks:
+    """A session that records which rows were read FOR UPDATE."""
+
+    def __init__(self, session, found=True):
+        self._session, self._found, self.asked = session, found, []
+
+    def get(self, model, ident, with_for_update=None):
+        self.asked.append(with_for_update)
+        return self._session.get(model, ident) if self._found else None
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+
+def _refusal(call) -> tuple[int, str]:
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as e:
+        call()
+    return e.value.status_code, e.value.detail
+
+
+def test_attaching_reads_the_credential_for_update(client):
+    """Attaching and deleting take the credential's row lock (FOR UPDATE on
+    PostgreSQL): two apps can't both take an unattached app credential, nor
+    an app take one being deleted."""
+    from orbital import db
+    from orbital.api import credentials
+
+    as_user(client, ALICE)
+    team = token_cred(client, "team", scope="group").json()
+    with db.session_scope() as s:
+        session = _Locks(s)
+        assert credentials.attachable_credential(session, team["id"], ALICE, REPO).name == "team"
+        assert session.asked == [True]
+        missing = _Locks(s, found=False)
+        assert _refusal(lambda: credentials.delete_credential("nope", missing, ALICE)) == (
+            404, "git credential not found")  # fmt: skip
+        assert missing.asked == [True]
+
+
+def test_attach_refusals(client):
+    from orbital import db
+    from orbital.api import credentials
+
+    as_user(client, ALICE)
+    team = token_cred(client, "team", scope="group").json()
+    mine = token_cred(client, "mine").json()
+    create_app(client, "first", git_credential_id=mine["id"])
+    with db.session_scope() as s:
+        attach = credentials.attachable_credential
+        # viewers can't change apps at all; the credential's rule says no too
+        assert _refusal(lambda: attach(s, team["id"], VERA, REPO)) == (
+            403, "you can't use git credential 'team' (not one of your groups')")  # fmt: skip
+        assert _refusal(lambda: attach(s, mine["id"], ALICE, REPO)) == (
+            409, "git credential 'mine' belongs to another app")  # fmt: skip
+        assert _refusal(lambda: attach(s, team["id"], OTTO, REPO)) == (
+            422, f"unknown git credential {team['id']!r}")  # fmt: skip
+        assert _refusal(lambda: attach(s, "nope", ADMIN, REPO)) == (
+            422, "unknown git credential 'nope'")  # fmt: skip
+        assert _refusal(lambda: attach(s, team["id"], ALICE, "https://gitlab.com/a/b")) == (
+            422, "git credential 'team': the credential is for github.com, but the repository "
+            "is on gitlab.com: a credential is only sent to its own host")  # fmt: skip
+
+
+def test_the_access_test_has_its_own_timeout(client, git):
+    as_user(client, ALICE)
+    cred = token_cred(client).json()
+    create_app(client, git_credential_id=cred["id"])
+    assert git.timeouts[-1] == 20  # shorter than the poller's: the request waits
+
+
+def test_an_undecryptable_credential_fails_the_access_test(client, git):
+    """After the platform's encryption key changed, say."""
+    from cryptography.fernet import Fernet
+
+    from orbital import db
+    from orbital.models import GitCredential
+
+    as_user(client, ALICE)
+    cred = token_cred(client).json()
+    with db.session_scope(write=True) as s:
+        s.get(GitCredential, cred["id"]).secret = (
+            Fernet(Fernet.generate_key()).encrypt(b"x").decode()
+        )
+    r = create_app(client, git_credential_id=cred["id"])
+    assert (r.status_code, r.json()["detail"]) == (
+        422,
+        "repository access test with git credential 'gh' failed: git credential 'gh' can't "
+        "be decrypted with the platform's encryption key (rotated?): create it again",
+    )
+    assert git.calls == []
+
+
+class _Clock(datetime):
+    """now(UTC) is MOMENT; now() without a zone is a naive local time five
+    hours off, what a missing UTC would store on a server elsewhere."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return MOMENT if tz is UTC else (MOMENT + timedelta(hours=5)).replace(tzinfo=None)
+
+
+MOMENT = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+def test_the_access_test_records_its_use_in_utc(client, monkeypatch):
+    from orbital.api import credentials
+
+    monkeypatch.setattr(credentials, "datetime", _Clock)
+    as_user(client, ALICE)
+    cred = token_cred(client).json()
+    create_app(client, git_credential_id=cred["id"])
+    assert listed(client)["gh"]["last_used_at"] == "2026-12-01T12:00:00Z"
 
 
 def test_create_an_app_with_a_credential_tests_access_first(client, git):
@@ -400,10 +556,24 @@ def test_viewers_see_a_group_credential_but_cant_attach_it(client):
     cred = GitCredential(name="t", kind=GitCredentialKind.https_token, host="github.com",
                          scope=GitCredentialScope.group, owner_groups=["data-team"],
                          created_by="x", secret="")  # fmt: skip
-    assert can_attach_credential(ALICE, cred, None, None)
-    assert not can_attach_credential(VERA, cred, None, None)
-    assert not can_attach_credential(OTTO, cred, None, None)
-    assert can_attach_credential(ADMIN, cred, None, None)
+    assert can_attach_credential(ALICE, cred, None)
+    assert not can_attach_credential(VERA, cred, None)
+    assert not can_attach_credential(OTTO, cred, None)
+    assert can_attach_credential(ADMIN, cred, None)
+
+
+def test_an_apps_credential_is_attached_once():
+    from orbital.api.security import can_attach_credential
+    from orbital.models import App, GitCredential, GitCredentialKind, GitCredentialScope
+
+    mine = GitCredential(name="m", kind=GitCredentialKind.https_token, host="github.com",
+                         scope=GitCredentialScope.app, owner_groups=[],
+                         created_by=ALICE.email, secret="")  # fmt: skip
+    assert can_attach_credential(ALICE, mine, None)
+    assert not can_attach_credential(ALBERT, mine, None)  # its creator's until attached
+    bound = App(id="a1", slug="first", owner_groups=["data-team"])
+    for user in (ALICE, ALBERT, ADMIN):
+        assert not can_attach_credential(user, mine, bound)  # then that app's
 
 
 def test_update_attaches_replaces_and_detaches(client, git):
@@ -440,9 +610,9 @@ def test_update_records_the_change_in_the_activity_feed(client):
     client.patch(f"{API}/apps/{app['id']}", json={"git_credential_id": team["id"]})
     client.patch(f"{API}/apps/{app['id']}", json={"git_credential_id": None})
     as_user(client, ADMIN)
-    texts = [e["text"] for e in client.get(f"{API}/admin/activity").json()]
-    assert "repository access: team" in texts
-    assert "repository access: none (public repository)" in texts
+    events = {e["text"]: e for e in client.get(f"{API}/admin/activity").json()}
+    for text in ("repository access: team", "repository access: none (public repository)"):
+        assert (events[text]["level"], events[text]["actor"]) == ("info", ALICE.email)
 
 
 def test_update_tests_access_on_the_apps_branch(client, git):
@@ -556,10 +726,12 @@ def platform(any_db_client, cluster, monkeypatch):
 
     def resolve(repo_url, branch, auth=None):
         calls.append(auth)
+        resolve.locations.append((repo_url, branch))
         if getattr(resolve, "error", None):
             raise gitutil.GitError(resolve.error)
         return "a" * 40
 
+    resolve.locations = []
     monkeypatch.setattr(reconciler, "resolve_branch_head", resolve)
     as_user(any_db_client, ALICE)
     return any_db_client, reconciler.Reconciler(), cluster, resolve, calls
@@ -570,12 +742,13 @@ def _builds_ns():
 
 
 def test_a_private_build_gets_its_credential_for_the_clone_only(platform):
-    client, rec, cluster, _, calls = platform
+    client, rec, cluster, resolve, calls = platform
     cred = token_cred(client, "team", scope="group").json()
     app = create_app(client, git_credential_id=cred["id"]).json()
     rec.tick()
 
     assert calls[-1].secret == TOKEN  # the commit lookup used it
+    assert resolve.locations[-1] == (REPO, "main")
     built = client.get(f"{API}/apps/{app['id']}").json()
     assert built["state"] == "building"
     build_id = built["current_build_id"]
@@ -587,6 +760,10 @@ def test_a_private_build_gets_its_credential_for_the_clone_only(platform):
     assert {"name": "git-credential", "secret": {"secretName": f"build-{build_id}-git",
                                                   "defaultMode": 0o444}} in volumes  # fmt: skip
     assert TOKEN not in str(job)
+
+    # while it runs, the credential stays (the clone may not have started)
+    rec.tick()
+    assert ("secret", _builds_ns(), f"build-{build_id}-git") in cluster.objects
 
     # the build ends: its credential goes at once, not with the Job's TTL
     cluster.finish_job(_builds_ns(), f"build-{build_id}", ok=True)
@@ -722,3 +899,70 @@ def test_deleting_an_app_deletes_its_own_credential_not_shared_ones(platform):
     assert client.get(f"{API}/apps").json() == []
     assert set(listed(client)) == {"team"}
     assert not [k for k in cluster.objects if k[0] == "secret" and k[1] == _builds_ns()]
+
+
+def test_a_timed_out_private_build_deletes_its_credential(platform):
+    from datetime import UTC, datetime, timedelta
+
+    from orbital import db
+    from orbital.models import Build
+
+    client, rec, cluster, _, _ = platform
+    cred = token_cred(client).json()
+    app = create_app(client, git_credential_id=cred["id"]).json()
+    rec.tick()
+    build_id = client.get(f"{API}/apps/{app['id']}").json()["current_build_id"]
+    with db.session_scope(write=True) as s:
+        s.get(Build, build_id).created_at = datetime.now(UTC) - timedelta(days=1)
+    rec.tick()  # the Job never reported anything: the reconciler gives up
+    shown = client.get(f"{API}/apps/{app['id']}").json()
+    assert shown["state"] == "build_failed" and "build timed out" in shown["error"]
+    assert ("secret", _builds_ns(), f"build-{build_id}-git") not in cluster.objects
+
+
+def test_builds_record_the_credentials_use_in_utc(platform, monkeypatch):
+    from orbital import db
+    from orbital.k8s import reconciler
+    from orbital.models import GitCredential
+
+    client, rec, _, _, _ = platform
+    cred = token_cred(client).json()
+    create_app(client, git_credential_id=cred["id"])
+    with db.session_scope(write=True) as s:
+        s.get(GitCredential, cred["id"]).last_used_at = None  # (the access test's)
+    monkeypatch.setattr(reconciler, "datetime", _Clock)
+    rec.tick()
+    assert listed(client)["gh"]["last_used_at"] == "2026-12-01T12:00:00Z"
+
+
+def test_deleting_an_app_keeps_a_credential_another_app_uses(platform):
+    """An app's own credential is that app's alone (attaching takes its row
+    lock); should another app use it anyway, deleting the first app leaves
+    it to the second."""
+    from orbital import db
+    from orbital.models import App
+
+    client, rec, _, _, _ = platform
+    mine = token_cred(client, "mine").json()
+    first = create_app(client, "first", git_credential_id=mine["id"]).json()
+    second = create_app(client, "second").json()
+    with db.session_scope(write=True) as s:
+        s.get(App, second["id"]).git_credential_id = mine["id"]
+    client.delete(f"{API}/apps/{first['id']}")
+    rec.tick()
+    assert listed(client)["mine"]["apps"] == ["second"]
+
+
+def test_which_build_jobs_mount_a_credential():
+    from types import SimpleNamespace as NS
+
+    from orbital.k8s.reconciler import _mounts_git_credential
+
+    def job(*volumes):
+        return NS(spec=NS(template=NS(spec=NS(volumes=[NS(name=v) for v in volumes]))))
+
+    assert _mounts_git_credential(job("workspace", "git-credential"))
+    assert not _mounts_git_credential(job("workspace", "scripts"))
+    assert not _mounts_git_credential(job())
+    assert not _mounts_git_credential(NS(spec=NS(template=NS(spec=NS(volumes=None)))))
+    assert not _mounts_git_credential(NS(status=None))  # tests' minimal Jobs

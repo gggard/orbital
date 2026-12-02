@@ -38,7 +38,7 @@ from ..schemas import (
     VulnerabilityOut,
     WebhookSecretOut,
 )
-from .credentials import apps_using, attachable_credential, check_access
+from .credentials import attachable_credential, check_access, credential_apps
 from .security import (
     User,
     get_current_user,
@@ -195,7 +195,7 @@ def create_app(
     _validate_hibernate_timeout(payload.hibernate_after_seconds, settings)
     cred = None
     if payload.git_credential_id is not None:
-        cred = attachable_credential(db, payload.git_credential_id, user, None, payload.repo_url)
+        cred = attachable_credential(db, payload.git_credential_id, user, payload.repo_url)
         check_access(cred, payload.repo_url, payload.branch, settings)
     app = App(
         slug=payload.slug,
@@ -352,11 +352,11 @@ def _apply_git_credential(
         return
     cred = None
     if payload.git_credential_id is not None:
-        cred = attachable_credential(db, payload.git_credential_id, user, app.id, app.repo_url)
+        cred = attachable_credential(db, payload.git_credential_id, user, app.repo_url)
         check_access(cred, app.repo_url, app.branch, settings)
     app.git_credential = cred
     db.flush()
-    if old is not None and old.scope == GitCredentialScope.app and not apps_using(db, [old.id]):
+    if old is not None and old.scope == GitCredentialScope.app and not credential_apps(db, old.id):
         db.delete(old)
     activity.record(
         db,
