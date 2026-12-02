@@ -483,25 +483,47 @@ changes to the code (a `<` becomes `<=`, a condition is dropped, a value is
 replaced), runs the tests that reach each one, and reports the **surviving
 mutants**, the changes no test noticed.
 
-It covers the security-critical modules listed under `[tool.mutmut]` in
-`pyproject.toml`: authentication and permissions (`api/security.py`, git
-credentials' included), secret encryption (`crypto.py`), git credentials
-for private repositories (`gitcred.py`: validation, the hosts a credential
-may reach, redaction, handing it to git), registry credentials
-(`registry_auth.py`) and input validation (`schemas.py`), with the unit
-tests that exercise them. (The
-permission table in `access.py` is data, which mutmut doesn't change: the
-authorization matrix test checks it.) All of their mutants are killed today,
-so a survivor in the weekly run is new: a change that lost its test. It is too slow for every PR: the **Mutation
-testing** workflow (`.github/workflows/mutation.yml`) runs it on Sundays and
-on demand. Its summary has each module's score, and the `mutation-report`
-artifact has every survivor's diff. Survivors don't fail the run.
+It covers the modules listed under `[tool.mutmut]` in `pyproject.toml`, with
+the fast, deterministic tests that exercise them:
+
+- the security-critical ones: authentication and permissions
+  (`api/security.py`, git credentials' included), secret encryption
+  (`crypto.py`), git credentials for private repositories (`gitcred.py`:
+  validation, the hosts a credential may reach, redaction, handing it to
+  git), registry credentials (`registry_auth.py`) and input validation
+  (`schemas.py`);
+- what the platform does with apps: the app routes (`api/apps.py`), the
+  reconciler (`k8s/reconciler.py`) and the Kubernetes objects it applies
+  (`k8s/resources.py`).
+
+(The permission table in `access.py` is data, which mutmut doesn't change:
+the authorization matrix test checks it. Log statements are skipped: what
+they say can't change what the code does.) All of their mutants are killed
+today, so a survivor in the weekly run is new: a change that lost its test.
+It runs in a few minutes; the **Mutation testing** workflow
+(`.github/workflows/mutation.yml`) runs it on Sundays and on demand. Its
+summary has each module's score, and the `mutation-report` artifact has
+every survivor's diff. Survivors don't fail the run.
 
 ```bash
 .venv/bin/mutmut run                     # in ./mutants (gitignored); reruns only what changed
 .venv/bin/mutmut results                 # the survivors
 .venv/bin/mutmut show <mutant>           # one survivor's diff
 .venv/bin/python scripts/mutation_report.py   # the score table
+```
+
+Two **snapshot tests** do much of the work for the reconciler and the
+Kubernetes objects. `tests/test_reconciler_golden.py` drives the real
+reconciler through two apps' whole lives on the in-memory cluster
+(`tests/fake_k8s.py`) and compares every object, app row, build, scan and
+activity entry with `tests/snapshots/reconciler_lifecycle.yaml`;
+`tests/test_resources_golden.py` does the same for the objects
+`resources.py` builds in each configuration (`tests/snapshots/resources.yaml`).
+When a change to them is intended, regenerate the records and review the
+diff like any other change:
+
+```bash
+ORBITAL_UPDATE_SNAPSHOTS=1 .venv/bin/pytest tests/test_reconciler_golden.py tests/test_resources_golden.py
 ```
 
 For each survivor, either:

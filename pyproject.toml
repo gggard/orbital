@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 dependencies = [
     "fastapi>=0.165.0",
-    "uvicorn[standard]>=0.54.0",
+    "uvicorn[standard]>=0.55.0",
     "sqlalchemy>=2.1.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
@@ -29,7 +29,7 @@ dev = [
     "ruff>=0.17.6",
     "mypy>=2.4.1",
     "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
-    "pyyaml>=6.0.3",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
+    "pyyaml>=6.0.4",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
     "mutmut>=3.3",
 ]
 docs = [
@@ -95,14 +95,24 @@ warn_redundant_casts = true
 # functions. test_authz_matrix.py and test_access_doc.py check it.)
 source_paths = [
     "src/orbital/api/security.py",
+    "src/orbital/api/webhooks.py",
     "src/orbital/crypto.py",
     "src/orbital/gitcred.py",
     "src/orbital/registry_auth.py",
     "src/orbital/schemas.py",
+    # what the platform does with apps: the API's app routes, the reconciler
+    # and the Kubernetes objects it applies
+    "src/orbital/api/apps.py",
+    "src/orbital/k8s/reconciler.py",
+    "src/orbital/k8s/resources.py",
 ]
 also_copy = ["src/"]
-# the unit tests that exercise them (fast and in-process: no chart, cluster
-# or subprocess tests, which would make each mutant take minutes)
+# log statements: what they say can't change what the code does
+do_not_mutate_patterns = ['^\s*log\.(debug|info|warning|error|exception)\(']
+# the unit tests that exercise them (fast, in-process and deterministic: no
+# chart, cluster or subprocess tests, which would make each mutant take
+# minutes, nor the randomized model and concurrency tests, whose verdict on a
+# mutant could change from run to run)
 pytest_add_cli_args_test_selection = [
     "tests/test_crypto.py",
     "tests/test_security.py",
@@ -116,6 +126,29 @@ pytest_add_cli_args_test_selection = [
     "tests/test_api.py",
     "tests/test_static_apps.py",
     "tests/test_build_inputs_properties.py",
+    "tests/test_reconciler_step.py",
+    "tests/test_hibernation.py",
+    "tests/test_routing.py",
+    "tests/test_rollout_health.py",
+    "tests/test_delete_app.py",
+    "tests/test_gc_orphaned_resources.py",
+    "tests/test_git_poll.py",
+    "tests/test_scan.py",
+    "tests/test_stuck_build.py",
+    "tests/test_manifest_policy.py",
+    "tests/test_pod_security.py",
+    "tests/test_builder.py",
+    "tests/test_digests.py",
+    "tests/test_sample_metrics.py",
+    "tests/test_activity.py",
+    "tests/test_metrics.py",
+    "tests/test_admin.py",
+    "tests/test_inspect.py",
+    "tests/test_reconciler_golden.py",
+    "tests/test_resources_golden.py",
+    "tests/test_reconciler_edges.py",
+    "tests/test_apps_rules.py",
+    "tests/test_webhooks.py",
     "tests/test_gitcred.py",
     "tests/test_git_credentials.py",
 ]

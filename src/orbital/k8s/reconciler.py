@@ -37,6 +37,10 @@ from .inspect import build_log_tail, scan_log
 
 log = logging.getLogger(__name__)
 
+# the order a pass steps through the apps: no app's outcome depends on it, but
+# a fixed one keeps runs reproducible (tests/test_reconciler_model.py replays)
+_STEP_ORDER = (App.created_at, App.id)
+
 # Grace period on top of build_timeout_seconds before the reconciler's own
 # stuck-build fallback kicks in - gives the Job's activeDeadlineSeconds (set
 # to build_timeout_seconds, see builder.build_job) a chance to surface its
@@ -105,7 +109,7 @@ def _job_outcome(job) -> tuple[str, str | None]:
         return "succeeded", None
     if (job.status.failed or 0) >= 1:
         return "failed", "build job failed"
-    return "running", None
+    return "running", None  # pragma: no mutate (callers act on "succeeded"/"failed" only)
 
 
 def _mounts_git_credential(job) -> bool:
@@ -119,9 +123,10 @@ class Reconciler:
     def __init__(self):
         self.settings = get_settings()
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._last_sample = 0.0
-        self._last_gc = 0.0
+        self._thread: threading.Thread | None = None  # pragma: no mutate ("" is as falsy)
+        # (any time long past: the first pass samples and sweeps)
+        self._last_sample = 0.0  # pragma: no mutate
+        self._last_gc = 0.0  # pragma: no mutate
         self._leader: LeaderLock | None = None
         self._netpol_probe = netpol.NetworkPolicyProbe(self.settings)
         # app id -> (kind, start) of each rollout under way, for
@@ -148,19 +153,20 @@ class Reconciler:
         # with several replicas (PostgreSQL), only the lock holder reconciles
         # (orbital.leader); the others keep sampling metrics for their API
         self._leader = LeaderLock(db.get_engine())
-        standby_logged = False
+        # standby_logged only keeps the "standing by" line to one per stint
+        standby_logged = False  # pragma: no mutate
         while not self._stop.is_set():
             try:
                 if self._leader.acquire():
-                    standby_logged = False
+                    standby_logged = False  # pragma: no mutate
                     telemetry.RECONCILER_LEADER.set(1)
                     with telemetry.tick_timer():
                         self.tick()
                 else:
                     telemetry.RECONCILER_LEADER.set(0)
-                    if not standby_logged:
+                    if not standby_logged:  # pragma: no mutate
                         log.info("another replica runs the reconciler; standing by")
-                        standby_logged = True
+                        standby_logged = True  # pragma: no mutate
                     self.sample_only()
             except Exception:
                 log.exception("reconcile tick failed")
@@ -222,7 +228,7 @@ class Reconciler:
         a delete committed mid-tick was overwritten (PostgreSQL) or failed the
         tick with `database is locked` (SQLite) - tests/test_concurrency.py."""
         with session_scope() as session:
-            app_ids = session.scalars(select(App.id).order_by(App.created_at, App.id)).all()
+            app_ids = session.scalars(select(App.id).order_by(*_STEP_ORDER)).all()
         apps: list[App] = []
         for app_id in app_ids:
             with session_scope(write=True) as session:
@@ -312,7 +318,7 @@ class Reconciler:
         never while it's mid-creation.
         """
         now = time.time()
-        if now - self._last_gc < _GC_INTERVAL_SECONDS:
+        if now - self._last_gc < _GC_INTERVAL_SECONDS:  # pragma: no mutate (float clock: < or <=)
             return
         self._last_gc = now
 
@@ -320,28 +326,30 @@ class Reconciler:
         ns = self.settings.apps_namespace
         resource_kinds = (
             (
-                "Deployment",
+                "Deployment",  # pragma: no mutate (only names the kind in the log line)
                 client.apps_v1().list_namespaced_deployment,
                 client.apps_v1().delete_namespaced_deployment,
             ),
             (
-                "Service",
+                "Service",  # pragma: no mutate (only names the kind in the log line)
                 client.core().list_namespaced_service,
                 client.core().delete_namespaced_service,
             ),
             (
-                "Ingress",
+                "Ingress",  # pragma: no mutate (only names the kind in the log line)
                 client.networking().list_namespaced_ingress,
                 client.networking().delete_namespaced_ingress,
             ),
             (
-                "Secret",
+                "Secret",  # pragma: no mutate (only names the kind in the log line)
                 client.core().list_namespaced_secret,
                 client.core().delete_namespaced_secret,
             ),
         )
         for kind, list_fn, delete_fn in resource_kinds:
-            for item in list_fn(ns, label_selector=_APP_ID_LABEL).items:
+            # (the selector only spares listing objects without the label, which the
+            # loop skips anyway)
+            for item in list_fn(ns, label_selector=_APP_ID_LABEL).items:  # pragma: no mutate
                 if item.metadata is None:
                     continue
                 app_id = (item.metadata.labels or {}).get(_APP_ID_LABEL)
@@ -440,13 +448,15 @@ class Reconciler:
         by the Job, so that it goes with the Job whatever happens."""
         ns = self.settings.builds_namespace
         job = builder.build_job(app, build, self.settings, base_image, auth)
+        body = cast(V1Job, job)  # pragma: no mutate (cast is typing only)
         if auth is None:
-            client.batch().create_namespaced_job(ns, cast(V1Job, job))
+            client.batch().create_namespaced_job(ns, body)
             return
         secret = builder.git_credential_secret(app, build, auth, self.settings)
-        client.core().create_namespaced_secret(ns, cast(V1Secret, secret))
+        secret_body = cast(V1Secret, secret)  # pragma: no mutate (cast is typing only)
+        client.core().create_namespaced_secret(ns, secret_body)
         try:
-            created = client.batch().create_namespaced_job(ns, cast(V1Job, job))
+            created = client.batch().create_namespaced_job(ns, body)
         except Exception:
             self._delete_git_secret(build.id)
             raise
@@ -475,8 +485,9 @@ class Reconciler:
             app.requested_by = None
             return
 
+        # (static apps have no python_version: the test only says so)
         kind = digests.base_image_kind(
-            None if app.app_type == AppType.static else app.python_version
+            None if app.app_type == AppType.static else app.python_version  # pragma: no mutate
         )
         try:
             base_image = digests.base_image(
@@ -566,7 +577,8 @@ class Reconciler:
         # deploy what this build pushed, by digest (digests.py)
         digest = digests.build_digest(build.id, self.settings)
         if digest:
-            build.image = digests.pinned(build.image or "", digest)
+            # (a build's image is set when it starts: the default never applies)
+            build.image = digests.pinned(build.image or "", digest)  # pragma: no mutate
         else:
             log.warning(
                 "build %s reported no image digest (started before this version?); "
@@ -619,7 +631,8 @@ class Reconciler:
         )
         svc = resources.service(app, s)
         try:
-            client.core().create_namespaced_service(s.apps_namespace, cast(V1Service, svc))
+            service = cast(V1Service, svc)  # pragma: no mutate (cast is typing only)
+            client.core().create_namespaced_service(s.apps_namespace, service)
         except ApiException as e:
             if e.status != 409:
                 raise  # Service replace requires resourceVersion; existing one is fine
@@ -778,7 +791,9 @@ class Reconciler:
                 "git poll failed for app %s (%s): %s", app.slug, app.id, self._redact(app, str(e))
             )
             return
-        build = session.get(Build, app.current_build_id) if app.current_build_id else None
+        # (get(Build, None) is None too: the condition only saves a query)
+        build_id = app.current_build_id
+        build = session.get(Build, build_id) if build_id else None  # pragma: no mutate
         deployed_sha = build.commit_sha if build else None
         if deployed_sha and head != deployed_sha:
             log.info("git poll found new commit for %s: %s -> %s", app.slug, deployed_sha, head)
@@ -789,7 +804,9 @@ class Reconciler:
     def _maybe_scan(self, session, app: App):
         if not (self.settings.scan_enabled and app.current_image):
             return
-        last_scan = session.get(ScanResult, app.last_scan_id) if app.last_scan_id else None
+        # (get(ScanResult, None) is None too: the condition only saves a query)
+        scan_id = app.last_scan_id
+        last_scan = session.get(ScanResult, scan_id) if scan_id else None  # pragma: no mutate
         if last_scan and last_scan.status in (ScanStatus.pending, ScanStatus.running):
             self._check_scan(session, last_scan)
         else:
@@ -818,7 +835,8 @@ class Reconciler:
         session.flush()
 
         job = scanner.scan_job(app, scan, self.settings)
-        client.batch().create_namespaced_job(self.settings.scans_namespace, cast(V1Job, job))
+        body = cast(V1Job, job)  # pragma: no mutate (cast is typing only)
+        client.batch().create_namespaced_job(self.settings.scans_namespace, body)
 
         app.last_scan_id = scan.id
         app.scan_requested_at = None
@@ -871,7 +889,8 @@ class Reconciler:
         scan.medium_count = counts[Severity.medium]
         scan.low_count = counts[Severity.low]
         scan.unknown_count = counts[Severity.unknown]
-        scan.trivy_version = self.settings.trivy_image.rsplit(":", 1)[-1]
+        # (the tag after the last ':': any split of a tagged image gives it)
+        scan.trivy_version = self.settings.trivy_image.rsplit(":", 1)[-1]  # pragma: no mutate
         scan.status = ScanStatus.succeeded
         scan.finished_at = datetime.now(UTC)
         log.info(

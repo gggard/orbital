@@ -198,10 +198,44 @@ requests.post(f"{BASE}/apps/{app_id}/deploy").raise_for_status()
 await fetch(`${BASE}/apps/${appId}/deploy`, { method: "POST" });
 ```
 
+### Push webhook
+
 Automatic redeploy-on-push is available too: each app has a
 `webhook_path` (returned in `AppOut`); point your git host's push webhook at
 `POST /webhooks/apps/{app_id}/{token}` and pushes to the tracked branch
-redeploy without any polling.
+redeploy without any polling. Every delivery gets a `202` whose `status`
+says what happened:
+
+| Delivery | `status` |
+|---|---|
+| a push to the tracked branch (GitHub, GitLab, Gitea, Forgejo) | `deploy scheduled` |
+| the same, while the app is building | `deploy scheduled after the current build` (the next build starts when this one ends) |
+| a push to another branch, a tag, a deleted branch | `ignored (...)` |
+| a push of the commit the app already runs (or is building) | `ignored (... is already deployed)` |
+| another event (`ping`, pull requests, `Tag Push Hook`...) | `ignored (<event> event)` |
+| any other body (a generic sender, `curl -X POST`) | `deploy scheduled` |
+
+Payloads larger than 5 MiB get a `413`.
+
+**Webhook secret.** `POST /apps/{id}/webhook-secret` generates a secret
+(replacing any previous one) and returns it once, as `{"secret": "..."}`;
+`AppOut.webhook_secret_set` then reads `true`. From then on a delivery must
+carry one of the git hosts' signatures, or it gets a `401`:
+
+- `X-Hub-Signature-256: sha256=<hex>` (GitHub, Gitea, Forgejo), or
+  `X-Gitea-Signature` / `X-Forgejo-Signature` / `X-Gogs-Signature: <hex>`,
+  the HMAC-SHA256 of the raw body with the secret as key;
+- `X-Gitlab-Token: <secret>` (GitLab).
+
+A generic sender signs the same way as GitHub:
+
+```bash
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | cut -d' ' -f2)
+curl -sX POST "$ORBITAL$WEBHOOK_PATH" -H "X-Hub-Signature-256: sha256=$SIG" -d "$BODY"
+```
+
+`DELETE /apps/{id}/webhook-secret` removes it: unsigned deliveries are
+accepted again.
 
 ## Monitoring an app
 

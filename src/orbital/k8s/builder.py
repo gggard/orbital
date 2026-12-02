@@ -117,14 +117,21 @@ def _init_containers(
     the Dockerfile): two containers so that the credential is mounted into
     the clone step alone. Both read untrusted repository content: Pod
     Security "restricted", whatever the build mode."""
-    common = {
-        "image": settings.git_image,
-        "securityContext": _FETCH_SECURITY,
-        "resources": {
-            "requests": {"cpu": "100m", "memory": "128Mi"},
-            "limits": {"cpu": "1", "memory": "1Gi"},
-        },
-    }
+
+    def container(name: str, script: str, env: list[dict], mounts: list[dict]) -> dict:
+        return {
+            "name": name,
+            "image": settings.git_image,
+            "command": ["sh", f"/scripts/{script}"],
+            "env": env,
+            "securityContext": _FETCH_SECURITY,
+            "resources": {
+                "requests": {"cpu": "100m", "memory": "128Mi"},
+                "limits": {"cpu": "1", "memory": "1Gi"},
+            },
+            "volumeMounts": mounts,
+        }
+
     workspace_env = [
         {"name": "SRC_DIR", "value": SRC_DIR},
         # a pod-private emptyDir, not the shared /tmp
@@ -149,28 +156,17 @@ def _init_containers(
         fetch_mounts.append(
             {"name": "git-credential", "mountPath": GIT_CREDENTIAL_DIR, "readOnly": True}
         )
+    detect_env = [
+        {"name": "APP_TYPE", "value": app.app_type.value},
+        {"name": "MAIN_FILE", "value": app.main_file or ""},
+        {"name": "BUILD_COMMAND", "value": app.build_command or ""},
+        {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
+        {"name": "BASE_IMAGE", "value": base_image},
+        *workspace_env,
+    ]
     return [
-        {
-            "name": "fetch",
-            **common,
-            "command": ["sh", "/scripts/fetch.sh"],
-            "env": fetch_env,
-            "volumeMounts": fetch_mounts,
-        },
-        {
-            "name": "detect",
-            **common,
-            "command": ["sh", "/scripts/detect.sh"],
-            "env": [
-                {"name": "APP_TYPE", "value": app.app_type.value},
-                {"name": "MAIN_FILE", "value": app.main_file or ""},
-                {"name": "BUILD_COMMAND", "value": app.build_command or ""},
-                {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
-                {"name": "BASE_IMAGE", "value": base_image},
-                *workspace_env,
-            ],
-            "volumeMounts": mounts,
-        },
+        container("fetch", "fetch.sh", fetch_env, fetch_mounts),
+        container("detect", "detect.sh", detect_env, mounts),
     ]
 
 

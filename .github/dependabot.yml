@@ -16,6 +16,11 @@ updates:
     directory: "/ui"
     schedule:
       interval: "weekly"
+    # react-dom requires the matching react version, so separate PRs for them
+    # can't install on their own (#339); keep the React family in one PR
+    groups:
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

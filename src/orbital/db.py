@@ -144,6 +144,7 @@ _APPS_NEW_COLUMNS = [
     ("last_scan_id", "VARCHAR(12)", None),
     ("scan_requested_at", "DATETIME", None),
     ("requested_by", "VARCHAR(255)", None),
+    ("webhook_secret", "TEXT", None),
     # git_credentials exists by then: create_all runs before migrate()
     ("git_credential_id", "VARCHAR(12) REFERENCES git_credentials (id)", None),
 ]

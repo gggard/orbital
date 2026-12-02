@@ -284,6 +284,8 @@ class AppOut(BaseModel):
     latest_scan: ScanOut | None
     url: str
     webhook_path: str
+    # deliveries to webhook_path must be signed with the app's webhook secret
+    webhook_secret_set: bool
     hibernate_enabled: bool
     hibernate_after_seconds: int | None
     poll_enabled: bool
@@ -299,6 +301,11 @@ class AppOut(BaseModel):
 
 class SecretsIn(BaseModel):
     secrets_toml: str
+
+
+class WebhookSecretOut(BaseModel):
+    # shown once, when generated
+    secret: str
 
 
 class MetricsPoint(BaseModel):

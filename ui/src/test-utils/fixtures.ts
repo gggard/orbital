@@ -31,6 +31,7 @@ export function makeApp(overrides: Partial<AppOut> = {}): AppOut {
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/a1/token",
+    webhook_secret_set: false,
     hibernate_enabled: false,
     hibernate_after_seconds: null,
     poll_enabled: false,

@@ -43,6 +43,7 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/1",
+    webhook_secret_set: false,
     hibernate_enabled: false,
     hibernate_after_seconds: null,
     poll_enabled: false,
