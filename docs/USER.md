@@ -67,7 +67,8 @@ credential…* and paste it:
   deploy any repository its credential reads — and a shared credential
   reaches everything it can read for all of its groups' creators.
 
-From a terminal: `orbital credentials create`, then
+From a terminal or CI: `orbital credentials create` (the secret from an
+environment variable such as `ORBITAL_GIT_TOKEN`, a file or a prompt), then
 `orbital apps create … --git-credential NAME` (see the
 [CLI guide](CLI.md#private-repositories)).
 

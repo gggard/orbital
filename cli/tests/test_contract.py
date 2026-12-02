@@ -273,3 +273,54 @@ def test_apply_with_a_git_credential(cli, server, git, tmp_path):
     assert plan["changes"] == {"git_credential": {"from": "team", "to": ""}}
     r = cli("apply", "-f", str(path))
     assert r.exit_code == 0 and json.loads(r.stdout)["git_credential_name"] is None
+
+
+def test_credentials_from_the_environment(cli, server, git, tmp_path):
+    """CI secret stores hand secrets over as environment variables: no file,
+    no argument holds them."""
+    r = cli("credentials", "create", "env-token", "--host", "github.com",
+            env={"ORBITAL_GIT_TOKEN": TOKEN})  # fmt: skip
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["kind"] == "https_token"
+    assert TOKEN not in r.output
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    key = ed25519.Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+        serialization.NoEncryption(),
+    ).decode()  # fmt: skip
+    ssh_env = {"ORBITAL_GIT_PRIVATE_KEY": key, "ORBITAL_GIT_KNOWN_HOSTS": KNOWN_HOSTS}
+    r = cli("credentials", "create", "env-key", "--host", "github.com", env=ssh_env)
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["kind"] == "ssh_key"
+    assert key.splitlines()[1] not in r.output
+
+    # a file given explicitly wins over the environment
+    (tmp_path / "known_hosts").write_text(KNOWN_HOSTS)
+    r = cli("credentials", "create", "file-wins", "--host", "github.com",
+            "--known-hosts-file", str(tmp_path / "known_hosts"),
+            env={"ORBITAL_GIT_PRIVATE_KEY": key, "ORBITAL_GIT_KNOWN_HOSTS": "garbage"})  # fmt: skip
+    assert r.exit_code == 0, r.output
+    (tmp_path / "token").write_text(TOKEN)
+    r = cli("credentials", "create", "token-file-wins", "--host", "github.com",
+            "--token-file", str(tmp_path / "token"),
+            env={"ORBITAL_GIT_TOKEN": "short", "ORBITAL_GIT_PRIVATE_KEY": key})  # fmt: skip
+    assert r.exit_code == 0 and json.loads(r.stdout)["kind"] == "https_token", r.output
+
+
+def test_credentials_from_the_environment_errors(cli, server, tmp_path):
+    key_and_token = {"ORBITAL_GIT_TOKEN": TOKEN, "ORBITAL_GIT_PRIVATE_KEY": "k"}
+    r = cli("credentials", "create", "x", "--host", "github.com", env=key_and_token)
+    assert r.exit_code == 2 and "both ORBITAL_GIT_TOKEN and ORBITAL_GIT_PRIVATE_KEY" in r.output
+    r = cli("credentials", "create", "x", "--host", "github.com",
+            env={"ORBITAL_GIT_PRIVATE_KEY": "k"})  # fmt: skip
+    assert r.exit_code == 2 and "ORBITAL_GIT_KNOWN_HOSTS" in r.output
+    # empty counts as unset: no token at all, and nothing to prompt with
+    r = cli("credentials", "create", "x", "--host", "github.com", env={"ORBITAL_GIT_TOKEN": ""})
+    assert r.exit_code == 2 and "pass the token in ORBITAL_GIT_TOKEN" in r.output
+    # a bad token from the environment is refused by the server, not echoed
+    r = cli("credentials", "create", "x", "--host", "github.com",
+            env={"ORBITAL_GIT_TOKEN": "short"})  # fmt: skip
+    assert r.exit_code == 6 and "characters long" in r.output

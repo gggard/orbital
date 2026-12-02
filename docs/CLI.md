@@ -185,12 +185,24 @@ printf '%s' "$APP_SECRETS_TOML" | orbital secrets set my-app -f - --wait
 
 A private repository needs a git credential: an HTTPS token or an SSH
 deploy key. Create it once, then name it when you create or update an app.
-The secret is read from a file or stdin (or a hidden prompt), never from a
-command-line argument, and no command or API response ever shows it again.
+The secret comes from an environment variable, a file or stdin (or a hidden
+prompt on a terminal), never from a command-line argument, and no command
+or API response ever shows it again.
+
+| Secret | Environment variable | Or |
+|---|---|---|
+| HTTPS token | `ORBITAL_GIT_TOKEN` | `--token-file FILE` (`-` for stdin), a prompt on a terminal |
+| SSH private key | `ORBITAL_GIT_PRIVATE_KEY` | `--private-key-file FILE` (`-` for stdin) |
+| The host's `known_hosts` lines (not secret) | `ORBITAL_GIT_KNOWN_HOSTS` | `--known-hosts-file FILE` |
+
+A file given explicitly wins over the environment. Without a file, the
+variable that's set decides the kind (setting both `ORBITAL_GIT_TOKEN` and
+`ORBITAL_GIT_PRIVATE_KEY` is refused as ambiguous); an empty variable
+counts as unset.
 
 ```bash
 # an HTTPS token from your CI secret store, for this one app
-printf '%s' "$GITHUB_TOKEN" | orbital credentials create sales-gh --host github.com --token-file -
+ORBITAL_GIT_TOKEN="$SALES_REPO_TOKEN" orbital credentials create sales-gh --host github.com
 orbital apps create sales --repo https://github.com/acme/sales --git-credential sales-gh --wait
 
 # an SSH deploy key, shared with the apps of a group
@@ -198,6 +210,14 @@ ssh-keyscan github.com > known_hosts     # check against GitHub's published fing
 orbital credentials create acme-deploy --host github.com \
   --private-key-file deploy_key --known-hosts-file known_hosts --group sales
 orbital apps update sales --git-credential acme-deploy
+```
+
+In GitHub Actions, map the repository secret into the step's environment:
+
+```yaml
+- run: orbital credentials create sales-gh --host github.com
+  env:
+    ORBITAL_GIT_TOKEN: ${{ secrets.SALES_REPO_TOKEN }}
 ```
 
 - Attaching a credential tests it first (`git ls-remote` of the app's
@@ -404,8 +424,8 @@ or times out (exit 7; the operation keeps running server-side).
 | Command | Description |
 |---|---|
 | `orbital credentials list` | Credentials you can see: name, kind, host, scope, the apps using them, creator, last use (never the secret) |
-| `orbital credentials create NAME --host HOST --token-file FILE\|- [--username U]` | An HTTPS token (no `--token-file`: a hidden prompt on a terminal) |
-| `orbital credentials create NAME --host HOST --private-key-file FILE --known-hosts-file FILE` | An SSH deploy key, unencrypted, with the host's `known_hosts` lines |
+| `orbital credentials create NAME --host HOST [--token-file FILE\|-] [--username U]` | An HTTPS token, from `ORBITAL_GIT_TOKEN` or `--token-file` (else a hidden prompt on a terminal) |
+| `orbital credentials create NAME --host HOST [--private-key-file FILE] [--known-hosts-file FILE]` | An SSH deploy key, unencrypted, from `ORBITAL_GIT_PRIVATE_KEY` or `--private-key-file`, with the host's `known_hosts` lines from `ORBITAL_GIT_KNOWN_HOSTS` or `--known-hosts-file` |
 | `orbital credentials delete NAME [--yes]` | Delete a credential; exit 5 while an app uses it |
 
 `create` takes `--group G` (repeatable) to share the credential with the

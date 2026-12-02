@@ -3,13 +3,16 @@ repositories (an HTTPS token or an SSH deploy key). Apps use one with
 `apps create/update --git-credential NAME` or `git_credential` in
 orbital.toml.
 
-Secrets are read from files or stdin (or a hidden prompt), never from a
-command-line argument, where they'd end up in shell history and process
-listings; the API never returns them.
+Secrets come from environment variables (ORBITAL_GIT_TOKEN,
+ORBITAL_GIT_PRIVATE_KEY, ORBITAL_GIT_KNOWN_HOSTS: what a CI secret store
+provides), files or stdin, or a hidden prompt - never from a command-line
+argument, where they'd end up in shell history and process listings. The
+API never returns them.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,6 +32,11 @@ credentials_app = typer.Typer(
 
 KINDS = {"https_token": "token", "ssh_key": "ssh key"}
 
+# where a new credential's secret comes from when no file is given
+TOKEN_ENV = "ORBITAL_GIT_TOKEN"
+PRIVATE_KEY_ENV = "ORBITAL_GIT_PRIVATE_KEY"
+KNOWN_HOSTS_ENV = "ORBITAL_GIT_KNOWN_HOSTS"
+
 CREDENTIAL_COLUMNS = [
     col("NAME", "name"),
     Column("KIND", lambda c: KINDS.get(str(c.get("kind")), c.get("kind"))),
@@ -45,6 +53,11 @@ CREDENTIAL_COLUMNS = [
     col("CREATED BY", "created_by"),
     Column("LAST USED", lambda c: ago(c.get("last_used_at")) if c.get("last_used_at") else None),
 ]
+
+
+def _env(name: str) -> str | None:
+    """An environment variable's value; set but empty counts as unset."""
+    return os.environ.get(name) or None
 
 
 def _read(path: Path, what: str) -> str:
@@ -78,7 +91,8 @@ def create_credential(
     token_file: Path | None = typer.Option(
         None,
         "--token-file",
-        help="HTTPS token: a file holding it, or '-' for stdin [default: prompt]",
+        help=f"HTTPS token: a file holding it, or '-' for stdin "
+        f"[default: ${TOKEN_ENV}, else a prompt]",
         allow_dash=True,
     ),
     username: str | None = typer.Option(
@@ -89,13 +103,15 @@ def create_credential(
     private_key_file: Path | None = typer.Option(
         None,
         "--private-key-file",
-        help="SSH deploy key: the unencrypted private key file ('-' for stdin)",
+        help=f"SSH deploy key: the unencrypted private key file ('-' for stdin) "
+        f"[default: ${PRIVATE_KEY_ENV}]",
         allow_dash=True,
     ),
     known_hosts_file: Path | None = typer.Option(
         None,
         "--known-hosts-file",
-        help="SSH deploy key: the host's known_hosts lines (ssh-keyscan HOST > FILE)",
+        help=f"SSH deploy key: the host's known_hosts lines (ssh-keyscan HOST > FILE) "
+        f"[default: ${KNOWN_HOSTS_ENV}]",
     ),
     group: list[str] = typer.Option(
         None,
@@ -106,33 +122,50 @@ def create_credential(
     ),
     platform: bool = typer.Option(False, "--platform", help="Usable by every app (admins only)"),
 ) -> None:
-    """Create a credential: an HTTPS token (--token-file, or a prompt) or an
-    SSH deploy key (--private-key-file and --known-hosts-file)."""
+    """Create a credential: an HTTPS token ($ORBITAL_GIT_TOKEN, --token-file
+    or a prompt) or an SSH deploy key ($ORBITAL_GIT_PRIVATE_KEY or
+    --private-key-file, with $ORBITAL_GIT_KNOWN_HOSTS or --known-hosts-file).
+    A file given explicitly wins over the environment."""
     s = get_state()
     if group and platform:
         raise usage("--group and --platform are exclusive")
     payload: dict[str, Any] = {"name": name, "host": host}
-    if private_key_file is not None:
+    if _wants_deploy_key(token_file, private_key_file):
         if token_file is not None or username is not None:
             raise usage("--token-file/--username are for HTTPS tokens, not SSH deploy keys")
-        if known_hosts_file is None:
-            raise usage("an SSH deploy key needs --known-hosts-file (ssh-keyscan HOST > FILE)")
-        if str(private_key_file) == "-" and str(known_hosts_file) == "-":
+        if (
+            private_key_file is not None
+            and known_hosts_file is not None
+            and (str(private_key_file) == str(known_hosts_file) == "-")
+        ):
             raise usage("only one of the files can be read from stdin")
-        payload |= {
-            "kind": "ssh_key",
-            "private_key": _read(private_key_file, "private key"),
-            "known_hosts": _read(known_hosts_file, "known_hosts"),
-        }
+        known_hosts = (
+            _read(known_hosts_file, "known_hosts")
+            if known_hosts_file is not None
+            else _env(KNOWN_HOSTS_ENV)
+        )
+        if known_hosts is None:
+            raise usage(
+                f"an SSH deploy key needs the host's known_hosts lines: set {KNOWN_HOSTS_ENV} "
+                "or pass --known-hosts-file (ssh-keyscan HOST > FILE)"
+            )
+        private_key = (
+            _read(private_key_file, "private key")
+            if private_key_file is not None
+            else _env(PRIVATE_KEY_ENV)
+        )
+        payload |= {"kind": "ssh_key", "private_key": private_key, "known_hosts": known_hosts}
     else:
         if known_hosts_file is not None:
             raise usage("--known-hosts-file is for SSH deploy keys (with --private-key-file)")
         if token_file is not None:
             token = _read(token_file, "token")
+        elif (from_env := _env(TOKEN_ENV)) is not None:
+            token = from_env
         elif s.interactive:
             token = typer.prompt("Token", hide_input=True, err=True)
         else:
-            raise usage("pass the token with --token-file FILE (or '-' for stdin)")
+            raise usage(f"pass the token in {TOKEN_ENV}, or with --token-file FILE ('-' for stdin)")
         payload |= {"kind": "https_token", "token": token.strip()}
         if username is not None:
             payload["username"] = username
@@ -149,6 +182,20 @@ def create_credential(
         emit(created, s.fmt, fields=[(c.header.lower(), c.get) for c in CREDENTIAL_COLUMNS])
         if not s.quiet:
             info(f"use it with: orbital apps create|update ... --git-credential {name}")
+
+
+def _wants_deploy_key(token_file: Path | None, private_key_file: Path | None) -> bool:
+    """A deploy key or a token? The file given says; without one, the
+    environment variable that's set (not both: that's ambiguous)."""
+    if private_key_file is not None or token_file is not None:
+        return private_key_file is not None
+    has_key, has_token = _env(PRIVATE_KEY_ENV) is not None, _env(TOKEN_ENV) is not None
+    if has_key and has_token:
+        raise usage(
+            f"both {TOKEN_ENV} and {PRIVATE_KEY_ENV} are set: unset one, "
+            "or pass --token-file or --private-key-file"
+        )
+    return has_key
 
 
 @credentials_app.command("delete")

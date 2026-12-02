@@ -175,13 +175,17 @@ def test_agent_conventions(orbital, tmp_path):
 
 
 def test_git_credentials_never_echo_their_secret(orbital, tmp_path):
-    """A CI job stores a token from its secret store, through stdin: no
-    output ever shows it again (attaching it to an app is covered by the
-    cluster tier, against a private repository; cli/tests/test_contract.py
-    covers the API side)."""
+    """A CI job stores a token from its secret store, through the
+    environment: no argument holds it, and no output ever shows it again
+    (attaching it to an app is covered by the cluster tier, against a private
+    repository; cli/tests/test_contract.py covers the API side)."""
     token = "ghp_" + "l0c4lE2E" * 5
-    created = orbital("credentials", "create", "ci-token", "--host", "github.com",
-                      "--token-file", "-", "--group", "admins", input=token)  # fmt: skip
+    orbital.env["ORBITAL_GIT_TOKEN"] = token
+    try:
+        created = orbital("credentials", "create", "ci-token", "--host", "github.com",
+                          "--group", "admins")  # fmt: skip
+    finally:
+        del orbital.env["ORBITAL_GIT_TOKEN"]
     assert created.code == 0, created.stderr
     assert created.json["owner_groups"] == ["admins"]
     listed = orbital("credentials", "list")
