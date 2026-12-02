@@ -1,0 +1,102 @@
+{
+  "apps": {
+    "broken-app": {
+      "allowed_groups": [],
+      "app_type": "streamlit",
+      "branch": "main",
+      "build_command": null,
+      "current_build_id": "13c1475336a2",
+      "id": "53ced2d6e959",
+      "main_file": "streamlit_app.py",
+      "output_dir": ".",
+      "owner_groups": [
+        "data-team"
+      ],
+      "public": true,
+      "python_version": "3.12",
+      "repo_url": "https://github.com/example/broken",
+      "slug": "broken-app",
+      "state": "build_failed",
+      "tags": [],
+      "webhook_path": "/webhooks/apps/53ced2d6e959/XMS7xCylJu7Jlh201d6BpZComEPTY6LT"
+    },
+    "handbook": {
+      "allowed_groups": [],
+      "app_type": "static",
+      "branch": "release",
+      "build_command": "npm run build",
+      "current_build_id": "b810e5560513",
+      "id": "6b6cbd41ab96",
+      "main_file": null,
+      "output_dir": "dist",
+      "owner_groups": [
+        "docs"
+      ],
+      "public": true,
+      "python_version": null,
+      "repo_url": "https://github.com/example/handbook",
+      "slug": "handbook",
+      "state": "running",
+      "tags": [
+        "docs"
+      ],
+      "webhook_path": "/webhooks/apps/6b6cbd41ab96/_AJ7IwjSIj484dUnqZJ-YUouh8_elSoY"
+    },
+    "sales-dashboard": {
+      "allowed_groups": [
+        "sales"
+      ],
+      "app_type": "streamlit",
+      "branch": "main",
+      "build_command": null,
+      "current_build_id": "cdc28f5d7a1b",
+      "id": "8a9b62552606",
+      "main_file": "app.py",
+      "output_dir": ".",
+      "owner_groups": [
+        "data-team"
+      ],
+      "public": false,
+      "python_version": "3.12",
+      "repo_url": "https://github.com/example/sales-dashboard",
+      "slug": "sales-dashboard",
+      "state": "running",
+      "tags": [
+        "ml",
+        "finance"
+      ],
+      "webhook_path": "/webhooks/apps/8a9b62552606/uXB29OQurQ4lRF4gIZtnONxvD9x4U8NU"
+    }
+  },
+  "builds": {
+    "broken-app": [
+      "13c1475336a2"
+    ],
+    "handbook": [
+      "b810e5560513"
+    ],
+    "sales-dashboard": [
+      "defd05657bf5",
+      "cdc28f5d7a1b"
+    ]
+  },
+  "scan": {
+    "app": "sales-dashboard",
+    "id": "5e85d44f585f",
+    "vulnerabilities": 2
+  },
+  "secrets": {
+    "sales-dashboard": "API_KEY = \"fixture-not-a-real-secret\"\n[db]\nhost = \"db.internal\"\n"
+  },
+  "token": {
+    "expires_at": "2027-03-02T16:05:35.987989Z",
+    "groups": [
+      "admins"
+    ],
+    "id": "d215d266ecac",
+    "value": "orbpat_-zYXSGu7Lj6oUFw3H0GGkiUBoPy5OCQrrSdzIdth6iw"
+  },
+  "view_events": {
+    "handbook": 5
+  }
+}
