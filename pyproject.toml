@@ -95,6 +95,7 @@ warn_redundant_casts = true
 # functions. test_authz_matrix.py and test_access_doc.py check it.)
 source_paths = [
     "src/orbital/api/security.py",
+    "src/orbital/api/credentials.py",
     "src/orbital/api/webhooks.py",
     "src/orbital/crypto.py",
     "src/orbital/gitcred.py",
