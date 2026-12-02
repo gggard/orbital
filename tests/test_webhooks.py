@@ -11,9 +11,11 @@ from fastapi.testclient import TestClient
 
 from orbital.api.webhooks import (
     MAX_PAYLOAD_BYTES,
+    MAX_QUOTED_LENGTH,
     NULL_SHA,
     ignore_reason,
     parse_payload,
+    quoted,
     read_payload,
     signature_valid,
 )
@@ -204,6 +206,27 @@ def test_ignore_reason_other_branches_and_tags():
     assert ignore_reason(app, {}, {"ref": "main"}, SHA_A) is None
     release = _app(branch="release/1.x")
     assert ignore_reason(release, {}, github_push("refs/heads/release/1.x"), SHA_A) is None
+
+
+def test_quoted():
+    assert quoted("refs/heads/feature") == "refs/heads/feature"
+    assert quoted("a\nINFO forged line\r\x1b[31m") == "a\\nINFO forged line\\r\\x1b[31m"
+    assert quoted("é ü") == "é ü"  # printable non-ASCII is kept
+    assert quoted("a\\b'\"") == "a\\b'\""  # printable characters stay as they are
+    exact = "x" * MAX_QUOTED_LENGTH
+    assert quoted(exact) == exact
+    assert quoted(exact + "y") == exact + "..."
+
+
+def test_ignore_reason_quotes_request_values():
+    """Request-supplied values reach the log and the response escaped (log
+    injection, CWE-117)."""
+    reason = ignore_reason(_app(), GITHUB, github_push("refs/heads/x\nERROR forged"), SHA_A)
+    assert "\n" not in reason and "x\\nERROR forged" in reason
+    reason = ignore_reason(_app(), {"x-github-event": "ping\r\nERROR forged"}, None, SHA_A)
+    assert reason == "ping\\r\\nERROR forged event"
+    long_ref = "refs/heads/" + "b" * 500
+    assert len(ignore_reason(_app(), GITHUB, github_push(long_ref), SHA_A)) < 200
 
 
 def test_ignore_reason_branch_deleted():

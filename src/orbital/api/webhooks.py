@@ -110,6 +110,19 @@ def parse_payload(body: bytes, content_type: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+# how much of a request-supplied value (event name, ref) a reason quotes
+MAX_QUOTED_LENGTH = 100
+
+
+def quoted(value: str) -> str:
+    """A request-supplied value made safe to log and echo back: control and
+    other non-printable characters escaped (a newline can't start a forged
+    log line) and long values cut."""
+    cut = value[:MAX_QUOTED_LENGTH]
+    safe = "".join(c if c.isprintable() else repr(c)[1:-1] for c in cut)
+    return safe + ("..." if len(value) > MAX_QUOTED_LENGTH else "")
+
+
 def ignore_reason(
     app: App,
     headers: Mapping[str, str],
@@ -122,12 +135,12 @@ def ignore_reason(
     for header, push in PUSH_EVENTS.items():
         event = headers.get(header)
         if event is not None and event != push:
-            return f"{event} event"
+            return f"{quoted(event)} event"
     if payload is None:
         return None  # a generic sender: any POST redeploys
     ref = payload.get("ref")
     if isinstance(ref, str) and ref not in (f"refs/heads/{app.branch}", app.branch):
-        return f"push to {ref}, the app tracks {app.branch}"
+        return f"push to {quoted(ref)}, the app tracks {app.branch}"
     after = payload.get("after")
     if not isinstance(after, str):
         return None
@@ -177,6 +190,7 @@ def git_push_webhook(
     payload = parse_payload(body, request.headers.get("content-type", ""))
     reason = ignore_reason(app, request.headers, payload, build.commit_sha if build else None)
     if reason:
+        # reason quotes request values only through quoted()
         log.info("webhook for app %s ignored: %s", app.slug, reason)
         return {"status": f"ignored ({reason})"}
 
