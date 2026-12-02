@@ -498,6 +498,29 @@ registry pull secret:
       app.orbital.io/managed-by: control-plane
   data:
     .dockerconfigjson: '{"auths": {"registry.example.com": {"auth": "cHVsbGVyOlVMWldmRmZ0amw4VEV2c3ZjZFFzVVhZYVBsWFpRMS1LM2hzZklfVTg3Z0U="}}}'
+'registry pull secret: registry with a port and a path':
+  apiVersion: v1
+  kind: Secret
+  type: kubernetes.io/dockerconfigjson
+  metadata:
+    name: orbital-registry-pull
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+  data:
+    .dockerconfigjson: '{"auths": {"registry.example.com:5000": {"auth": "cHVsbGVyOlVMWldmRmZ0amw4VEV2c3ZjZFFzVVhZYVBsWFpRMS1LM2hzZklfVTg3Z0U="}}}'
+'secret: app without secrets':
+  apiVersion: v1
+  kind: Secret
+  metadata:
+    name: app-0123456789ab-secrets
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  stringData:
+    secrets.toml: ''
+  data: {}
 'ingress: public, subdomain':
   apiVersion: networking.k8s.io/v1
   kind: Ingress

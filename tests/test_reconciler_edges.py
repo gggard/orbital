@@ -69,6 +69,14 @@ def _step(db, reconciler, app_id, method: str, *args):
         getattr(reconciler, method)(s, app, *args)
 
 
+def _apply(db, reconciler, app_id, method: str):
+    """A reconciler method that takes the app alone (no session)."""
+    from orbital.models import App
+
+    with db.session_scope(write=True) as s:
+        getattr(reconciler, method)(s.get(App, app_id))
+
+
 def _scan(db, app_id):
     from orbital.models import App, ScanResult
 
@@ -448,3 +456,350 @@ def test_restarts_are_stamped_and_rollouts_timed_in_utc(env, tokyo):
         reconciler._rollout_started(app, "restart")
         kind, started = reconciler._rollouts[app_id]
     assert kind == "restart" and abs(started - datetime.now(UTC)) < timedelta(minutes=1)
+
+
+# -- the rest, found by the second mutation run ---------------------------------------
+
+
+def _deployed(db, cluster, reconciler, **fields):
+    """A running app, built and deployed on the fake cluster."""
+    from orbital.models import App
+
+    app_id = _app(db, current_build_id=None, **fields)
+    with db.session_scope(write=True) as s:
+        reconciler._deploy(s.get(App, app_id))
+    cluster.finish_rollouts()
+    with db.session_scope() as s:
+        return app_id, s.get(App, app_id).slug
+
+
+def test_set_up_creates_then_updates_and_skips_the_wake_service_without_a_host(env, monkeypatch):
+    db, cluster, rec, reconciler = env
+    namespaces = []
+    monkeypatch.setattr(rec.client, "ensure_namespace", namespaces.append)
+    monkeypatch.setattr(reconciler.settings, "registry_auth_key", "k" * 48)
+    monkeypatch.setattr(reconciler.settings, "control_plane_service_host", "10.0.0.7")
+    reconciler.ensure_setup()
+    reconciler.ensure_setup()  # again: each object is replaced, not refused
+    assert namespaces == ["streamlit-apps", "streamlit-builds", "streamlit-scans"] * 2
+    assert sorted(cluster.objects) == [
+        ("config_map", "streamlit-builds", "orbital-build-support"),
+        ("endpoints", "streamlit-apps", "sh-wake-proxy"),
+        ("secret", "streamlit-apps", "orbital-registry-pull"),
+        ("service", "streamlit-apps", "sh-wake-proxy"),
+    ]
+    cluster.objects.clear()
+    monkeypatch.setattr(reconciler.settings, "control_plane_service_host", "")
+    reconciler.ensure_setup()
+    assert ("service", "streamlit-apps", "sh-wake-proxy") not in cluster.objects
+
+
+def test_a_routing_change_redeploys_streamlit_apps_under_their_new_path(env, monkeypatch):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    app_id, slug = _deployed(db, cluster, reconciler)
+    _apply(db, reconciler, app_id, "_ensure_base_path")  # same routing: nothing to do
+    with db.session_scope() as s:
+        assert s.get(App, app_id).state.value == "running"
+    monkeypatch.setattr(reconciler.settings, "routing_mode", "path")
+    _apply(db, reconciler, app_id, "_ensure_base_path")
+    with db.session_scope() as s:
+        assert s.get(App, app_id).state.value == "deploying"
+    assert reconciler._rollouts[app_id][0] == "restart"
+    container = cluster.objects[("deployment", "streamlit-apps", f"app-{app_id}")]["spec"][
+        "template"]["spec"]["containers"][0]  # fmt: skip
+    env_vars = {e["name"]: e["value"] for e in container["env"]}
+    assert env_vars["STREAMLIT_SERVER_BASE_URL_PATH"] == f"/app/{slug}"
+
+
+def test_a_routing_change_leaves_apps_without_a_deployment_or_image_alone(env, monkeypatch):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    monkeypatch.setattr(reconciler.settings, "routing_mode", "path")
+    undeployed = _app(db, slug="new")
+    deployed, _ = _deployed(db, cluster, reconciler, slug="old")
+    with db.session_scope(write=True) as s:
+        s.get(App, deployed).current_image = None
+    for app_id in (undeployed, deployed):
+        _apply(db, reconciler, app_id, "_ensure_base_path")
+        with db.session_scope() as s:
+            assert s.get(App, app_id).state.value == "running"
+
+
+def test_a_build_whose_job_is_gone_fails_and_says_why(env):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db, requested_by="dana@example.com")
+    _step(db, reconciler, app_id, "_start_build")
+    ((name, _),) = cluster.jobs(BUILDS)
+    del cluster.objects[("job", BUILDS, name)]
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        app = s.get(App, app_id)
+        assert (app.state.value, app.error, app.requested_by) == (
+            "build_failed", "build job not found (expired or deleted)", None)  # fmt: skip
+    assert _events(db)[-1] == ("build failed", "error", "dana@example.com")
+
+
+def test_a_failed_build_keeps_its_own_log_tail(env, monkeypatch):
+    from orbital.models import Build
+
+    db, cluster, rec, reconciler = env
+    monkeypatch.setattr(rec, "build_log_tail", lambda build_id, settings: f"log of {build_id}")
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_start_build")
+    _job_status(cluster, BUILDS, "build-", {"failed": 1})
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        build = s.scalars(select(Build)).one()
+        assert build.error == f"build job failed\nlog of {build.id}"
+
+
+@pytest.mark.parametrize(("past_deadline", "outcome"), [(0, "building"), (1, "build_failed")])
+def test_a_silent_build_times_out_after_its_timeout_and_grace(env, monkeypatch, past_deadline,
+                                                               outcome):  # fmt: skip
+    from orbital.models import App, Build
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_start_build")
+    started = datetime(2026, 12, 1, tzinfo=UTC)
+    with db.session_scope(write=True) as s:
+        s.scalars(select(Build)).one().created_at = started
+    deadline = get_settings().build_timeout_seconds + rec._BUILD_TIMEOUT_GRACE_SECONDS
+    now = started + timedelta(seconds=deadline + past_deadline)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(rec, "datetime", _Clock)
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        app = s.get(App, app_id)
+        assert app.state.value == outcome
+        if past_deadline:
+            assert app.error == (
+                f"build timed out after {deadline + 1}s with no terminal status from the build job"
+            )
+
+
+def _pod(reason: str, message: str | None):
+    from types import SimpleNamespace as NS
+
+    waiting = NS(reason=reason, message=message)
+    return NS(status=NS(container_statuses=[NS(state=NS(waiting=waiting))]))
+
+
+@pytest.mark.parametrize(
+    ("reason", "message", "error"),
+    [("ErrImagePull", None, "ErrImagePull:"),
+     ("ImagePullBackOff", "not found", "ImagePullBackOff: not found"),
+     ("ContainerCreating", None, None)],
+)  # fmt: skip
+def test_a_rollout_that_cant_pull_its_image_fails(env, monkeypatch, reason, message, error):
+    from types import SimpleNamespace as NS
+
+    from orbital.models import App, AppState
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db, state=AppState.deploying, requested_by="dana@example.com")
+    asked = {}
+
+    class _Core:
+        def list_namespaced_pod(self, namespace, label_selector):
+            asked.update(namespace=namespace, selector=label_selector)
+            return NS(items=[_pod(reason, message)])
+
+    # updated, not yet ready: the rollout goes on
+    dep = NS(status=NS(ready_replicas=1, updated_replicas=None))
+    monkeypatch.setattr(
+        rec.client, "apps_v1", lambda: NS(read_namespaced_deployment=lambda *a: dep)
+    )
+    monkeypatch.setattr(rec.client, "core", lambda: _Core())
+    _step(db, reconciler, app_id, "_check_rollout")
+    with db.session_scope() as s:
+        app = s.get(App, app_id)
+        assert app.error == error
+        assert app.state.value == ("deploy_failed" if error else "deploying")
+        assert app.requested_by == (None if error else "dana@example.com")
+    assert asked == {"namespace": "streamlit-apps", "selector": f"app.orbital.io/app-id={app_id}"}
+
+
+def test_deleting_an_app_leaves_the_others_and_forgets_its_rollout(env):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    gone, _ = _deployed(db, cluster, reconciler, slug="gone")
+    kept, _ = _deployed(db, cluster, reconciler, slug="kept")
+    for app_id in (gone, kept):
+        _step(db, reconciler, app_id, "_start_build")
+    with db.session_scope() as s:
+        reconciler._rollout_started(s.get(App, gone), "deploy")
+    _step(db, reconciler, gone, "_delete_app")
+    assert gone not in reconciler._rollouts
+    assert cluster.objects_of(gone) == []
+    assert cluster.jobs(BUILDS) and cluster.objects_of(kept)
+    assert all(job["metadata"]["labels"]["app.orbital.io/app-id"] == kept
+               for _, job in cluster.jobs(BUILDS))  # fmt: skip
+
+
+def test_polling_an_app_with_nothing_built_yet_starts_nothing(env, monkeypatch):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    asked = []
+    monkeypatch.setattr(
+        rec, "resolve_branch_head", lambda url, branch: asked.append((url, branch)) or "b" * 40
+    )
+    app_id = _app(db, current_build_id=None, poll_enabled=True)
+    _step(db, reconciler, app_id, "_maybe_poll_git")
+    assert asked == [("https://h/r", "main")]
+    with db.session_scope() as s:
+        assert s.get(App, app_id).pending_action.value == "none"
+
+
+@pytest.mark.parametrize(
+    ("raised", "error"),
+    [(RuntimeError("api down"), "reconciler error: RuntimeError: api down"),
+     (ValueError(""), "reconciler error: ValueError: ValueError('')")],
+)  # fmt: skip
+def test_a_failed_step_says_what_raised(env, monkeypatch, raised, error):
+    from orbital.models import App
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db)
+
+    def fail(session, app):
+        raise raised
+
+    monkeypatch.setattr(reconciler, "step", fail)
+    with db.session_scope(write=True) as s:
+        reconciler._reconcile(s, s.get(App, app_id))
+    with db.session_scope() as s:
+        assert s.get(App, app_id).error == error
+
+
+def test_the_run_loop_locks_on_the_database_engine(env, monkeypatch):
+    db, cluster, rec, reconciler = env
+    engines = []
+
+    class _Lock:
+        def __init__(self, engine):
+            engines.append(engine)
+
+        def acquire(self):
+            reconciler._stop.set()
+            return False
+
+    monkeypatch.setattr(rec, "LeaderLock", _Lock)
+    monkeypatch.setattr(reconciler, "sample_only", lambda: None)
+    reconciler._run()
+    assert engines == [db.get_engine()]
+
+
+def test_metrics_are_sampled_for_running_apps_every_interval(env, monkeypatch):
+    from orbital.k8s import metrics
+    from orbital.models import App, AppState
+
+    db, cluster, rec, reconciler = env
+    asked = []
+    monkeypatch.setattr(
+        metrics,
+        "fetch_app_usage",
+        lambda app_id, settings: (
+            asked.append(("usage", app_id, settings is reconciler.settings))
+            or metrics.Sample(ts=1, cpu=0.1, mem=1)
+        ),
+    )
+    monkeypatch.setattr(metrics, "fetch_pod_restarts", lambda app_id, settings: asked.append(
+        ("restarts", app_id, settings is reconciler.settings)) or 2)  # fmt: skip
+    sleeping, running, other = (_app(db, slug="zz", state=AppState.sleeping),
+                                _app(db, slug="aa"), _app(db, slug="bb"))  # fmt: skip
+    now = [1000.0]
+    monkeypatch.setattr(rec.time, "time", lambda: now[0])
+    with db.session_scope() as s:
+        apps = [s.get(App, i) for i in (sleeping, running, other)]
+        reconciler._sample_metrics(apps)
+        assert asked == [("usage", running, True), ("restarts", running, True),
+                         ("usage", other, True), ("restarts", other, True)]  # fmt: skip
+        asked.clear()
+        now[0] += metrics.SAMPLE_INTERVAL - 1
+        reconciler._sample_metrics(apps)  # too soon
+        assert asked == []
+        now[0] += 1
+        reconciler._sample_metrics(apps)
+        assert len(asked) == 4
+    assert metrics.restart_counts.get(running) == 2
+
+
+def test_stopping_a_reconciler_that_never_started(env):
+    db, cluster, rec, reconciler = env
+    reconciler.stop()
+    assert reconciler._stop.is_set()
+
+
+def test_a_built_app_is_timed_from_its_build_and_stamped_in_utc(env, tokyo):
+    from orbital.models import App, Build
+
+    db, cluster, rec, reconciler = env
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_start_build")
+    _job_status(cluster, BUILDS, "build-", {"succeeded": 1})
+    _step(db, reconciler, app_id, "_check_build")
+    with db.session_scope() as s:
+        finished = s.scalars(select(Build)).one().finished_at
+        assert s.get(App, app_id).state.value == "deploying"
+    assert abs(finished - datetime.now(UTC)) < timedelta(minutes=1)
+    kind, started = reconciler._rollouts[app_id]
+    assert kind == "deploy" and started == finished
+
+
+def test_restarts_are_timed_as_restarts(env):
+    from orbital import crypto
+    from orbital.models import App, PendingAction
+
+    db, cluster, rec, reconciler = env
+    app_id, _ = _deployed(db, cluster, reconciler)
+    for change in (
+        {"pending_action": PendingAction.reboot},
+        {"secrets_toml": crypto.encrypt("a = 1", get_settings()), "secrets_dirty": True},
+    ):
+        with db.session_scope(write=True) as s:
+            app = s.get(App, app_id)
+            for key, value in change.items():
+                setattr(app, key, value)
+        monkeypatch_steps = ("_ensure_ingress", "_ensure_base_path", "_maybe_hibernate",
+                             "_maybe_poll_git", "_maybe_scan")  # fmt: skip
+        for name in monkeypatch_steps:
+            setattr(reconciler, name, lambda *a: None)
+        reconciler._rollouts.clear()
+        _step(db, reconciler, app_id, "step")
+        assert reconciler._rollouts[app_id][0] == "restart"
+        cluster.finish_rollouts()
+        _step(db, reconciler, app_id, "_check_rollout")
+
+
+def test_a_finished_scan_is_stamped_in_utc(env, monkeypatch, tokyo):
+    db, cluster, rec, reconciler = env
+    monkeypatch.setattr(rec, "scan_log", lambda scan_id, settings: REPORT)
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_maybe_scan")
+    _job_status(cluster, SCANS, "scan-", {"succeeded": 1})
+    _step(db, reconciler, app_id, "_maybe_scan")
+    assert abs(_scan(db, app_id).finished_at - datetime.now(UTC)) < timedelta(minutes=1)
+
+
+def test_maybe_scan_prunes_the_apps_old_scans(env, monkeypatch):
+    db, cluster, rec, reconciler = env
+    pruned = []
+    monkeypatch.setattr(
+        reconciler, "_prune_old_scans", lambda session, app_id: pruned.append(app_id)
+    )
+    app_id = _app(db)
+    _step(db, reconciler, app_id, "_maybe_scan")
+    assert pruned == [app_id]

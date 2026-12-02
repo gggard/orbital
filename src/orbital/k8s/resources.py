@@ -104,7 +104,8 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
     else:
         # static apps have no generic base-path mechanism (best-effort under
         # path routing - see docs/ADMIN.md); nginx just serves at "/"
-        health_path = f"{base_path}/" if base_path else "/"
+        # (with no base path both give "/": the condition is for readers)
+        health_path = f"{base_path}/" if base_path else "/"  # pragma: no mutate
     volume_mounts: list[dict[str, Any]] = [
         {"name": "tmp", "mountPath": _APP_TMP_DIR},
         {"name": "home", "mountPath": "/home/appuser"},

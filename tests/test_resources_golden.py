@@ -90,6 +90,9 @@ def _objects() -> dict[str, dict | None]:
         "service": resources.service(streamlit, default),
         "secret": resources.secret(streamlit, default),
         "registry pull secret": resources.registry_pull_secret(default),
+        "registry pull secret: registry with a port and a path": resources.registry_pull_secret(
+            _settings(registry_pull_prefix="registry.example.com:5000/team/apps")),
+        "secret: app without secrets": resources.secret(static, default),
         "ingress: public, subdomain": resources.ingress(streamlit, default),
         "ingress: public, path routing": resources.ingress(_app(path), path),
         "ingress: static site": resources.ingress(static, default),

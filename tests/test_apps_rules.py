@@ -153,3 +153,19 @@ def test_changes_lock_the_app_row_and_reads_dont():
     apps._visible(_Session(), "0123456789ab", admin)
     apps._managed(_Session(), "0123456789ab", admin)
     assert asked == [False, True]
+
+
+def test_a_missing_or_departing_app_says_so():
+    class _Session:
+        def __init__(self, app):
+            self.app = app
+
+        def get(self, model, app_id, with_for_update=None):
+            return self.app
+
+    admin = User("a@x", [], "admin")
+    assert _refusal(lambda: apps._get_app(_Session(None), "0123456789ab")) == (
+        404, "app not found")  # fmt: skip
+    leaving = _app(state=AppState.deleting)
+    assert _refusal(lambda: apps._changeable(_Session(leaving), "0123456789ab", admin)) == (
+        409, "app is being deleted")  # fmt: skip
