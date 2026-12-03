@@ -324,3 +324,25 @@ def test_credentials_from_the_environment_errors(cli, server, tmp_path):
     r = cli("credentials", "create", "x", "--host", "github.com",
             env={"ORBITAL_GIT_TOKEN": "short"})  # fmt: skip
     assert r.exit_code == 6 and "characters long" in r.output
+
+
+def test_storage(cli, server, monkeypatch):
+    """Persistent storage (issue #360): refused while the platform doesn't
+    offer it; then created with the app and grown, never shrunk."""
+    from orbital.config import get_settings
+
+    r = cli("apps", "create", "demo", "--repo", REPO, "--storage-size", "1Gi")
+    assert r.exit_code == 6
+    assert "persistent storage is not enabled" in r.stderr
+
+    monkeypatch.setenv("ORBITAL_APP_STORAGE_ENABLED", "true")
+    get_settings.cache_clear()
+    r = cli("apps", "create", "demo", "--repo", REPO, "--storage-size", "1Gi")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["storage_size"] == "1Gi"
+    r = cli("apps", "update", "demo", "--storage-size", "2Gi")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["storage_size"] == "2Gi"
+    r = cli("apps", "update", "demo", "--storage-size", "1Gi")
+    assert r.exit_code == 6
+    assert "can only grow" in r.stderr

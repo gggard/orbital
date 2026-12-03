@@ -137,6 +137,16 @@ spec:
               value: {{ .Values.apps.resources.memRequest | quote }}
             - name: ORBITAL_APP_MEM_LIMIT
               value: {{ .Values.apps.resources.memLimit | quote }}
+            - name: ORBITAL_APP_STORAGE_ENABLED
+              value: {{ .Values.apps.storage.enabled | quote }}
+            - name: ORBITAL_APP_STORAGE_CLASS
+              value: {{ .Values.apps.storage.storageClass | quote }}
+            - name: ORBITAL_APP_STORAGE_MAX_SIZE
+              value: {{ .Values.apps.storage.maxSize | quote }}
+            {{- with .Values.monitoring.prometheusUrl }}
+            - name: ORBITAL_PROMETHEUS_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: ORBITAL_UI_BASE_URL
               value: {{ .Values.console.url | quote }}
             - name: ORBITAL_SESSION_COOKIE_SECURE

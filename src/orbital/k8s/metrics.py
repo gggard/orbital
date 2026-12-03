@@ -1,4 +1,5 @@
-"""Per-app CPU/memory metrics from the Kubernetes metrics-server (SPEC FR-5.6).
+"""Per-app CPU/memory metrics from the Kubernetes metrics-server (SPEC FR-5.6),
+and persistent volumes' usage from Prometheus (issue #360).
 
 The reconciler samples pod metrics for running apps into an in-memory ring
 buffer; the API serves the buffered series. No persistence: history resets
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
+import httpx
 from kubernetes import client as k8s_client
 from kubernetes.client import ApiException
 
@@ -197,3 +199,97 @@ class RestartCounts:
 
 
 restart_counts = RestartCounts()
+
+
+# -- persistent volumes' usage (issue #360) --------------------------------
+
+# the kubelets' volume stats, as Prometheus scrapes them (kube-prometheus-stack
+# does by default): no API the control plane can read with its own,
+# namespace-scoped permissions serves them (the kubelets' stats API needs
+# nodes/proxy, which amounts to node access)
+_VOLUME_STATS = "kubelet_volume_stats_(used|capacity)_bytes"
+_PROMETHEUS_TIMEOUT_SECONDS = 5.0
+# whether the last query worked: a failure is logged once, not every sample
+_prometheus_answered = True
+
+
+@dataclass(frozen=True)
+class VolumeUsage:
+    used: float  # bytes
+    capacity: float  # bytes, as provisioned
+
+
+def fetch_volume_usage(settings: Settings) -> dict[str, VolumeUsage] | None:
+    """Usage of every PersistentVolumeClaim in the apps namespace, by claim
+    name, from Prometheus (settings.prometheus_url). None when it isn't
+    configured or doesn't answer; a claim missing from the result has no
+    stats (its volume isn't mounted, e.g. the app is asleep)."""
+    if not settings.prometheus_url:
+        return None
+    namespace = settings.apps_namespace.replace("\\", "\\\\").replace('"', '\\"')
+    query = f'{{__name__=~"{_VOLUME_STATS}",namespace="{namespace}"}}'
+    try:
+        response = httpx.get(
+            f"{settings.prometheus_url.rstrip('/')}/api/v1/query",
+            params={"query": query},
+            timeout=_PROMETHEUS_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        results = response.json()["data"]["result"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        _prometheus_status(False, e)
+        return None
+    _prometheus_status(True)
+    stats: dict[str, dict[str, float]] = {}
+    for series in results:
+        labels = series.get("metric", {})
+        claim = labels.get("persistentvolumeclaim")
+        kind = "used" if labels.get("__name__", "").endswith("_used_bytes") else "capacity"
+        try:
+            value = float(series["value"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+        if claim:
+            # several scrapes of the same volume (e.g. two Prometheus replicas
+            # behind one URL) agree to the sampling interval: keep the largest
+            entry = stats.setdefault(claim, {})
+            entry[kind] = max(entry.get(kind, 0.0), value)
+    return {
+        claim: VolumeUsage(used=s["used"], capacity=s["capacity"])
+        for claim, s in stats.items()
+        if "used" in s and "capacity" in s
+    }
+
+
+def _prometheus_status(answered: bool, error: Exception | None = None) -> None:
+    global _prometheus_answered
+    if answered != _prometheus_answered:
+        if answered:
+            log.info("volume usage: Prometheus answers again")
+        else:
+            log.warning("volume usage unavailable from Prometheus: %s", error)
+    _prometheus_answered = answered
+
+
+class VolumeUsages:
+    """Thread-safe latest known volume usage per app (kept while the app
+    sleeps: the kubelets report a volume only while a pod mounts it)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._usage: dict[str, VolumeUsage] = {}
+
+    def set(self, app_id: str, usage: VolumeUsage) -> None:
+        with self._lock:
+            self._usage[app_id] = usage
+
+    def get(self, app_id: str) -> VolumeUsage | None:
+        with self._lock:
+            return self._usage.get(app_id)
+
+    def drop(self, app_id: str) -> None:
+        with self._lock:
+            self._usage.pop(app_id, None)
+
+
+volume_usage = VolumeUsages()

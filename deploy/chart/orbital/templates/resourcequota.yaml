@@ -18,6 +18,8 @@ spec:
     requests.memory: {{ .Values.apps.resourceQuota.requestsMemory | quote }}
     limits.cpu: {{ .Values.apps.resourceQuota.limitsCpu | quote }}
     limits.memory: {{ .Values.apps.resourceQuota.limitsMemory | quote }}
+    persistentvolumeclaims: {{ .Values.apps.resourceQuota.persistentVolumeClaims | quote }}
+    requests.storage: {{ .Values.apps.resourceQuota.requestsStorage | quote }}
 ---
 # Belt-and-suspenders default for any app pod that somehow ends up without
 # explicit requests/limits; resources.py always sets both, so this default

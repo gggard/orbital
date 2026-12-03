@@ -34,6 +34,7 @@ from ..schemas import (
     RestartInfo,
     ScanOut,
     SecretsIn,
+    StorageUsage,
     TagsOut,
     VulnerabilityOut,
     WebhookSecretOut,
@@ -132,6 +133,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         last_polled_at=app.last_polled_at,
         git_credential_id=app.git_credential_id,
         git_credential_name=app.git_credential.name if app.git_credential else None,
+        storage_size=app.storage_size,
         last_active_at=app.last_active_at,
         created_at=app.created_at,
         updated_at=app.updated_at,
@@ -160,6 +162,18 @@ def _validate_hibernate_timeout(value: int | None, settings: Settings) -> None:
             422,
             "hibernate_after_seconds must be <= "
             f"{settings.hibernation_max_timeout_seconds} (platform maximum)",
+        )
+
+
+def _validate_storage_size(size: str, settings: Settings) -> None:
+    """Persistent storage (issue #360): offered by the platform, and no
+    larger than its maximum. (The schema checked the format.)"""
+    if not settings.app_storage_enabled:
+        raise HTTPException(422, "persistent storage is not enabled on this platform")
+    if metrics.parse_quantity(size) > metrics.parse_quantity(settings.app_storage_max_size):
+        raise HTTPException(
+            422,
+            f"storage_size must be at most {settings.app_storage_max_size} (platform maximum)",
         )
 
 
@@ -193,6 +207,8 @@ def create_app(
         secrets_toml = crypto.encrypt(secrets_toml, settings)
     _validate_poll_interval(payload.poll_interval_seconds, settings)
     _validate_hibernate_timeout(payload.hibernate_after_seconds, settings)
+    if payload.storage_size is not None:
+        _validate_storage_size(payload.storage_size, settings)
     cred = None
     if payload.git_credential_id is not None:
         cred = attachable_credential(db, payload.git_credential_id, user, payload.repo_url)
@@ -218,6 +234,7 @@ def create_app(
         poll_enabled=payload.poll_enabled,
         poll_interval_seconds=payload.poll_interval_seconds,
         git_credential=cred,
+        storage_size=payload.storage_size,
         requested_by=user.email,
     )
     db.add(app)
@@ -367,6 +384,29 @@ def _apply_git_credential(
     )
 
 
+def _apply_storage(db: Session, app: App, payload: AppUpdate, user: User, settings: Settings):
+    """Add a persistent volume, or grow it (issue #360). Never shrink or
+    remove it: Kubernetes can't shrink a volume, and removing it would lose
+    the app's data (deleting the app removes it). The app restarts with it:
+    the reconciler re-applies the Deployment (secrets_dirty), creating or
+    growing the volume first."""
+    size = payload.storage_size
+    if size is None:
+        return
+    if app.app_type != AppType.streamlit:
+        raise HTTPException(422, f"storage_size does not apply to {app.app_type.value} apps")
+    current = app.storage_size
+    if current is not None and metrics.parse_quantity(size) == metrics.parse_quantity(current):
+        return
+    _validate_storage_size(size, settings)
+    if current is not None and metrics.parse_quantity(size) < metrics.parse_quantity(current):
+        raise HTTPException(422, f"storage_size can only grow (the volume has {current})")
+    app.storage_size = size
+    app.secrets_dirty = True
+    verb = "grown" if current else "added"
+    activity.record(db, app.slug, f"persistent storage {verb}: {size}", "info", user.email)
+
+
 @router.patch("/apps/{app_id}", response_model=AppOut)
 def update_app(
     app_id: str,
@@ -380,6 +420,7 @@ def update_app(
     _apply_access_control(app, payload, user, settings)
     _apply_lifecycle_settings(app, payload, settings)
     _apply_git_credential(db, app, payload, user, settings)
+    _apply_storage(db, app, payload, user, settings)
     if needs_rebuild and app.state != AppState.building:
         app.pending_action = PendingAction.deploy
     return to_app_out(app, settings)
@@ -492,9 +533,17 @@ def app_metrics(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
-    _visible(db, app_id, user)
+    app = _visible(db, app_id, user)
     series = [MetricsPoint(t=s.ts, cpu=s.cpu, mem=s.mem) for s in metrics.store.series(app_id)]
     restarts = metrics.restart_counts.get(app_id)
+    storage = None
+    if app.storage_size:
+        usage = metrics.volume_usage.get(app_id)
+        storage = StorageUsage(
+            size=app.storage_size,
+            used=usage.used if usage else None,
+            capacity=usage.capacity if usage else None,
+        )
     return MetricsOut(
         available=bool(series),
         limits=MetricsLimits(
@@ -508,6 +557,7 @@ def app_metrics(
         )
         if restarts
         else None,
+        storage=storage,
     )
 
 

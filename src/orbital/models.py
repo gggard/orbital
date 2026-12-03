@@ -167,6 +167,8 @@ class App(Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
 
     secrets_toml: Mapped[str | None] = mapped_column(Text, default=None)
+    # the Deployment must be re-applied with the current image (a restart, no
+    # rebuild): new secrets, or new or grown storage (issue #360)
     secrets_dirty: Mapped[bool] = mapped_column(default=False)
 
     webhook_token: Mapped[str] = mapped_column(
@@ -218,6 +220,11 @@ class App(Base):
         ForeignKey("git_credentials.id"), default=None
     )
 
+    # Persistent storage (issue #360): the size of the app's volume, a
+    # Kubernetes quantity ("1Gi"); None for none. It only grows: the volume
+    # goes when the app is deleted.
+    storage_size: Mapped[str | None] = mapped_column(String(20), default=None)
+
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now, onupdate=_now)
 
@@ -234,7 +241,8 @@ class App(Base):
 
     @property
     def restart_pending(self) -> bool:
-        """New secrets are saved and the reconciler will restart the app with
+        """New secrets (or new storage: secrets_dirty re-applies the whole
+        Deployment) are saved and the reconciler will restart the app with
         them on its next tick (it does so only in RESTARTABLE_STATES and once
         an image exists; otherwise the next rollout picks them up anyway)."""
         return bool(self.secrets_dirty and self.current_image and self.state in RESTARTABLE_STATES)

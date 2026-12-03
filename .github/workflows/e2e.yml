@@ -157,7 +157,7 @@ jobs:
           # test_cluster_private_repo.py: a private repository on an in-cluster git server;
           # test_cluster_system_packages.py: packages.txt with an allowed and a refused package
           tests=(e2e/test_cli_cluster.py e2e/test_cluster_registry.py e2e/test_cluster_private_repo.py
-                 e2e/test_cluster_system_packages.py)
+                 e2e/test_cluster_storage.py e2e/test_cluster_system_packages.py)
           if [ "$DATABASE" = sqlite ]; then
             export ORBITAL_E2E_MONITORING=1
             tests+=(e2e/test_cluster_monitoring.py)

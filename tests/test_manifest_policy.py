@@ -4,7 +4,8 @@
 - App and scan pods meet the Pod Security Standards "restricted" profile,
   plus the hardening the README promises for untrusted app code: read-only
   root filesystem, no service-account token, CPU/memory limits, size-limited
-  scratch volumes, secrets mounted read-only (never as env vars).
+  scratch volumes, secrets mounted read-only (never as env vars) - with
+  persistent storage too (issue #360).
 - Build pods: the fetch and detect init containers (they clone and inspect
   untrusted repositories) meet "restricted" too, with or without a private
   repository's git credential; the BuildKit container may deviate only in the
@@ -27,7 +28,7 @@ from orbital.models import App, AppType, Build, GitCredentialKind, ScanResult
 APP_ID = "abc123def456"
 
 
-def _app(app_type: AppType, *, secrets: bool) -> App:
+def _app(app_type: AppType, *, secrets: bool, storage: bool = False) -> App:
     fields = {
         "id": APP_ID,
         "slug": "demo",
@@ -37,6 +38,7 @@ def _app(app_type: AppType, *, secrets: bool) -> App:
         "owner_groups": [],
         "allowed_groups": [],
         "secrets_toml": "encrypted" if secrets else None,
+        "storage_size": "1Gi" if storage else None,
     }
     if app_type == AppType.streamlit:
         fields |= {"main_file": "app.py", "python_version": "3.12"}
@@ -46,30 +48,37 @@ def _app(app_type: AppType, *, secrets: bool) -> App:
 
 
 APP_CONFIGS = [
-    pytest.param(app_type, secrets, routing, id=f"{app_type.value}-secrets={secrets}-{routing}")
+    pytest.param(
+        app_type, secrets, routing, storage,
+        id=f"{app_type.value}-secrets={secrets}-{routing}{'-storage' if storage else ''}",
+    )
     for app_type in AppType
     for secrets in (False, True)
     for routing in ("subdomain", "path")
-    if not (app_type == AppType.static and secrets)  # static apps have no secrets
-]
+    for storage in (False, True)
+    # static apps have no secrets, nor storage
+    if not (app_type == AppType.static and (secrets or storage))
+]  # fmt: skip
+APP_PARAMS = ("app_type", "secrets", "routing", "storage")
 
 
-def _deployment(app_type, secrets, routing) -> dict:
+def _deployment(app_type, secrets, routing, storage) -> dict:
     settings = Settings(routing_mode=routing)
-    return resources.deployment(_app(app_type, secrets=secrets), "img:tag", settings, "t0")
+    app = _app(app_type, secrets=secrets, storage=storage)
+    return resources.deployment(app, "img:tag", settings, "t0")
 
 
 # -- app pods -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("app_type", "secrets", "routing"), APP_CONFIGS)
-def test_app_pods_meet_restricted(app_type, secrets, routing):
-    assert violations(_deployment(app_type, secrets, routing), RESTRICTED) == []
+@pytest.mark.parametrize(APP_PARAMS, APP_CONFIGS)
+def test_app_pods_meet_restricted(app_type, secrets, routing, storage):
+    assert violations(_deployment(app_type, secrets, routing, storage), RESTRICTED) == []
 
 
-@pytest.mark.parametrize(("app_type", "secrets", "routing"), APP_CONFIGS)
-def test_app_pods_keep_the_documented_hardening(app_type, secrets, routing):
-    pod = pod_spec_of(_deployment(app_type, secrets, routing))
+@pytest.mark.parametrize(APP_PARAMS, APP_CONFIGS)
+def test_app_pods_keep_the_documented_hardening(app_type, secrets, routing, storage):
+    pod = pod_spec_of(_deployment(app_type, secrets, routing, storage))
     assert pod is not None
     assert pod["automountServiceAccountToken"] is False
     for where, c in containers(pod):
@@ -88,13 +97,19 @@ def test_app_pods_keep_the_documented_hardening(app_type, secrets, routing):
             assert volume["emptyDir"].get("sizeLimit"), volume["name"]
 
 
-@pytest.mark.parametrize(("app_type", "secrets", "routing"), APP_CONFIGS)
-def test_app_restarts_are_graceful(app_type, secrets, routing):
+@pytest.mark.parametrize(APP_PARAMS, APP_CONFIGS)
+def test_app_restarts_are_graceful(app_type, secrets, routing, storage):
     """No 502s while a pod is replaced (reboot, secrets change, redeploy):
     the old pod keeps serving until ingress-nginx stopped routing to it, and
-    is only removed once its replacement is ready."""
-    dep = _deployment(app_type, secrets, routing)
-    assert dep["spec"]["strategy"]["rollingUpdate"] == {"maxUnavailable": 0, "maxSurge": 1}
+    is only removed once its replacement is ready. Except with persistent
+    storage (issue #360): its ReadWriteOnce volume can't be mounted by two
+    pods on different nodes, so the old pod stops first (documented
+    downtime)."""
+    dep = _deployment(app_type, secrets, routing, storage)
+    if storage:
+        assert dep["spec"]["strategy"] == {"type": "Recreate"}
+    else:
+        assert dep["spec"]["strategy"]["rollingUpdate"] == {"maxUnavailable": 0, "maxSurge": 1}
     pod = pod_spec_of(dep)
     container = pod["containers"][0]
     command = container["lifecycle"]["preStop"]["exec"]["command"]

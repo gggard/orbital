@@ -36,6 +36,8 @@ function me(overrides: Partial<Me> = {}): Me {
     hibernation_timeout_seconds: 3600,
     hibernation_max_timeout_seconds: 86400,
     api_token_max_ttl_days: 30,
+    storage_enabled: false,
+    storage_max_size: "10Gi",
     ...overrides,
   };
 }

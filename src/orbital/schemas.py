@@ -86,6 +86,17 @@ def _repo_url(v: str) -> str:
     return v
 
 
+# storage_size (issue #360): a whole number of MiB, GiB or TiB, as Kubernetes
+# writes them; the platform maximum is checked in the handler
+STORAGE_SIZE_RE = re.compile(r"[1-9][0-9]{0,5}(Mi|Gi|Ti)")
+
+
+def _storage_size(v: str | None) -> str | None:
+    if v is not None and not STORAGE_SIZE_RE.fullmatch(v):
+        raise ValueError("storage_size must be a whole size in Mi, Gi or Ti, e.g. 1Gi")
+    return v
+
+
 def _branch(v: str) -> str:
     """A branch name git accepts (git check-ref-format --branch), that can't
     be read as an option or a path."""
@@ -124,6 +135,14 @@ class AppCreate(BaseModel):
     # a private repository's credential (GET /git-credentials); its access
     # to the repository's branch is tested before the app is created
     git_credential_id: str | None = Field(default=None, max_length=12)
+    # streamlit only: a persistent volume of this size, mounted at /data
+    # (ORBITAL_DATA_DIR), where the platform offers it (GET /me)
+    storage_size: str | None = Field(default=None, max_length=10)
+
+    @field_validator("storage_size")
+    @classmethod
+    def storage_size_valid(cls, v: str | None) -> str | None:
+        return _storage_size(v)
 
     @field_validator("repo_url")
     @classmethod
@@ -168,6 +187,8 @@ class AppCreate(BaseModel):
                 raise ValueError("python_version is only valid for streamlit apps")
             if self.secrets_toml:
                 raise ValueError("secrets_toml is not supported for static apps")
+            if self.storage_size is not None:
+                raise ValueError("storage_size is only valid for streamlit apps")
         return self
 
 
@@ -190,11 +211,19 @@ class AppUpdate(BaseModel):
     # unlike the other fields, an explicit null changes something: it detaches
     # the app's credential (a public repository); left out, it's unchanged
     git_credential_id: str | None = Field(default=None, max_length=12)
+    # adds a volume, or grows it (never shrinks it; null leaves it as it is):
+    # the app restarts with it
+    storage_size: str | None = Field(default=None, max_length=10)
 
     @field_validator("branch")
     @classmethod
     def branch_valid(cls, v: str | None) -> str | None:
         return _branch(v) if v is not None else v
+
+    @field_validator("storage_size")
+    @classmethod
+    def storage_size_valid(cls, v: str | None) -> str | None:
+        return _storage_size(v)
 
     @field_validator("main_file", "output_dir")
     @classmethod
@@ -294,6 +323,8 @@ class AppOut(BaseModel):
     # the credential of a private repository, None for a public one
     git_credential_id: str | None
     git_credential_name: str | None
+    # the size of the app's persistent volume (mounted at /data), None for none
+    storage_size: str | None
     last_active_at: datetime
     created_at: datetime
     updated_at: datetime
@@ -325,12 +356,21 @@ class RestartInfo(BaseModel):
     last_at: datetime | None  # when that last termination happened; None if never restarted
 
 
+class StorageUsage(BaseModel):
+    size: str  # the volume's requested size (the app's storage_size)
+    # bytes, from the kubelets' volume stats (via Prometheus, docs/ADMIN.md);
+    # None when they aren't available
+    used: float | None
+    capacity: float | None  # as provisioned: can exceed the requested size
+
+
 class MetricsOut(BaseModel):
     available: bool  # false when metrics-server is absent or has no data yet
     limits: MetricsLimits
     current: MetricsPoint | None  # latest sample
     series: list[MetricsPoint]
     restarts: RestartInfo | None  # None: no pod data yet
+    storage: StorageUsage | None  # None: the app has no persistent volume
 
 
 class AnalyticsDailyPoint(BaseModel):
@@ -500,6 +540,9 @@ class MeOut(BaseModel):
     hibernation_timeout_seconds: int
     hibernation_max_timeout_seconds: int
     api_token_max_ttl_days: int
+    # persistent storage per app (issue #360): offered, and its maximum size
+    storage_enabled: bool
+    storage_max_size: str
 
 
 class GroupsOut(BaseModel):

@@ -162,7 +162,8 @@ the private→public transition.
   platform limits (sampled from **metrics-server** every 15 s, last ~30 min
   kept in memory — history resets when the control plane restarts). If the
   cluster has no metrics-server, the tab reports "no metrics" and everything
-  else works normally.
+  else works normally. For apps with [persistent storage](#persistent-storage),
+  a Storage stat shows the volume's usage, from Prometheus.
 - Admins also get an **Admin** page (the shield icon in the top bar,
   `/admin` in the console): a live tail of the control plane's in-memory log
   buffer (reconciler + API), for a namespace-level view without shelling
@@ -545,6 +546,74 @@ This is a coarse, cluster-wide backstop, not a fair-share mechanism between
 tenants - a per-owner-group cap on app count (enforced in `api/apps.py`'s
 `create_app`) would be a more targeted follow-up but is out of scope here.
 
+### Persistent storage
+
+Off by default. Turned on, a Streamlit app may ask for a volume of its own
+(`storage_size`, e.g. `1Gi`): the control plane creates a
+PersistentVolumeClaim `app-<id>` in the apps namespace, labeled like the
+app's other objects (`app.orbital.io/app-id`), ReadWriteOnce, and the app
+mounts it at `/data` (`ORBITAL_DATA_DIR`). Static apps can't have one.
+
+```yaml
+apps:
+  storage:
+    enabled: true
+    storageClass: ""     # empty: the cluster's default StorageClass
+    maxSize: 10Gi        # the largest volume one app may ask for
+```
+
+(`ORBITAL_APP_STORAGE_ENABLED`, `ORBITAL_APP_STORAGE_CLASS`,
+`ORBITAL_APP_STORAGE_MAX_SIZE`; the control plane refuses to start if the
+maximum isn't a storage quantity.)
+
+- **The StorageClass** must provision volumes dynamically. Apps can grow
+  their volume (never shrink it) only if the class has
+  `allowVolumeExpansion: true`. Otherwise Kubernetes refuses: the app
+  restarts on its current volume, its `storage_size` goes back to that size
+  and the activity feed says why. Its `reclaimPolicy` decides what happens
+  to the data when a claim is deleted: with `Delete` (most classes'
+  default) it's gone with the app; with `Retain` the PersistentVolume and
+  its data stay behind (Released) for you to recover or delete by hand.
+- **Lifetime.** A volume survives restarts, redeploys and hibernation.
+  Deleting the app deletes its claim, and the console's and the CLI's
+  delete confirmations say so. The reconciler's orphan sweep deletes claims
+  whose app is gone from the database, like the app's other objects (see
+  the restore warning in [App volumes](#app-volumes)).
+- **Rollouts.** A ReadWriteOnce volume can't be shared by an old and a new
+  pod (they may land on different nodes), so apps with storage roll out with
+  the `Recreate` strategy: every redeploy or restart stops the old pod
+  before the new one starts, a few seconds of downtime. Apps without storage
+  keep the rolling update with no downtime.
+- **Adding or growing** a volume restarts the app (a sleeping app gets it
+  when it wakes).
+- **Turning storage off** again: apps keep their volumes and mount them, but
+  no app can add or grow one; deleting an app still deletes its volume. The
+  control plane's RBAC on claims (get, list, create, patch, delete in the
+  apps namespace) is granted whether storage is on or off, for that reason.
+- **Quota.** The apps namespace's ResourceQuota also bounds the number of
+  claims and their total size (`apps.resourceQuota.persistentVolumeClaims`,
+  default 50, and `.requestsStorage`, default 200Gi). A claim past it is
+  refused: the app shows Kubernetes' message as its error, and the
+  reconciler tries again until there's room.
+
+**Usage in the Metrics tab.** The control plane asks a Prometheus that
+scrapes the kubelets (kube-prometheus-stack does by default) for
+`kubelet_volume_stats_used_bytes` and `kubelet_volume_stats_capacity_bytes`
+in the apps namespace, one query per sample (every 15 s) while apps with
+storage are running:
+
+```yaml
+monitoring:
+  prometheusUrl: http://kps-kube-prometheus-stack-prometheus.monitoring.svc:9090
+```
+
+(`ORBITAL_PROMETHEUS_URL`.) Without it, or for volumes whose driver doesn't
+report stats (hostPath and local-path provisioners don't), the tab shows the
+volume's size without its usage. A Prometheus that doesn't answer is logged
+once, as a warning, and again when it answers. The control plane's
+NetworkPolicy doesn't restrict its egress; if yours does, let it reach
+Prometheus.
+
 ### Registry hygiene
 
 Every build pushes an image tagged `apps/<app-id>:<build-id>`. The platform
@@ -816,7 +885,8 @@ kubectl -n orbital-platform rollout status deploy/orbital-control-plane
 - The restored state replaces everything since the backup. Every app with
   an image is re-applied from the restored records (no rebuild; this also
   resyncs its secrets), so apps deleted since come back; workloads of apps
-  created since are removed by the reconciler's orphan sweep.
+  created since are removed by the reconciler's orphan sweep, **persistent
+  volumes included** (see [App volumes](#app-volumes)).
 - Restoring into a fresh install (disaster recovery): install the chart with
   the **same encryption key**, then stage and restart as above.
 - The control plane runs with the `Recreate` strategy on SQLite, so two pods
@@ -853,6 +923,21 @@ kubectl -n orbital-platform exec deploy/orbital-control-plane -- python -m orbit
   the backup come back. A SQLite restore does this by itself; a restore made
   outside the control plane needs the command.
 - Keep the encryption key with the same care as above.
+
+#### App volumes
+
+Apps' [persistent volumes](#persistent-storage) are not in these backups:
+`orbital.backup` and `pg_dump` cover the database only. Back volumes up
+with your storage's own tools, e.g. scheduled CSI
+[VolumeSnapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/)
+of the claims labeled `app.orbital.io/app-id` in the apps namespace, or
+Velero. A StorageClass with `reclaimPolicy: Retain` also keeps a deleted
+app's data until you delete its PersistentVolume.
+
+Restoring an older database makes the orphan sweep delete the claims of
+apps created since the backup, with their data where the class's
+`reclaimPolicy` is `Delete`. Snapshot those volumes first if you need them.
+An app deleted since the backup comes back with a new, empty volume.
 
 ## 4. Troubleshooting
 
@@ -960,7 +1045,7 @@ weakens any of this fails CI.
 
 | Pods | Level | Notes |
 |---|---|---|
-| App pods (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits, size-limited scratch volumes, secrets as a read-only file |
+| App pods (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits, size-limited scratch volumes, secrets as a read-only file; an app's persistent volume (a `persistentVolumeClaim` volume, which **restricted** allows) is made writable for the app through its `fsGroup` |
 | Scan pods (`streamlit-scans`) | **restricted** | no service-account token |
 | NetworkPolicy probe pod (`streamlit-apps`) | **restricted** | also: read-only root filesystem, no service-account token, CPU/memory limits; see [Network policies](#network-policies) |
 | Control plane, console | **restricted** | run as uid 1000 |

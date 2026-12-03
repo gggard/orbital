@@ -1,7 +1,8 @@
 """Regression tests for #23: apps_namespace Deployment/Service/Ingress/Secret
-objects whose app-id label has no matching row in the DB (leftovers from DB/
-cluster drift) are never cleaned up, and can permanently block a new app from
-claiming a previously-used slug/host.
+(and, since issue #360, PersistentVolumeClaim) objects whose app-id label has
+no matching row in the DB (leftovers from DB/cluster drift) are never cleaned
+up, and can permanently block a new app from claiming a previously-used
+slug/host.
 """
 
 from types import SimpleNamespace
@@ -45,13 +46,14 @@ def reconciler(monkeypatch, tmp_path):
     get_settings.cache_clear()
 
 
-def _mock_k8s(monkeypatch, *, deployments=(), services=(), ingresses=(), secrets=()):
+def _mock_k8s(monkeypatch, *, deployments=(), services=(), ingresses=(), secrets=(), volumes=()):
     from orbital.k8s import client as k8s_client
 
     batch, apps_v1, core, networking = MagicMock(), MagicMock(), MagicMock(), MagicMock()
     apps_v1.list_namespaced_deployment.return_value = SimpleNamespace(items=list(deployments))
     core.list_namespaced_service.return_value = SimpleNamespace(items=list(services))
     core.list_namespaced_secret.return_value = SimpleNamespace(items=list(secrets))
+    core.list_namespaced_persistent_volume_claim.return_value = SimpleNamespace(items=list(volumes))
     networking.list_namespaced_ingress.return_value = SimpleNamespace(items=list(ingresses))
     core.list_namespaced_pod.return_value = SimpleNamespace(items=[])
     monkeypatch.setattr(k8s_client, "batch", lambda: batch)
@@ -81,6 +83,7 @@ def test_gc_deletes_orphaned_resources_but_spares_live_app(reconciler, monkeypat
         services=live_and_orphan,
         ingresses=live_and_orphan,
         secrets=[_item("app-orphan0001-secrets", "orphan0001")],
+        volumes=live_and_orphan,
     )
 
     reconciler.tick()
@@ -96,6 +99,9 @@ def test_gc_deletes_orphaned_resources_but_spares_live_app(reconciler, monkeypat
     )
     core.delete_namespaced_secret.assert_called_once_with(
         "app-orphan0001-secrets", reconciler.settings.apps_namespace
+    )
+    core.delete_namespaced_persistent_volume_claim.assert_called_once_with(
+        "app-orphan0001", reconciler.settings.apps_namespace
     )
 
 

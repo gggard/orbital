@@ -15,6 +15,7 @@ function metrics(overrides: Partial<MetricsOut>): MetricsOut {
     current: null,
     series: [],
     restarts: null,
+    storage: null,
     ...overrides,
   };
 }
@@ -45,6 +46,37 @@ describe("MetricsTab", () => {
     render(<MetricsTab appId="a1" />);
     expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.getByText(/no usage metrics yet/i)).toBeInTheDocument();
+  });
+
+  it("shows the volume's usage for an app with storage, with or without CPU/memory data", () => {
+    mockUseAppMetrics.mockReturnValue({
+      data: metrics({ storage: { size: "1Gi", used: 2 ** 29, capacity: 2 ** 30 } }),
+      error: undefined,
+      isLoading: false,
+    });
+    const { rerender } = render(<MetricsTab appId="a1" />);
+    expect(screen.getByText("Storage")).toBeInTheDocument();
+    expect(screen.getByText("512 MiB · 50%")).toBeInTheDocument();
+
+    mockUseAppMetrics.mockReturnValue({
+      data: metrics({
+        available: true,
+        current: { t: 1, cpu: 0.5, mem: 1024 ** 3 },
+        series: [{ t: 1, cpu: 0.5, mem: 1024 ** 3 }],
+        storage: { size: "1Gi", used: null, capacity: null },
+      }),
+      error: undefined,
+      isLoading: false,
+    });
+    rerender(<MetricsTab appId="a1" />);
+    expect(screen.getByText("Storage")).toBeInTheDocument();
+    expect(screen.getByText(/usage not reported/)).toBeInTheDocument();
+  });
+
+  it("has no Storage stat for an app without storage", () => {
+    mockUseAppMetrics.mockReturnValue({ data: metrics({}), error: undefined, isLoading: false });
+    render(<MetricsTab appId="a1" />);
+    expect(screen.queryByText("Storage")).not.toBeInTheDocument();
   });
 
   it("renders CPU/memory charts and the restarts stat once usage data is available", () => {

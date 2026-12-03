@@ -54,6 +54,7 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("branch", "branch"),
     ("main file", "main_file"),
     ("python", "python_version"),
+    ("storage", "storage_size"),
     ("build command", "build_command"),
     ("output dir", "output_dir"),
     ("public", "public"),
@@ -109,6 +110,7 @@ def settings_payload(
     hibernate_after_seconds: int | None,
     poll: bool | None,
     poll_interval_seconds: int | None,
+    storage_size: str | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "branch": branch,
@@ -125,6 +127,7 @@ def settings_payload(
         "hibernate_after_seconds": hibernate_after_seconds,
         "poll_enabled": poll,
         "poll_interval_seconds": poll_interval_seconds,
+        "storage_size": storage_size,
     }
     return {k: v for k, v in payload.items() if v is not None}
 
@@ -144,6 +147,13 @@ HIBERNATE = typer.Option(None, "--hibernate/--no-hibernate", help="Scale to zero
 HIBERNATE_AFTER = typer.Option(None, "--hibernate-after-seconds", min=1)
 POLL = typer.Option(None, "--poll/--no-poll", help="Poll the branch for new commits")
 POLL_INTERVAL = typer.Option(None, "--poll-interval-seconds", min=1)
+STORAGE_SIZE = typer.Option(
+    None,
+    "--storage-size",
+    metavar="SIZE",
+    help="Persistent volume at $ORBITAL_DATA_DIR (/data), e.g. 1Gi (streamlit; "
+    "if the platform offers it). It can grow, never shrink; deleting the app deletes it",
+)
 GIT_CREDENTIAL = typer.Option(
     None,
     "--git-credential",
@@ -196,6 +206,7 @@ def create_app(
     hibernate_after_seconds: int | None = HIBERNATE_AFTER,
     poll: bool | None = POLL,
     poll_interval_seconds: int | None = POLL_INTERVAL,
+    storage_size: str | None = STORAGE_SIZE,
     git_credential: str | None = GIT_CREDENTIAL,
     secrets_file: Path | None = typer.Option(
         None,
@@ -225,6 +236,7 @@ def create_app(
             hibernate_after_seconds=hibernate_after_seconds,
             poll=poll,
             poll_interval_seconds=poll_interval_seconds,
+            storage_size=storage_size,
         )
     )
     if secrets_file is not None:
@@ -265,17 +277,19 @@ def update_app(
     hibernate_after_seconds: int | None = HIBERNATE_AFTER,
     poll: bool | None = POLL,
     poll_interval_seconds: int | None = POLL_INTERVAL,
+    storage_size: str | None = STORAGE_SIZE,
     git_credential: str | None = GIT_CREDENTIAL,
     no_git_credential: bool = typer.Option(
         False, "--no-git-credential", help="Detach the credential (a public repository)"
     ),
-    wait: bool = wait_option("the rebuild, if one is needed,"),
+    wait: bool = wait_option("the rebuild or restart, if one is needed,"),
     follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
     timeout: float = timeout_option(),
 ) -> None:
     """Change an app's settings. Changing the branch, main file, Python
-    version, build command or output dir triggers a rebuild; changing the
-    git credential doesn't (redeploy to build with it)."""
+    version, build command or output dir triggers a rebuild; adding or
+    growing storage restarts the app (with a few seconds of downtime);
+    changing the git credential does neither (redeploy to build with it)."""
     s = get_state()
     if git_credential is not None and no_git_credential:
         raise usage("--git-credential and --no-git-credential are exclusive")
@@ -293,6 +307,7 @@ def update_app(
         hibernate_after_seconds=hibernate_after_seconds,
         poll=poll,
         poll_interval_seconds=poll_interval_seconds,
+        storage_size=storage_size,
     )
     if git_credential is not None:
         payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
@@ -303,10 +318,22 @@ def update_app(
     before = resolve_app(s.client, app)
     updated = s.client.patch(f"/apps/{before['id']}", json=payload)
     rebuild = any(updated.get(f) != before.get(f) for f in REBUILD_FIELDS)
-    _report(f"updated {updated['slug']}" + ("; rebuild scheduled" if rebuild else ""))
+    # new storage restarts a running app without a rebuild (a sleeping one
+    # gets it when it wakes)
+    restart = not rebuild and bool(updated.get("restart_pending"))
+    if rebuild:
+        _report(f"updated {updated['slug']}; rebuild scheduled")
+    elif restart:
+        _report(f"updated {updated['slug']}; restart scheduled")
+    else:
+        _report(f"updated {updated['slug']}")
     if rebuild and (wait or follow):
         updated = waiting.wait_for_rollout(
             s.client, before, timeout=timeout, follow=follow, progress=not s.quiet
+        )
+    elif restart and wait:
+        updated = waiting.wait_for_state(
+            s.client, updated, target="running", timeout=timeout, progress=not s.quiet
         )
     show_app(updated)
 
@@ -318,10 +345,18 @@ def delete_app(
     wait: bool = wait_option("the app and its resources are gone; it"),
     timeout: float = timeout_option("5m"),
 ) -> None:
-    """Delete an app and all its resources."""
+    """Delete an app and all its resources, including its persistent volume
+    and the data on it."""
     s = get_state()
     target = resolve_app(s.client, app)
-    s.confirm(f"Delete app {target['slug']} and all its resources?", yes)
+    if target.get("storage_size"):
+        question = (
+            f"Delete app {target['slug']} and all its resources, including its "
+            f"{target['storage_size']} volume and the data on it?"
+        )
+    else:
+        question = f"Delete app {target['slug']} and all its resources?"
+    s.confirm(question, yes)
     result = s.client.delete(f"/apps/{target['id']}")
     _report(f"deleting {target['slug']}")
     if wait:

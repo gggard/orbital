@@ -731,6 +731,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: null
+      storage_size: 1Gi
     handbook:
       state: building
       pending_action: none
@@ -740,6 +741,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: null
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -1034,10 +1036,7 @@ builds started:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -1057,6 +1056,7 @@ builds started:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -1066,6 +1066,8 @@ builds started:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -1106,6 +1108,8 @@ builds started:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -1116,6 +1120,9 @@ builds started:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -1495,6 +1502,21 @@ builds started:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -1575,6 +1597,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: null
+      storage_size: 1Gi
     handbook:
       state: deploying
       pending_action: none
@@ -1584,6 +1607,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: null
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -1878,10 +1902,7 @@ builds started:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -1901,6 +1922,7 @@ builds started:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -1910,6 +1932,8 @@ builds started:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -1950,6 +1974,8 @@ builds started:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -1960,6 +1986,9 @@ builds started:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -2339,73 +2368,6 @@ builds started:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -2473,6 +2435,88 @@ builds started:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -2553,6 +2597,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 1Gi
     handbook:
       state: running
       pending_action: none
@@ -2562,6 +2607,7 @@ builds started:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -2874,10 +2920,7 @@ scanned:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -2897,6 +2940,7 @@ scanned:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -2906,6 +2950,8 @@ scanned:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -2946,6 +2992,8 @@ scanned:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -2956,6 +3004,9 @@ scanned:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -3335,73 +3386,6 @@ scanned:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -3469,6 +3453,88 @@ scanned:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -3549,6 +3615,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 1Gi
     handbook:
       state: running
       pending_action: none
@@ -3558,6 +3625,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -3870,10 +3938,7 @@ scanned:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -3893,6 +3958,7 @@ scanned:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -3902,6 +3968,8 @@ scanned:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -3942,6 +4010,8 @@ scanned:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -3952,6 +4022,9 @@ scanned:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -4331,73 +4404,6 @@ scanned:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -4465,6 +4471,88 @@ scanned:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -4545,6 +4633,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 1Gi
     handbook:
       state: running
       pending_action: none
@@ -4554,6 +4643,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -4866,10 +4956,7 @@ scanned:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -4889,6 +4976,7 @@ scanned:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -4898,6 +4986,8 @@ scanned:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -4938,6 +5028,8 @@ scanned:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -4948,6 +5040,9 @@ scanned:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -5327,73 +5422,6 @@ scanned:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -5461,6 +5489,88 @@ scanned:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -5541,6 +5651,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 1Gi
     handbook:
       state: running
       pending_action: none
@@ -5550,6 +5661,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -5588,7 +5700,7 @@ scanned:
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
-'idle: asleep':
+'volume grown: restarting':
   cluster:
     config_map streamlit-builds/orbital-build-support:
       apiVersion: v1
@@ -5863,10 +5975,7 @@ scanned:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -5886,6 +5995,7 @@ scanned:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -5895,6 +6005,8 @@ scanned:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -5935,6 +6047,8 @@ scanned:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -5945,6 +6059,1029 @@ scanned:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
+    ingress streamlit-apps/app-<app-2>:
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: app-<app-2>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+        annotations:
+          nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      spec:
+        ingressClassName: nginx
+        rules:
+        - host: handbook.apps.example.com
+          http:
+            paths:
+            - path: /
+              pathType: Prefix
+              backend:
+                service:
+                  name: app-<app-2>
+                  port:
+                    number: 80
+    ingress streamlit-apps/app-<app-1>:
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+        annotations:
+          nginx.ingress.kubernetes.io/proxy-body-size: 200m
+          nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+          nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+      spec:
+        ingressClassName: nginx
+        rules:
+        - host: sales.apps.example.com
+          http:
+            paths:
+            - path: /
+              pathType: Prefix
+              backend:
+                service:
+                  name: app-<app-1>
+                  port:
+                    number: 80
+    job streamlit-builds/build-<build-2>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-2>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+          app.orbital.io/build-id: <build-2>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-2>
+              app.orbital.io/build-id: <build-2>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/handbook
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: static
+              - name: MAIN_FILE
+                value: ''
+              - name: BUILD_COMMAND
+                value: npm run build
+              - name: OUTPUT_DIR
+                value: dist
+              - name: BASE_IMAGE
+                value: registry.internal:5000/static-base:latest
+              - name: SYSTEM_PACKAGES_ALLOWED
+                value: ''
+              - name: APT_PROXY
+                value: ''
+              - name: APT_MIRROR
+                value: ''
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-2>:<build-2>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
+    job streamlit-builds/build-<build-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-1>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/build-id: <build-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/build-id: <build-1>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/sales
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: streamlit
+              - name: MAIN_FILE
+                value: app.py
+              - name: BUILD_COMMAND
+                value: ''
+              - name: OUTPUT_DIR
+                value: .
+              - name: BASE_IMAGE
+                value: registry.internal:5000/streamlit-base:py3.12
+              - name: SYSTEM_PACKAGES_ALLOWED
+                value: ''
+              - name: APT_PROXY
+                value: ''
+              - name: APT_MIRROR
+                value: ''
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-1>:<build-1>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
+    job streamlit-scans/scan-<scan-2>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-2>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+          app.orbital.io/scan-id: <scan-2>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-2>
+              app.orbital.io/scan-id: <scan-2>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-2>@sha256:<digest-2>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
+    secret streamlit-apps/app-<app-1>-secrets:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: app-<app-1>-secrets
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      stringData:
+        secrets.toml: '[db]
+
+          password = "n3w"
+
+          '
+    secret streamlit-apps/orbital-registry-pull:
+      apiVersion: v1
+      kind: Secret
+      type: kubernetes.io/dockerconfigjson
+      metadata:
+        name: orbital-registry-pull
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+      data:
+        .dockerconfigjson: eyJhdXRocyI6IHsicmVnaXN0cnkuZXhhbXBsZS5jb20iOiB7ImF1dGgiOiAiY0hWc2JHVnlPbFZNV2xkbVJtWjBhbXc0VkVWMmMzWmpaRkZ6VlZoWllWQnNXRnBSTVMxTE0yaHpaa2xmVlRnM1owVT0ifX19
+    service streamlit-apps/app-<app-2>:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: app-<app-2>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+      spec:
+        selector:
+          app.orbital.io/app-id: <app-2>
+        ports:
+        - port: 80
+          targetPort: 8501
+    service streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        selector:
+          app.orbital.io/app-id: <app-1>
+        ports:
+        - port: 80
+          targetPort: 8501
+    service streamlit-apps/sh-wake-proxy:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: sh-wake-proxy
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+      spec:
+        type: ExternalName
+        externalName: orbital-control-plane.orbital-platform.svc
+        ports:
+        - port: 8000
+          targetPort: 8000
+  apps:
+    sales:
+      state: deploying
+      pending_action: none
+      error: null
+      current_image: registry.example.com/apps/<app-1>@sha256:<digest-1>
+      current_build: <build-1>
+      secrets_dirty: false
+      wake_requested: false
+      last_scan: <scan-1>
+      storage_size: 2Gi
+    handbook:
+      state: running
+      pending_action: none
+      error: null
+      current_image: registry.example.com/apps/<app-2>@sha256:<digest-2>
+      current_build: <build-2>
+      secrets_dirty: false
+      wake_requested: false
+      last_scan: <scan-2>
+      storage_size: null
+  builds:
+  - id: <build-1>
+    app: <app-1>
+    commit: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+    phase: succeeded
+    image: registry.example.com/apps/<app-1>@sha256:<digest-1>
+    error: null
+    finished: true
+  - id: <build-2>
+    app: <app-2>
+    commit: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+    phase: succeeded
+    image: registry.example.com/apps/<app-2>@sha256:<digest-2>
+    error: null
+    finished: true
+  scans:
+  - id: <scan-1>
+    app: <app-1>
+    status: succeeded
+    image: registry.example.com/apps/<app-1>@sha256:<digest-1>
+    critical: 1
+    high: 1
+    error: null
+    trivy: 0.56.2
+  - id: <scan-2>
+    app: <app-2>
+    status: succeeded
+    image: registry.example.com/apps/<app-2>@sha256:<digest-2>
+    critical: 1
+    high: 1
+    error: null
+    trivy: 0.56.2
+  activity:
+  - 'sales: build started (warning, reconciler)'
+  - 'handbook: build started (warning, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
+  - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
+'idle: asleep':
+  cluster:
+    config_map streamlit-builds/orbital-build-support:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: orbital-build-support
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+      data:
+        fetch.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\n# remote transports only,\
+          \ and `--` so the URL is never read as an option\n# (see schemas.py, REPO_URL_RE)\nexport GIT_ALLOW_PROTOCOL=\"\
+          https:http:ssh\" GIT_TERMINAL_PROMPT=0\n# A private repository (orbital.gitcred): the build-scoped\
+          \ Secret mounted at\n# $ORBITAL_GIT_CREDENTIAL_DIR, in this container only. Handed to git through\n\
+          # GIT_ASKPASS (an HTTPS token) or GIT_SSH_COMMAND (a deploy key), never in\n# the URL or on\
+          \ a command line; private copies live in a temporary directory\n# of this container, removed\
+          \ when the script exits.\nif [ -n \"${ORBITAL_GIT_CREDENTIAL_DIR:-}\" ]; then\n  # private copies;\
+          \ the clone itself keeps the usual umask (file modes end\n  # up in the image)\n  SAVED_UMASK=$(umask)\n\
+          \  umask 077\n  GIT_CREDENTIAL_TMP=$(mktemp -d)\n  trap 'rm -rf \"$GIT_CREDENTIAL_TMP\"' EXIT\n\
+          \  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=\n  if [\
+          \ -f \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\" ]; then\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/ssh-privatekey\"\
+          \ \"$GIT_CREDENTIAL_TMP/key\"\n    cp \"$ORBITAL_GIT_CREDENTIAL_DIR/known_hosts\" \"$GIT_CREDENTIAL_TMP/known_hosts\"\
+          \n    export GIT_SSH_COMMAND=\"ssh -F /dev/null -i $GIT_CREDENTIAL_TMP/key \\\n-o IdentitiesOnly=yes\
+          \ -o IdentityAgent=none \\\n-o UserKnownHostsFile=$GIT_CREDENTIAL_TMP/known_hosts \\\n-o GlobalKnownHostsFile=/dev/null\
+          \ -o StrictHostKeyChecking=yes \\\n-o BatchMode=yes -o ConnectTimeout=20\"\n    echo \"[fetch]\
+          \ using the app's SSH deploy key for $ORBITAL_GIT_HOST\"\n  else\n    cp /scripts/git-askpass.sh\
+          \ \"$GIT_CREDENTIAL_TMP/askpass\"\n    chmod 700 \"$GIT_CREDENTIAL_TMP/askpass\"\n    export\
+          \ GIT_ASKPASS=\"$GIT_CREDENTIAL_TMP/askpass\" ORBITAL_GIT_CREDENTIAL_DIR ORBITAL_GIT_HOST\n\
+          \    echo \"[fetch] using the app's HTTPS token for $ORBITAL_GIT_HOST\"\n  fi\n  umask \"$SAVED_UMASK\"\
+          \nfi\necho \"[fetch] cloning $REPO_URL (branch $BRANCH)\"\ngit clone --depth 50 --branch \"\
+          $BRANCH\" -- \"$REPO_URL\" \"$SRC_DIR\"\ncd \"$SRC_DIR\"\nif [ -n \"${COMMIT_SHA:-}\" ]; then\n\
+          \  if git -c advice.detachedHead=false checkout -q \"$COMMIT_SHA\" 2>/dev/null; then\n    echo\
+          \ \"[fetch] checked out $COMMIT_SHA\"\n  else\n    echo \"[fetch] WARNING: commit $COMMIT_SHA\
+          \ not in shallow clone; using branch head\"\n  fi\nfi\necho \"[fetch] at commit $(git rev-parse\
+          \ HEAD)\"\n"
+        detect.sh: "#!/bin/sh\n# Detects the app's Python dependency file (and packages.txt) and generates\n\
+          # Dockerfile.orbital.\n# Search order (SPEC 4.3): entrypoint directory first, then repository\
+          \ root.\n# Priority: uv.lock (+pyproject.toml) > requirements.txt > pyproject.toml.\nset -eu\n\
+          SRC_DIR=\"${SRC_DIR:-/workspace/src}\"\nAPP_TYPE=\"${APP_TYPE:-streamlit}\"\ncd \"$SRC_DIR\"\
+          \n\nif [ \"$APP_TYPE\" = \"static\" ]; then\n  BUILD_COMMAND=\"${BUILD_COMMAND:-}\"\n  OUTPUT_DIR=\"\
+          ${OUTPUT_DIR:-.}\"\n  DF=\"$SRC_DIR/Dockerfile.orbital\"\n\n  if [ -n \"$BUILD_COMMAND\" ];\
+          \ then\n    if [ ! -f package.json ]; then\n      echo \"[detect] ERROR: build_command is set\
+          \ but no package.json found in repository root; only npm-based builds are supported\"\n    \
+          \  exit 1\n    fi\n    echo \"[detect] npm build: $BUILD_COMMAND (output: $OUTPUT_DIR)\"\n \
+          \   # carry the manifest into the final image (outside the nginx webroot, so\n    # it's never\
+          \ served) purely so the vulnerability scanner can see npm\n    # dependency versions - the multi-stage\
+          \ build otherwise discards\n    # node_modules/package-lock.json along with the rest of the\
+          \ build stage.\n    LOCKFILE=\"\"\n    for f in package-lock.json yarn.lock pnpm-lock.yaml;\
+          \ do\n      if [ -f \"$f\" ]; then LOCKFILE=\"$f\"; break; fi\n    done\n    # BUILD_COMMAND\
+          \ is intentionally unsanitized (it's the app's own build\n    # step), so it's written verbatim\
+          \ to a script file rather than spliced\n    # into a Dockerfile RUN string, where a '\"'/backslash/newline\
+          \ could\n    # break out into arbitrary extra Dockerfile instructions.\n    BUILD_SCRIPT=\"\
+          .orbital-build-command.sh\"\n    printf '%s\\n' \"$BUILD_COMMAND\" > \"$BUILD_SCRIPT\"\n   \
+          \ {\n      echo \"FROM node:20-alpine AS build\"\n      echo \"WORKDIR /src\"\n      echo \"\
+          COPY . .\"\n      echo \"RUN npm ci || npm install\"\n      echo \"RUN sh $BUILD_SCRIPT\"\n\
+          \      echo \"FROM $BASE_IMAGE\"\n      echo \"COPY --from=build --chown=1000:1000 /src/$OUTPUT_DIR\
+          \ /usr/share/nginx/html\"\n      echo \"COPY --from=build /src/package.json /opt/app-manifest/package.json\"\
+          \n      if [ -n \"$LOCKFILE\" ]; then\n        echo \"COPY --from=build /src/$LOCKFILE /opt/app-manifest/$LOCKFILE\"\
+          \n      fi\n    } > \"$DF\"\n  else\n    if [ ! -d \"$OUTPUT_DIR\" ]; then\n      echo \"[detect]\
+          \ ERROR: output_dir '$OUTPUT_DIR' not found in repository\"\n      exit 1\n    fi\n    echo\
+          \ \"[detect] serving $OUTPUT_DIR as-is (no build step)\"\n    {\n      echo \"FROM $BASE_IMAGE\"\
+          \n      echo \"COPY --chown=1000:1000 $OUTPUT_DIR /usr/share/nginx/html\"\n    } > \"$DF\"\n\
+          \  fi\n\n  # The build context is the app's repo, so BuildKit would otherwise apply\n  # the\
+          \ repo's own .dockerignore - written for the app's Dockerfile, not\n  # ours - and could silently\
+          \ drop the very files copied above (issue\n  # #296: output_dir \"docs\" excluded -> '\"/docs\"\
+          : not found'). BuildKit's\n  # dockerfile frontend prefers <Dockerfile>.dockerignore over the\
+          \ root\n  # one, so an Orbital-owned, pattern-free ignore file next to\n  # Dockerfile.orbital\
+          \ makes static builds independent of the repo's rules.\n  # (Streamlit builds deliberately keep\
+          \ honouring .dockerignore: see\n  # docs/USER.md.)\n  if [ -f .dockerignore ]; then\n    echo\
+          \ \"[detect] note: the repository's .dockerignore does not apply to static builds\"\n  fi\n\
+          \  echo \"# generated by Orbital: no exclusions for Dockerfile.orbital (overrides .dockerignore)\"\
+          \ \\\n    > \"$DF.dockerignore\"\n\n  echo \"[detect] generated Dockerfile:\"\n  cat \"$DF\"\
+          \n  exit 0\nfi\n\nif [ ! -f \"$MAIN_FILE\" ]; then\n  echo \"[detect] ERROR: main file '$MAIN_FILE'\
+          \ not found in repository\"\n  exit 1\nfi\nMAIN_DIR=$(dirname -- \"$MAIN_FILE\")\n\nDEP_TYPE=\"\
+          \"\nDEP_DIR=\"\"\nfor dir in \"$MAIN_DIR\" \".\"; do\n  if [ -n \"$DEP_TYPE\" ]; then break;\
+          \ fi\n  if [ -f \"$dir/uv.lock\" ] && [ -f \"$dir/pyproject.toml\" ]; then\n    DEP_TYPE=uvlock\
+          \ DEP_DIR=\"$dir\"\n  elif [ -f \"$dir/requirements.txt\" ]; then\n    DEP_TYPE=requirements\
+          \ DEP_DIR=\"$dir\"\n  elif [ -f \"$dir/pyproject.toml\" ]; then\n    DEP_TYPE=pyproject DEP_DIR=\"\
+          $dir\"\n  fi\ndone\n\n# System packages (SPEC 4.3, FR-3.3, issue #362): packages.txt, searched\n\
+          # like the dependency file, is honoured when every package it lists is on\n# the admin's allowlist\
+          \ (SYSTEM_PACKAGES_ALLOWED: space-separated names the\n# control plane has checked). Anything\
+          \ else fails the build: the app would\n# not work without it. Each name is checked against Debian's\
+          \ syntax here,\n# before it reaches the Dockerfile or a shell.\nPKG_FILE=\"\"\nfor dir in \"\
+          $MAIN_DIR\" \".\"; do\n  if [ -f \"$dir/packages.txt\" ]; then\n    PKG_FILE=\"$dir/packages.txt\"\
+          \n    break\n  fi\ndone\nSYSTEM_PACKAGES=\"\"\nif [ -n \"$PKG_FILE\" ] && [ -z \"${SYSTEM_PACKAGES_ALLOWED:-}\"\
+          \ ]; then\n  echo \"[detect] WARNING: $PKG_FILE found - this platform allows no Linux (apt)\
+          \ packages; the file is ignored\"\nelif [ -n \"$PKG_FILE\" ]; then\n  PKG_SIZE=$(wc -c < \"\
+          $PKG_FILE\")\n  if [ $((PKG_SIZE)) -gt 65536 ]; then\n    echo \"[detect] ERROR: $PKG_FILE is\
+          \ larger than 64 KiB; it should list one Debian package per line\"\n    exit 1\n  fi\n  # names\
+          \ are separated by whitespace (normally one per line); '#' starts a\n  # comment; Windows line\
+          \ endings are fine. No pathname expansion (set -f):\n  # the words come from the repository.\n\
+          \  LOWER=abcdefghijklmnopqrstuvwxyz DIGITS=0123456789\n  INVALID=\"\" DENIED=\"\"\n  set -f\n\
+          \  for pkg in $(sed -e 's/#.*//' \"$PKG_FILE\" | tr '\\r' ' '); do\n    case \"$pkg\" in\n \
+          \     [$LOWER$DIGITS]?*) ;;\n      *) INVALID=\"$INVALID $pkg\"; continue ;;\n    esac\n   \
+          \ case \"$pkg\" in\n      *[!$LOWER$DIGITS+.-]*) INVALID=\"$INVALID $pkg\"; continue ;;\n  \
+          \  esac\n    case \" $SYSTEM_PACKAGES_ALLOWED \" in\n      *\" $pkg \"*) SYSTEM_PACKAGES=\"\
+          $SYSTEM_PACKAGES $pkg\" ;;\n      *) DENIED=\"$DENIED $pkg\" ;;\n    esac\n  done\n  # sorted,\
+          \ once each: the install step (and its cached layer) depends on\n  # the set of packages, not\
+          \ on how the file is written\n  SYSTEM_PACKAGES=$(printf '%s\\n' $SYSTEM_PACKAGES | LC_ALL=C\
+          \ sort -u | tr '\\n' ' ')\n  SYSTEM_PACKAGES=\"${SYSTEM_PACKAGES# }\"\n  SYSTEM_PACKAGES=\"\
+          ${SYSTEM_PACKAGES% }\"\n  set +f\n  if [ -n \"$INVALID\" ] || [ -n \"$DENIED\" ]; then\n   \
+          \ # printf, not echo: some shells' echo interprets backslashes in the words\n    if [ -n \"\
+          $INVALID\" ]; then\n      printf '%s\\n' \"[detect] ERROR: $PKG_FILE: not Debian package names:$INVALID\"\
+          \n    fi\n    if [ -n \"$DENIED\" ]; then\n      printf '%s\\n' \"[detect] ERROR: $PKG_FILE:\
+          \ not allowed on this platform:$DENIED\"\n    fi\n    echo \"[detect] Allowed system packages:\
+          \ $SYSTEM_PACKAGES_ALLOWED\"\n    echo \"[detect] Remove the others from $PKG_FILE, or ask your\
+          \ admin to allow them.\"\n    exit 1\n  fi\n  if [ -z \"$SYSTEM_PACKAGES\" ]; then\n    echo\
+          \ \"[detect] $PKG_FILE lists no packages\"\n  fi\nfi\nfor f in Pipfile environment.yml environment.yaml;\
+          \ do\n  for dir in \"$MAIN_DIR\" \".\"; do\n    if [ -f \"$dir/$f\" ]; then\n      if [ -z \"\
+          $DEP_TYPE\" ]; then\n        echo \"[detect] ERROR: $dir/$f found but Pipfile/conda environments\
+          \ are not supported. Provide requirements.txt, uv.lock or pyproject.toml.\"\n        exit 1\n\
+          \      fi\n      echo \"[detect] WARNING: $dir/$f found but ignored ($DEP_DIR dependency file\
+          \ takes precedence)\"\n    fi\n  done\ndone\n\nDF=\"$SRC_DIR/Dockerfile.orbital\"\nif [ -n \"\
+          $SYSTEM_PACKAGES\" ]; then\n  # A stage of its own, before the dependency file and the code:\
+          \ its layer\n  # depends on the base image and the set of packages only (FR-2.3). apt's\n  #\
+          \ package lists and downloads go to cache mounts, never into the image.\n  # The packages come\
+          \ from the base image's own Debian release (its apt\n  # sources), optionally through the admin's\
+          \ proxy or mirror (validated by\n  # the control plane: plain URLs). The image still runs as\
+          \ uid 1000 (USER\n  # below).\n  echo \"[detect] installing system packages from $PKG_FILE:\
+          \ $SYSTEM_PACKAGES\"\n  APT_GET=\"apt-get\"\n  if [ -n \"${APT_PROXY:-}\" ]; then\n    APT_GET=\"\
+          apt-get -o Acquire::http::Proxy=$APT_PROXY -o Acquire::https::Proxy=$APT_PROXY\"\n  fi\n  {\n\
+          \    echo \"FROM $BASE_IMAGE AS system-packages\"\n    printf '%s\\n' \"RUN --mount=type=cache,target=/var/cache/apt,sharing=locked\
+          \ \\\\\"\n    printf '%s\\n' \"    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked\
+          \ \\\\\"\n    if [ -n \"${APT_MIRROR:-}\" ]; then\n      printf '%s\\n' \"    find /etc/apt\
+          \ \\\\( -name '*.list' -o -name '*.sources' \\\\) -type f \\\\\"\n      printf '%s\\n' \"  \
+          \    -exec sed -i -E 's#https?://deb\\\\.debian\\\\.org#$APT_MIRROR#g' {} + && \\\\\"\n    fi\n\
+          \    printf '%s\\n' \"    $APT_GET update && \\\\\"\n    printf '%s\\n' \"    DEBIAN_FRONTEND=noninteractive\
+          \ $APT_GET install -y --no-install-recommends $SYSTEM_PACKAGES\"\n    echo \"FROM system-packages\"\
+          \n  } > \"$DF\"\nelse\n  echo \"FROM $BASE_IMAGE\" > \"$DF\"\nfi\necho \"WORKDIR /app\" >> \"\
+          $DF\"\n\ncase \"$DEP_TYPE\" in\n  uvlock)\n    echo \"[detect] using $DEP_DIR/uv.lock\"\n  \
+          \  {\n      echo \"COPY $DEP_DIR/pyproject.toml $DEP_DIR/uv.lock /tmp/deps/\"\n      echo \"\
+          RUN cd /tmp/deps && uv export --frozen --no-dev --no-emit-project -o req.txt && uv pip install\
+          \ --system -r req.txt\"\n    } >> \"$DF\"\n    ;;\n  requirements)\n    echo \"[detect] using\
+          \ $DEP_DIR/requirements.txt\"\n    {\n      echo \"COPY $DEP_DIR/requirements.txt /tmp/deps/requirements.txt\"\
+          \n      echo \"RUN uv pip install --system -r /tmp/deps/requirements.txt\"\n    } >> \"$DF\"\
+          \n    ;;\n  pyproject)\n    echo \"[detect] using $DEP_DIR/pyproject.toml\"\n    {\n      echo\
+          \ \"COPY $DEP_DIR/pyproject.toml /tmp/deps/pyproject.toml\"\n      echo \"RUN cd /tmp/deps &&\
+          \ uv pip compile pyproject.toml -o req.txt && uv pip install --system -r req.txt\"\n    } >>\
+          \ \"$DF\"\n    ;;\n  *)\n    echo \"[detect] WARNING: no dependency file found; deploying with\
+          \ base image packages only\"\n    ;;\nesac\n\n{\n  echo \"COPY --chown=1000:1000 . /app\"\n\
+          \  echo \"USER 1000\"\n  echo \"ENV HOME=/home/appuser\"\n  echo \"EXPOSE 8501\"\n  printf 'CMD\
+          \ [\"streamlit\", \"run\", \"%s\", \"--server.address=0.0.0.0\", \"--server.port=8501\", \"\
+          --server.headless=true\", \"--client.showErrorDetails=false\", \"--server.enableXsrfProtection=true\"\
+          , \"--browser.gatherUsageStats=false\"]\\n' \"$MAIN_FILE\"\n} >> \"$DF\"\n\necho \"[detect]\
+          \ generated Dockerfile:\"\ncat \"$DF\"\n"
+        build.sh: "#!/bin/sh\nset -eu\nSRC_DIR=\"${SRC_DIR:-/workspace/src}\"\nMETADATA=\"$(dirname \"\
+          $SRC_DIR\")/build-metadata.json\"\nif [ -n \"${REGISTRY_AUTH:-}\" ]; then\n  # this build's\
+          \ own registry credential (orbital.registry_auth), for buildctl\n  export DOCKER_CONFIG=\"$(dirname\
+          \ \"$SRC_DIR\")/.docker\"\n  mkdir -p \"$DOCKER_CONFIG\"\n  printf '{\"auths\":{\"%s\":{\"auth\"\
+          :\"%s\"}}}' \"${IMAGE%%/*}\" \"$REGISTRY_AUTH\" > \"$DOCKER_CONFIG/config.json\"\nfi\necho \"\
+          [build] building and pushing $IMAGE\"\nbuildctl-daemonless.sh build \\\n  --frontend dockerfile.v0\
+          \ \\\n  --local context=\"$SRC_DIR\" \\\n  --local dockerfile=\"$SRC_DIR\" \\\n  --opt filename=Dockerfile.orbital\
+          \ \\\n  --metadata-file \"$METADATA\" \\\n  --output type=image,name=\"$IMAGE\",push=true,registry.insecure=${REGISTRY_INSECURE:-true}\n\
+          # The digest just pushed, as this container's termination message: the\n# control plane deploys\
+          \ the image by digest (k8s/digests.py).\nDIGEST=$(grep -o '\"containerimage.digest\": *\"sha256:[0-9a-f]*\"\
+          ' \"$METADATA\" \\\n  | grep -o 'sha256:[0-9a-f]*' || true)\nif [ -z \"$DIGEST\" ]; then\n \
+          \ echo \"[build] ERROR: BuildKit reported no image digest\"\n  exit 1\nfi\nprintf '%s' \"$DIGEST\"\
+          \ > /dev/termination-log\necho \"[build] pushed $IMAGE ($DIGEST)\"\n"
+        git-askpass.sh: "#!/bin/sh\nurl=${1#*\\'}\nurl=${url%%\\'*}\nhost=${url#*://}\nhost=${host%%/*}\n\
+          host=${host##*@}\nhost=$(printf '%s' \"${host%%:*}\" | tr 'A-Z' 'a-z')\nif [ -z \"${ORBITAL_GIT_HOST:-}\"\
+          \ ] || [ \"$host\" != \"$ORBITAL_GIT_HOST\" ]; then\n  echo \"orbital: no git credential for\
+          \ '$host'\" >&2\n  exit 1\nfi\ncase \"$1\" in\n  Username*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/username\"\
+          \ ;;\n  Password*) cat \"$ORBITAL_GIT_CREDENTIAL_DIR/password\" ;;\n  *) exit 1 ;;\nesac\n"
+        passwd: 'root:x:0:0:root:/root:/sbin/nologin
+
+          orbital:x:1000:1000:Orbital build:/workspace:/sbin/nologin
+
+          '
+        buildkitd.toml: "[registry.\"registry.internal:5000\"]\n  http = true\n"
+    deployment streamlit-apps/app-<app-2>:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: app-<app-2>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app.orbital.io/app-id: <app-2>
+        strategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxUnavailable: 0
+            maxSurge: 1
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-2>
+            annotations:
+              app.orbital.io/restarted-at: <time>
+          spec:
+            automountServiceAccountToken: false
+            imagePullSecrets:
+            - name: orbital-registry-pull
+            terminationGracePeriodSeconds: 35
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              fsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: app
+              image: registry.example.com/apps/<app-2>@sha256:<digest-2>
+              imagePullPolicy: IfNotPresent
+              ports:
+              - containerPort: 8501
+              env:
+              - name: HOME
+                value: /home/appuser
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                  - ALL
+              lifecycle:
+                preStop:
+                  exec:
+                    command:
+                    - sleep
+                    - '5'
+              readinessProbe:
+                httpGet:
+                  path: /
+                  port: 8501
+                initialDelaySeconds: 3
+                periodSeconds: 5
+              livenessProbe:
+                httpGet:
+                  path: /
+                  port: 8501
+                initialDelaySeconds: 20
+                periodSeconds: 15
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '1'
+                  memory: 2Gi
+              volumeMounts:
+              - name: tmp
+                mountPath: /tmp
+              - name: home
+                mountPath: /home/appuser
+            volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: home
+              emptyDir:
+                sizeLimit: 1Gi
+    deployment streamlit-apps/app-<app-1>:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        replicas: 0
+        selector:
+          matchLabels:
+            app.orbital.io/app-id: <app-1>
+        strategy:
+          type: Recreate
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+            annotations:
+              app.orbital.io/restarted-at: <time>
+          spec:
+            automountServiceAccountToken: false
+            imagePullSecrets:
+            - name: orbital-registry-pull
+            terminationGracePeriodSeconds: 35
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              fsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
+            containers:
+            - name: app
+              image: registry.example.com/apps/<app-1>@sha256:<digest-1>
+              imagePullPolicy: IfNotPresent
+              ports:
+              - containerPort: 8501
+              env:
+              - name: HOME
+                value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                  - ALL
+              lifecycle:
+                preStop:
+                  exec:
+                    command:
+                    - sleep
+                    - '5'
+              readinessProbe:
+                httpGet:
+                  path: /_stcore/health
+                  port: 8501
+                initialDelaySeconds: 3
+                periodSeconds: 5
+              livenessProbe:
+                httpGet:
+                  path: /_stcore/health
+                  port: 8501
+                initialDelaySeconds: 20
+                periodSeconds: 15
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '1'
+                  memory: 2Gi
+              volumeMounts:
+              - name: tmp
+                mountPath: /tmp
+              - name: home
+                mountPath: /home/appuser
+              - name: secrets
+                mountPath: /app/.streamlit/secrets.toml
+                subPath: secrets.toml
+                readOnly: true
+              - name: data
+                mountPath: /data
+            volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: home
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: secrets
+              secret:
+                secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -6323,73 +7460,6 @@ scanned:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -6457,6 +7527,88 @@ scanned:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -6537,6 +7689,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: running
       pending_action: none
@@ -6546,6 +7699,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -6583,6 +7737,7 @@ scanned:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -6861,10 +8016,7 @@ scanned:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -6884,6 +8036,7 @@ scanned:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -6893,6 +8046,8 @@ scanned:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -6933,6 +8088,8 @@ scanned:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -6943,6 +8100,9 @@ scanned:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -7321,73 +8481,6 @@ scanned:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -7455,6 +8548,88 @@ scanned:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -7535,6 +8710,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: running
       pending_action: none
@@ -7544,6 +8720,7 @@ scanned:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -7581,6 +8758,7 @@ scanned:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -7860,10 +9038,7 @@ awake:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -7883,6 +9058,7 @@ awake:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -7892,6 +9068,8 @@ awake:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -7932,6 +9110,8 @@ awake:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -7942,6 +9122,9 @@ awake:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -8321,73 +9504,6 @@ awake:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -8455,6 +9571,88 @@ awake:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -8535,6 +9733,7 @@ awake:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: running
       pending_action: none
@@ -8544,6 +9743,7 @@ awake:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -8581,6 +9781,7 @@ awake:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -8861,10 +10062,7 @@ awake:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -8884,6 +10082,7 @@ awake:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -8893,6 +10092,8 @@ awake:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -8933,6 +10134,8 @@ awake:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -8943,6 +10146,9 @@ awake:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -9322,73 +10528,6 @@ awake:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -9456,6 +10595,88 @@ awake:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -9536,6 +10757,7 @@ awake:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: running
       pending_action: deploy
@@ -9545,6 +10767,7 @@ awake:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -9582,6 +10805,7 @@ awake:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -9862,10 +11086,7 @@ build failed:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -9885,6 +11106,7 @@ build failed:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -9894,6 +11116,8 @@ build failed:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -9934,6 +11158,8 @@ build failed:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -9944,6 +11170,9 @@ build failed:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -9995,170 +11224,6 @@ build failed:
                   name: app-<app-1>
                   port:
                     number: 80
-    job streamlit-builds/build-<build-2>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: build-<build-2>
-        namespace: streamlit-builds
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-2>
-          app.orbital.io/build-id: <build-2>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 900
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-2>
-              app.orbital.io/build-id: <build-2>
-            annotations:
-              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            initContainers:
-            - name: fetch
-              image: alpine/git:latest
-              command:
-              - sh
-              - /scripts/fetch.sh
-              env:
-              - name: REPO_URL
-                value: https://github.com/acme/handbook
-              - name: BRANCH
-                value: main
-              - name: COMMIT_SHA
-                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /etc/passwd
-                subPath: passwd
-                readOnly: true
-            - name: detect
-              image: alpine/git:latest
-              command:
-              - sh
-              - /scripts/detect.sh
-              env:
-              - name: APP_TYPE
-                value: static
-              - name: MAIN_FILE
-                value: ''
-              - name: BUILD_COMMAND
-                value: npm run build
-              - name: OUTPUT_DIR
-                value: dist
-              - name: BASE_IMAGE
-                value: registry.internal:5000/static-base:latest
-              - name: SYSTEM_PACKAGES_ALLOWED
-                value: ''
-              - name: APT_PROXY
-                value: ''
-              - name: APT_MIRROR
-                value: ''
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-            containers:
-            - name: buildkit
-              image: moby/buildkit:rootless
-              command:
-              - sh
-              - /scripts/build.sh
-              env:
-              - name: IMAGE
-                value: registry.internal:5000/apps/<app-2>:<build-2>
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: BUILDKITD_FLAGS
-                value: --oci-worker-no-process-sandbox
-              - name: REGISTRY_AUTH
-                value: <credential>
-              - name: REGISTRY_INSECURE
-                value: 'true'
-              securityContext:
-                seccompProfile:
-                  type: Unconfined
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /home/user/.config/buildkit/buildkitd.toml
-                subPath: buildkitd.toml
-              - name: buildkit-state
-                mountPath: /home/user/.local/share/buildkit
-              resources:
-                requests:
-                  cpu: 500m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: workspace
-              emptyDir: {}
-            - name: scripts
-              configMap:
-                name: orbital-build-support
-            - name: buildkit-state
-              emptyDir: {}
     job streamlit-builds/build-<build-3>:
       apiVersion: batch/v1
       kind: Job
@@ -10284,6 +11349,170 @@ build failed:
               env:
               - name: IMAGE
                 value: registry.internal:5000/apps/<app-2>:<build-3>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
+    job streamlit-builds/build-<build-2>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-2>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+          app.orbital.io/build-id: <build-2>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-2>
+              app.orbital.io/build-id: <build-2>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/handbook
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: static
+              - name: MAIN_FILE
+                value: ''
+              - name: BUILD_COMMAND
+                value: npm run build
+              - name: OUTPUT_DIR
+                value: dist
+              - name: BASE_IMAGE
+                value: registry.internal:5000/static-base:latest
+              - name: SYSTEM_PACKAGES_ALLOWED
+                value: ''
+              - name: APT_PROXY
+                value: ''
+              - name: APT_MIRROR
+                value: ''
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-2>:<build-2>
               - name: SRC_DIR
                 value: /workspace/src
               - name: BUILDKITD_FLAGS
@@ -10487,73 +11716,6 @@ build failed:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -10621,6 +11783,88 @@ build failed:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -10701,6 +11945,7 @@ build failed:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: build_failed
       pending_action: none
@@ -10710,6 +11955,7 @@ build failed:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -10758,6 +12004,7 @@ build failed:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -11040,10 +12287,7 @@ build failed:
           matchLabels:
             app.orbital.io/app-id: <app-1>
         strategy:
-          type: RollingUpdate
-          rollingUpdate:
-            maxUnavailable: 0
-            maxSurge: 1
+          type: Recreate
         template:
           metadata:
             labels:
@@ -11063,6 +12307,7 @@ build failed:
               fsGroup: 1000
               seccompProfile:
                 type: RuntimeDefault
+              fsGroupChangePolicy: OnRootMismatch
             containers:
             - name: app
               image: registry.example.com/apps/<app-1>@sha256:<digest-1>
@@ -11072,6 +12317,8 @@ build failed:
               env:
               - name: HOME
                 value: /home/appuser
+              - name: ORBITAL_DATA_DIR
+                value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -11112,6 +12359,8 @@ build failed:
                 mountPath: /app/.streamlit/secrets.toml
                 subPath: secrets.toml
                 readOnly: true
+              - name: data
+                mountPath: /data
             volumes:
             - name: tmp
               emptyDir:
@@ -11122,6 +12371,9 @@ build failed:
             - name: secrets
               secret:
                 secretName: app-<app-1>-secrets
+            - name: data
+              persistentVolumeClaim:
+                claimName: app-<app-1>
     ingress streamlit-apps/app-<app-2>:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
@@ -11173,170 +12425,6 @@ build failed:
                   name: app-<app-1>
                   port:
                     number: 80
-    job streamlit-builds/build-<build-2>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: build-<build-2>
-        namespace: streamlit-builds
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-2>
-          app.orbital.io/build-id: <build-2>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 900
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-2>
-              app.orbital.io/build-id: <build-2>
-            annotations:
-              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            initContainers:
-            - name: fetch
-              image: alpine/git:latest
-              command:
-              - sh
-              - /scripts/fetch.sh
-              env:
-              - name: REPO_URL
-                value: https://github.com/acme/handbook
-              - name: BRANCH
-                value: main
-              - name: COMMIT_SHA
-                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /etc/passwd
-                subPath: passwd
-                readOnly: true
-            - name: detect
-              image: alpine/git:latest
-              command:
-              - sh
-              - /scripts/detect.sh
-              env:
-              - name: APP_TYPE
-                value: static
-              - name: MAIN_FILE
-                value: ''
-              - name: BUILD_COMMAND
-                value: npm run build
-              - name: OUTPUT_DIR
-                value: dist
-              - name: BASE_IMAGE
-                value: registry.internal:5000/static-base:latest
-              - name: SYSTEM_PACKAGES_ALLOWED
-                value: ''
-              - name: APT_PROXY
-                value: ''
-              - name: APT_MIRROR
-                value: ''
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: HOME
-                value: /workspace
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-                seccompProfile:
-                  type: RuntimeDefault
-              resources:
-                requests:
-                  cpu: 100m
-                  memory: 128Mi
-                limits:
-                  cpu: '1'
-                  memory: 1Gi
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-            containers:
-            - name: buildkit
-              image: moby/buildkit:rootless
-              command:
-              - sh
-              - /scripts/build.sh
-              env:
-              - name: IMAGE
-                value: registry.internal:5000/apps/<app-2>:<build-2>
-              - name: SRC_DIR
-                value: /workspace/src
-              - name: BUILDKITD_FLAGS
-                value: --oci-worker-no-process-sandbox
-              - name: REGISTRY_AUTH
-                value: <credential>
-              - name: REGISTRY_INSECURE
-                value: 'true'
-              securityContext:
-                seccompProfile:
-                  type: Unconfined
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-              volumeMounts:
-              - name: workspace
-                mountPath: /workspace
-              - name: scripts
-                mountPath: /scripts
-              - name: scripts
-                mountPath: /home/user/.config/buildkit/buildkitd.toml
-                subPath: buildkitd.toml
-              - name: buildkit-state
-                mountPath: /home/user/.local/share/buildkit
-              resources:
-                requests:
-                  cpu: 500m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: workspace
-              emptyDir: {}
-            - name: scripts
-              configMap:
-                name: orbital-build-support
-            - name: buildkit-state
-              emptyDir: {}
     job streamlit-builds/build-<build-3>:
       apiVersion: batch/v1
       kind: Job
@@ -11462,6 +12550,170 @@ build failed:
               env:
               - name: IMAGE
                 value: registry.internal:5000/apps/<app-2>:<build-3>
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: BUILDKITD_FLAGS
+                value: --oci-worker-no-process-sandbox
+              - name: REGISTRY_AUTH
+                value: <credential>
+              - name: REGISTRY_INSECURE
+                value: 'true'
+              securityContext:
+                seccompProfile:
+                  type: Unconfined
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /home/user/.config/buildkit/buildkitd.toml
+                subPath: buildkitd.toml
+              - name: buildkit-state
+                mountPath: /home/user/.local/share/buildkit
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: workspace
+              emptyDir: {}
+            - name: scripts
+              configMap:
+                name: orbital-build-support
+            - name: buildkit-state
+              emptyDir: {}
+    job streamlit-builds/build-<build-2>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: build-<build-2>
+        namespace: streamlit-builds
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-2>
+          app.orbital.io/build-id: <build-2>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 900
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-2>
+              app.orbital.io/build-id: <build-2>
+            annotations:
+              container.apparmor.security.beta.kubernetes.io/buildkit: unconfined
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            initContainers:
+            - name: fetch
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/fetch.sh
+              env:
+              - name: REPO_URL
+                value: https://github.com/acme/handbook
+              - name: BRANCH
+                value: main
+              - name: COMMIT_SHA
+                value: c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0fe
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+              - name: scripts
+                mountPath: /etc/passwd
+                subPath: passwd
+                readOnly: true
+            - name: detect
+              image: alpine/git:latest
+              command:
+              - sh
+              - /scripts/detect.sh
+              env:
+              - name: APP_TYPE
+                value: static
+              - name: MAIN_FILE
+                value: ''
+              - name: BUILD_COMMAND
+                value: npm run build
+              - name: OUTPUT_DIR
+                value: dist
+              - name: BASE_IMAGE
+                value: registry.internal:5000/static-base:latest
+              - name: SYSTEM_PACKAGES_ALLOWED
+                value: ''
+              - name: APT_PROXY
+                value: ''
+              - name: APT_MIRROR
+                value: ''
+              - name: SRC_DIR
+                value: /workspace/src
+              - name: HOME
+                value: /workspace
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+                seccompProfile:
+                  type: RuntimeDefault
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: '1'
+                  memory: 1Gi
+              volumeMounts:
+              - name: workspace
+                mountPath: /workspace
+              - name: scripts
+                mountPath: /scripts
+            containers:
+            - name: buildkit
+              image: moby/buildkit:rootless
+              command:
+              - sh
+              - /scripts/build.sh
+              env:
+              - name: IMAGE
+                value: registry.internal:5000/apps/<app-2>:<build-2>
               - name: SRC_DIR
                 value: /workspace/src
               - name: BUILDKITD_FLAGS
@@ -11665,73 +12917,6 @@ build failed:
                 name: orbital-build-support
             - name: buildkit-state
               emptyDir: {}
-    job streamlit-scans/scan-<scan-1>:
-      apiVersion: batch/v1
-      kind: Job
-      metadata:
-        name: scan-<scan-1>
-        namespace: streamlit-scans
-        labels:
-          app.orbital.io/managed-by: control-plane
-          app.orbital.io/app-id: <app-1>
-          app.orbital.io/scan-id: <scan-1>
-      spec:
-        backoffLimit: 0
-        ttlSecondsAfterFinished: 3600
-        activeDeadlineSeconds: 600
-        template:
-          metadata:
-            labels:
-              app.orbital.io/managed-by: control-plane
-              app.orbital.io/app-id: <app-1>
-              app.orbital.io/scan-id: <scan-1>
-          spec:
-            restartPolicy: Never
-            automountServiceAccountToken: false
-            securityContext:
-              runAsNonRoot: true
-              runAsUser: 1000
-              runAsGroup: 1000
-              seccompProfile:
-                type: RuntimeDefault
-            containers:
-            - name: trivy
-              image: aquasec/trivy:0.56.2
-              command:
-              - trivy
-              - image
-              - --insecure
-              - --quiet
-              - --cache-dir
-              - /tmp/trivy-cache
-              - --format
-              - json
-              - --scanners
-              - vuln
-              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
-              env:
-              - name: TRIVY_USERNAME
-                value: puller
-              - name: TRIVY_PASSWORD
-                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
-              securityContext:
-                allowPrivilegeEscalation: false
-                capabilities:
-                  drop:
-                  - ALL
-              volumeMounts:
-              - name: cache
-                mountPath: /tmp/trivy-cache
-              resources:
-                requests:
-                  cpu: 250m
-                  memory: 512Mi
-                limits:
-                  cpu: '2'
-                  memory: 2Gi
-            volumes:
-            - name: cache
-              emptyDir: {}
     job streamlit-scans/scan-<scan-2>:
       apiVersion: batch/v1
       kind: Job
@@ -11799,6 +12984,88 @@ build failed:
             volumes:
             - name: cache
               emptyDir: {}
+    job streamlit-scans/scan-<scan-1>:
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: scan-<scan-1>
+        namespace: streamlit-scans
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+          app.orbital.io/scan-id: <scan-1>
+      spec:
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 3600
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              app.orbital.io/managed-by: control-plane
+              app.orbital.io/app-id: <app-1>
+              app.orbital.io/scan-id: <scan-1>
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 1000
+              runAsGroup: 1000
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+            - name: trivy
+              image: aquasec/trivy:0.56.2
+              command:
+              - trivy
+              - image
+              - --insecure
+              - --quiet
+              - --cache-dir
+              - /tmp/trivy-cache
+              - --format
+              - json
+              - --scanners
+              - vuln
+              - registry.internal:5000/apps/<app-1>@sha256:<digest-1>
+              env:
+              - name: TRIVY_USERNAME
+                value: puller
+              - name: TRIVY_PASSWORD
+                value: ULZWfFftjl8TEvsvcdQsUXYaPlXZQ1-K3hsfI_U87gE
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: cache
+                mountPath: /tmp/trivy-cache
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 512Mi
+                limits:
+                  cpu: '2'
+                  memory: 2Gi
+            volumes:
+            - name: cache
+              emptyDir: {}
+    persistent_volume_claim streamlit-apps/app-<app-1>:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: app-<app-1>
+        namespace: streamlit-apps
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: <app-1>
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
     secret streamlit-apps/app-<app-1>-secrets:
       apiVersion: v1
       kind: Secret
@@ -11879,6 +13146,7 @@ build failed:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-1>
+      storage_size: 2Gi
     handbook:
       state: build_failed
       pending_action: none
@@ -11888,6 +13156,7 @@ build failed:
       secrets_dirty: false
       wake_requested: false
       last_scan: <scan-2>
+      storage_size: null
   builds:
   - id: <build-1>
     app: <app-1>
@@ -11936,6 +13205,7 @@ build failed:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'
@@ -12147,6 +13417,7 @@ deleted, orphan swept:
   - 'handbook: build started (warning, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'handbook: redeployed successfully (success, reconciler)'
+  - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: redeployed successfully (success, reconciler)'
   - 'sales: went to sleep (idle 7200s) (default, reconciler)'

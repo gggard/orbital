@@ -10,6 +10,10 @@ image:
 
 apps:
   urlPort: 80
+  # e2e/test_cluster_storage.py: volumes from minikube's default StorageClass
+  # (its hostpath provisioner, which can't grow a volume)
+  storage:
+    enabled: true
 
 console:
   enabled: false   # the CLI only needs the API
@@ -34,8 +38,10 @@ networkPolicy:
         matchLabels:
           kubernetes.io/metadata.name: kube-system
 
+# On for e2e/test_cluster_storage.py, whose app sleeps after a few seconds;
+# the default timeout (12 hours) keeps the other e2e apps awake for the run.
 hibernation:
-  enabled: false   # keep e2e apps awake for the whole run
+  enabled: true
 
 controlPlane:
   reconcileInterval: 2

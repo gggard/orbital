@@ -456,6 +456,132 @@
         - name: home
           emptyDir:
             sizeLimit: 1Gi
+'deployment: streamlit with persistent storage':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: Recreate
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+          fsGroupChangePolicy: OnRootMismatch
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          - name: ORBITAL_DATA_DIR
+            value: /data
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+          - name: data
+            mountPath: /data
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: data
+          persistentVolumeClaim:
+            claimName: app-0123456789ab
+'persistent volume claim: the cluster''s default class':
+  apiVersion: v1
+  kind: PersistentVolumeClaim
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    accessModes:
+    - ReadWriteOnce
+    resources:
+      requests:
+        storage: 5Gi
+'persistent volume claim: a chosen class':
+  apiVersion: v1
+  kind: PersistentVolumeClaim
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    accessModes:
+    - ReadWriteOnce
+    resources:
+      requests:
+        storage: 5Gi
+    storageClassName: fast-ssd
 service:
   apiVersion: v1
   kind: Service

@@ -227,7 +227,91 @@ describe("SettingsTab hibernation", () => {
   });
 });
 
+describe("SettingsTab persistent storage", () => {
+  const card = () => screen.getByText("Persistent storage").closest(".MuiCard-root") as HTMLElement;
+
+  it("isn't shown where the platform offers no storage, nor for static sites", () => {
+    const { rerender } = render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
+    expect(screen.queryByText("Persistent storage")).not.toBeInTheDocument();
+    me = makeMe({ storage_enabled: true });
+    rerender(
+      <SettingsTab app={makeApp({ app_type: "static", main_file: null, python_version: null })} onSaved={vi.fn()} />,
+    );
+    expect(screen.queryByText("Persistent storage")).not.toBeInTheDocument();
+  });
+
+  it("adds a volume, which restarts the app", async () => {
+    me = makeMe({ storage_enabled: true, storage_max_size: "20Gi" });
+    patchApp.mockResolvedValue(makeApp({ storage_size: "1Gi", restart_pending: true }));
+    const onSaved = vi.fn();
+    render(<SettingsTab app={makeApp()} onSaved={onSaved} />);
+    const add = within(card()).getByRole("button", { name: /add storage/i });
+    expect(add).toBeDisabled();
+    expect(within(card()).getByText(/maximum: 20Gi/)).toBeInTheDocument();
+
+    fireEvent.change(within(card()).getByLabelText(/size/i), { target: { value: "1Gi" } });
+    expect(within(card()).getByText(/a few seconds of downtime/)).toBeInTheDocument();
+    fireEvent.click(add);
+
+    await vi.waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith("persistent storage added — the app restarts on it"),
+    );
+    expect(patchApp).toHaveBeenCalledWith("a1", { storage_size: "1Gi" });
+  });
+
+  it("grows the volume, never shrinks it", async () => {
+    me = makeMe({ storage_enabled: true });
+    patchApp.mockResolvedValue(makeApp({ state: "sleeping", storage_size: "2Gi" }));
+    const onSaved = vi.fn();
+    render(<SettingsTab app={makeApp({ storage_size: "1Gi" })} onSaved={onSaved} />);
+    expect(within(card()).getByText("1Gi")).toBeInTheDocument();
+    const size = within(card()).getByLabelText(/size/i);
+    const grow = within(card()).getByRole("button", { name: /grow/i });
+    expect(size).toHaveValue("1Gi");
+    expect(grow).toBeDisabled();
+
+    fireEvent.change(size, { target: { value: "512Mi" } });
+    expect(within(card()).getByText("can only grow (the volume has 1Gi)")).toBeInTheDocument();
+    expect(grow).toBeDisabled();
+    fireEvent.change(size, { target: { value: "1024Mi" } });
+    expect(grow).toBeDisabled(); // the same size
+
+    fireEvent.change(size, { target: { value: "2Gi" } });
+    fireEvent.click(grow);
+    await vi.waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith("volume grown — the app gets it when it next starts"),
+    );
+  });
+
+  it("shows the API's refusal", async () => {
+    me = makeMe({ storage_enabled: true });
+    patchApp.mockRejectedValue(new Error("storage_size must be at most 10Gi (platform maximum)"));
+    render(<SettingsTab app={makeApp({ storage_size: "1Gi" })} onSaved={vi.fn()} />);
+    fireEvent.change(within(card()).getByLabelText(/size/i), { target: { value: "2Gi" } });
+    fireEvent.click(within(card()).getByRole("button", { name: /grow/i }));
+    expect(await within(card()).findByText(/platform maximum/)).toBeInTheDocument();
+  });
+
+  it("describes an existing volume once the platform stops offering storage", () => {
+    render(<SettingsTab app={makeApp({ storage_size: "1Gi" })} onSaved={vi.fn()} />);
+    expect(within(card()).getByText(/so the volume can't grow/)).toBeInTheDocument();
+    expect(within(card()).queryByRole("button", { name: /grow/i })).not.toBeInTheDocument();
+  });
+});
+
 describe("SettingsTab danger zone", () => {
+  it("says the volume and its data go with the app", async () => {
+    render(<SettingsTab app={makeApp({ storage_size: "3Gi" })} onSaved={vi.fn()} />);
+    expect(screen.getByText(/and its persistent volume with all its data/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /delete this app/i }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        'This also deletes its 3Gi volume and all the data on it. Type the app slug ("my-app") to confirm deletion.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("deletes the app after typing its slug, then goes home", async () => {
     render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /delete this app/i }));
