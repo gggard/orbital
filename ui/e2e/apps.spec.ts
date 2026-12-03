@@ -89,6 +89,36 @@ test.describe("private repositories", () => {
   });
 });
 
+test.describe("persistent storage", () => {
+  test("added with the app, grown, and named by the delete dialog", async ({ page }) => {
+    const slug = uniqueSlug("vol");
+    await page.goto("/");
+    await page.getByRole("button", { name: "New app", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/notes");
+    await dialog.getByLabel("Persistent storage (optional)").fill("1Gi");
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+    await expect(dialog).toBeHidden();
+    await expectRunning(page);
+
+    await openTab(page, "Settings");
+    const storage = card(page, "Persistent storage");
+    await expect(storage.getByLabel("Size")).toHaveValue("1Gi");
+    await storage.getByLabel("Size").fill("512Mi");
+    await expect(storage.getByText("can only grow (the volume has 1Gi)")).toBeVisible();
+    await storage.getByLabel("Size").fill("2Gi");
+    await storage.getByRole("button", { name: "Grow" }).click();
+    await expect(page.getByText("volume grown — the app restarts on it")).toBeVisible();
+    await expectRunning(page);
+
+    await page.getByRole("button", { name: "Delete this app" }).click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "This also deletes its 2Gi volume and all the data on it.",
+    );
+  });
+});
+
 test.describe("app settings", () => {
   test("settings persist across a reload", async ({ page, request }) => {
     const app = await createAppViaApi(request, {

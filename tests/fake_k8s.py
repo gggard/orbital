@@ -30,6 +30,7 @@ _MODELS = {
     "config_map": "V1ConfigMap",
     "endpoints": "V1Endpoints",
     "pod": "V1Pod",
+    "persistent_volume_claim": "V1PersistentVolumeClaim",
 }
 _METHOD = re.compile(r"^(create|replace|read|patch|delete|list)_namespaced_(\w+)$")
 APP_ID_LABEL = "app.orbital.io/app-id"
@@ -57,6 +58,8 @@ class FakeCluster:
         self.fail_next = 0  # N API calls fail with HTTP 500...
         self.fail_after = 0  # ...once this many more have succeeded
         self.crashing: set[str] = set()  # app ids whose pods crash-loop
+        # the StorageClass doesn't allow volume expansion: growing a claim fails
+        self.fixed_size_volumes = False
         self._api = k8s.ApiClient()
         # the reconciler and a test's "cluster" thread may use it at once
         self._lock = threading.RLock()
@@ -116,6 +119,12 @@ class FakeCluster:
             return None
         if op == "replace":
             self.objects[key] = self._fresh(kind, rest[0])
+        elif op == "patch" and kind == "persistent_volume_claim" and self.fixed_size_volumes:
+            error = ApiException(status=403, reason="Forbidden")
+            error.body = json.dumps({"kind": "Status", "message": "only dynamically provisioned "
+                                     "pvc can be resized and the storageclass that provisions "
+                                     "the pvc must support resize"})  # fmt: skip
+            raise error
         elif op == "patch":
             _merge(self.objects[key], rest[0])
             if kind == "deployment":

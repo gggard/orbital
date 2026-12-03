@@ -3,15 +3,24 @@
 The reconciler is the only component that writes to Kubernetes (SPEC §5.1).
 """
 
+import json
 import logging
 import threading
 import time
 from datetime import UTC, datetime
 from typing import cast
 
-from kubernetes.client import ApiException, V1Job, V1ObjectMeta, V1Secret, V1Service
+from kubernetes.client import (
+    ApiException,
+    V1Job,
+    V1ObjectMeta,
+    V1PersistentVolumeClaim,
+    V1Secret,
+    V1Service,
+)
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select
+from sqlalchemy.orm import object_session
 
 from .. import activity, db, gitcred, telemetry
 from ..config import get_settings
@@ -57,7 +66,7 @@ _RECONCILER_ERROR_PREFIX = "reconciler error:"
 _BUILD_FAILED_EVENT = "build failed"
 
 # How often to sweep apps_namespace for orphaned Deployment/Service/Ingress/
-# Secret objects whose app-id label has no matching row in the DB (#23) -
+# Secret/PersistentVolumeClaim objects whose app-id label has no matching row in the DB (#23) -
 # a namespace-wide list on every 3s tick would be wasteful, and this is a
 # slow-drift safety net rather than something that needs tight latency.
 _GC_INTERVAL_SECONDS = 60.0
@@ -89,6 +98,15 @@ def _apply(create_fn, replace_fn, name: str, namespace: str, body: dict):
         if e.status != 409:
             raise
         replace_fn(name, namespace, body)
+
+
+def _api_message(e: ApiException) -> str:
+    """The message of a Kubernetes API error (its Status body), else its reason."""
+    try:
+        message = json.loads(e.body or "")["message"]
+    except (ValueError, KeyError, TypeError):
+        message = None
+    return str(message or e.reason or e.status)
 
 
 def _job_outcome(job) -> tuple[str, str | None]:
@@ -300,10 +318,27 @@ class Reconciler:
             else:
                 if restarts is not None:
                     metrics.restart_counts.set(app.id, restarts)
+        self._sample_volumes(apps)
+
+    def _sample_volumes(self, apps: list[App]) -> None:
+        """Running apps' volume usage (issue #360), one Prometheus query for
+        them all; a sleeping app keeps its last known usage."""
+        claims = {
+            resources.name_for(app): app.id
+            for app in apps
+            if app.state == AppState.running and app.storage_size
+        }
+        if not claims:
+            return
+        for claim, usage in (metrics.fetch_volume_usage(self.settings) or {}).items():
+            if claim in claims:
+                metrics.volume_usage.set(claims[claim], usage)
 
     def _gc_orphaned_resources(self, apps: list[App]):
-        """Delete apps_namespace Deployment/Service/Ingress/Secret objects
-        whose app-id label has no matching row in the DB (#23).
+        """Delete apps_namespace Deployment/Service/Ingress/Secret/
+        PersistentVolumeClaim objects whose app-id label has no matching row
+        in the DB (#23). A volume goes too, with its data (issue #360): it
+        belongs to an app that no longer exists.
 
         These become permanently orphaned when the DB and cluster state
         drift apart (e.g. the DB is reset without the cluster following, or
@@ -344,6 +379,11 @@ class Reconciler:
                 "Secret",  # pragma: no mutate (only names the kind in the log line)
                 client.core().list_namespaced_secret,
                 client.core().delete_namespaced_secret,
+            ),
+            (
+                "PersistentVolumeClaim",  # pragma: no mutate (only names the kind in the log line)
+                client.core().list_namespaced_persistent_volume_claim,
+                client.core().delete_namespaced_persistent_volume_claim,
             ),
         )
         for kind, list_fn, delete_fn in resource_kinds:
@@ -614,6 +654,8 @@ class Reconciler:
     def _deploy(self, app: App):
         assert app.current_image is not None
         s = self.settings
+        if app.storage_size:
+            self._ensure_volume(app)
         if app.secrets_toml:
             sec = resources.secret(app, s)
             _apply(
@@ -646,6 +688,51 @@ class Reconciler:
             s.apps_namespace,
             ing,
         )
+
+    def _ensure_volume(self, app: App) -> None:
+        """The app's persistent volume (issue #360), before the Deployment
+        that mounts it: created on the first deploy with storage, grown when
+        storage_size has grown. Never shrunk (Kubernetes refuses): a claim
+        larger than asked stays as it is."""
+        assert app.storage_size is not None
+        s = self.settings
+        name = resources.name_for(app)
+        claim = _not_found_ok(
+            client.core().read_namespaced_persistent_volume_claim, name, s.apps_namespace
+        )
+        if claim is None:
+            pvc = resources.persistent_volume_claim(app, s)
+            body = cast(V1PersistentVolumeClaim, pvc)  # pragma: no mutate (cast is typing only)
+            client.core().create_namespaced_persistent_volume_claim(s.apps_namespace, body)
+            log.info("created the volume of %s (%s)", app.slug, app.storage_size)
+            return
+        requests = (claim.spec.resources.requests if claim.spec.resources else None) or {}
+        current = requests.get("storage", "0")
+        if metrics.parse_quantity(current) >= metrics.parse_quantity(app.storage_size):
+            return
+        patch = {"spec": {"resources": {"requests": {"storage": app.storage_size}}}}
+        try:
+            client.core().patch_namespaced_persistent_volume_claim(name, s.apps_namespace, patch)
+        except ApiException as e:
+            if e.status not in (403, 422):
+                raise
+            # the StorageClass doesn't allow expansion (or this volume can't
+            # grow): say so, and keep deploying with the volume as it is - its
+            # size is what the app has
+            reason = _api_message(e)
+            log.warning("the volume of %s can't grow to %s: %s", app.slug, app.storage_size, reason)
+            session = object_session(app)
+            assert session is not None  # (the reconciler's apps are its session's)
+            activity.record(
+                session,
+                app.slug,
+                f"persistent storage not grown to {app.storage_size}: {reason}",
+                "warning",
+                "reconciler",
+            )
+            app.storage_size = current
+            return
+        log.info("growing the volume of %s: %s -> %s", app.slug, current, app.storage_size)
 
     def _ensure_ingress(self, app: App):
         """Converge ingress host and auth annotations (domain or public/private changes)."""
@@ -1012,6 +1099,11 @@ class Reconciler:
         _not_found_ok(
             client.core().delete_namespaced_secret, resources.secret_name(app), s.apps_namespace
         )
+        # the app's persistent volume, with its data (issue #360): looked for
+        # whether or not the app has storage, like its other objects
+        _not_found_ok(
+            client.core().delete_namespaced_persistent_volume_claim, name, s.apps_namespace
+        )
         # build Jobs own their credential Secrets, but don't wait for the
         # garbage collector to remove them
         for secret in (
@@ -1041,6 +1133,7 @@ class Reconciler:
                 )
         metrics.store.drop(app.id)
         metrics.restart_counts.drop(app.id)
+        metrics.volume_usage.drop(app.id)
         log.info("deleted app %s (%s)", app.slug, app.id)
         # scan results reference the builds they scanned, and no relationship
         # tells the ORM to delete them first: PostgreSQL rejected the cascade

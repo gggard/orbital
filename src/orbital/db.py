@@ -147,6 +147,7 @@ _APPS_NEW_COLUMNS = [
     ("webhook_secret", "TEXT", None),
     # git_credentials exists by then: create_all runs before migrate()
     ("git_credential_id", "VARCHAR(12) REFERENCES git_credentials (id)", None),
+    ("storage_size", "VARCHAR(20)", None),
 ]
 # Columns that used to be NOT NULL (streamlit-only fields, now optional so
 # static apps can leave them unset).

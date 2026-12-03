@@ -729,6 +729,8 @@ export interface components {
             git_credential_id: string | null;
             /** Git Credential Name */
             git_credential_name: string | null;
+            /** Storage Size */
+            storage_size: string | null;
             /**
              * Last Active At
              * Format: date-time
@@ -911,6 +913,8 @@ export interface components {
             poll_interval_seconds?: number | null;
             /** Git Credential Id */
             git_credential_id?: string | null;
+            /** Storage Size */
+            storage_size?: string | null;
         };
         /** AppOut */
         AppOut: {
@@ -972,6 +976,8 @@ export interface components {
             git_credential_id: string | null;
             /** Git Credential Name */
             git_credential_name: string | null;
+            /** Storage Size */
+            storage_size: string | null;
             /**
              * Last Active At
              * Format: date-time
@@ -1028,6 +1034,8 @@ export interface components {
             poll_interval_seconds?: number | null;
             /** Git Credential Id */
             git_credential_id?: string | null;
+            /** Storage Size */
+            storage_size?: string | null;
         };
         /** BuildOut */
         BuildOut: {
@@ -1181,6 +1189,10 @@ export interface components {
             hibernation_max_timeout_seconds: number;
             /** Api Token Max Ttl Days */
             api_token_max_ttl_days: number;
+            /** Storage Enabled */
+            storage_enabled: boolean;
+            /** Storage Max Size */
+            storage_max_size: string;
         };
         /** MetricsLimits */
         MetricsLimits: {
@@ -1198,6 +1210,7 @@ export interface components {
             /** Series */
             series: components["schemas"]["MetricsPoint"][];
             restarts: components["schemas"]["RestartInfo"] | null;
+            storage: components["schemas"]["StorageUsage"] | null;
         };
         /** MetricsPoint */
         MetricsPoint: {
@@ -1293,6 +1306,15 @@ export interface components {
          * @enum {string}
          */
         Severity: "critical" | "high" | "medium" | "low" | "unknown";
+        /** StorageUsage */
+        StorageUsage: {
+            /** Size */
+            size: string;
+            /** Used */
+            used: number | null;
+            /** Capacity */
+            capacity: number | null;
+        };
         /** TagsOut */
         TagsOut: {
             /** Tags */

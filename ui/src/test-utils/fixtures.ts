@@ -39,6 +39,7 @@ export function makeApp(overrides: Partial<AppOut> = {}): AppOut {
     last_polled_at: null,
     git_credential_id: null,
     git_credential_name: null,
+    storage_size: null,
     last_active_at: "",
     created_at: "2026-11-01T10:00:00Z",
     updated_at: "2026-11-01T10:00:00Z",
@@ -60,6 +61,8 @@ export function makeMe(overrides: Partial<Me> = {}): Me {
     hibernation_timeout_seconds: 7200,
     hibernation_max_timeout_seconds: 86400,
     api_token_max_ttl_days: 90,
+    storage_enabled: false,
+    storage_max_size: "10Gi",
     ...overrides,
   };
 }

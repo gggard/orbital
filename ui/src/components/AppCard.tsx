@@ -24,6 +24,7 @@ import Sparkline from "@/components/Sparkline";
 import StateChip from "@/components/StateChip";
 import { deleteApp, deployApp, rebootApp } from "@/lib/api";
 import { fmtAgo, fmtCpu, fmtMem } from "@/lib/format";
+import { volumeDeletionWarning } from "@/lib/storage";
 import type { AdminAppOut } from "@/lib/types";
 import { chartColors, mono } from "@/theme";
 
@@ -276,7 +277,7 @@ export default function AppCard({
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${app.slug}?`}
-        text="The app, its builds and its secrets will be removed permanently."
+        text={`The app, its builds and its secrets will be removed permanently.${volumeDeletionWarning(app)}`}
         confirmLabel="Delete"
         onClose={() => setConfirmDelete(false)}
         onConfirm={() => {

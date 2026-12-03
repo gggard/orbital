@@ -302,6 +302,7 @@ app_type = "streamlit"          # or "static"
 # streamlit only
 main_file = "app.py"
 python_version = "3.13"
+# storage_size = "1Gi"          # a persistent volume, where the platform offers one
 
 # static only
 # build_command = "npm run build"
@@ -326,7 +327,8 @@ The fields match the API's `AppCreate` body, except `git_credential`,
 which names a [credential](#private-repositories) rather than giving its
 id; see [API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
 `app_type` cannot change after creation. `apply` stops with an error if
-they differ from the live app.
+they differ from the live app. `storage_size` can only grow; removing it
+from the manifest leaves the volume as it is.
 
 ```bash
 orbital apply -f orbital.toml --dry-run          # show the plan, change nothing
@@ -374,8 +376,8 @@ Global options, accepted by every command:
 | `orbital apps list [--tag T] [--state S]` | List apps you can see |
 | `orbital apps get APP` | Show one app (alias: `orbital status APP`) |
 | `orbital apps create SLUG --repo URL [options] [--wait] [--follow]` | Create an app and start its first build |
-| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir) trigger one, and `--wait` waits for it |
-| `orbital apps delete APP [--yes] [--wait]` | Delete the app and all its resources |
+| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir) trigger one, and `--wait` waits for it. Adding or growing storage restarts the app, and `--wait` waits for that |
+| `orbital apps delete APP [--yes] [--wait]` | Delete the app and all its resources, including its persistent volume and the data on it (the confirmation says so) |
 | `orbital apps open APP` | Open the app's URL in a browser (prints it when non-interactive) |
 
 `create`/`update` options mirror the API fields: `--branch`,
@@ -384,7 +386,9 @@ Global options, accepted by every command:
 `--allowed-group G` (repeatable), `--owner-group G` (repeatable),
 `--tag T` (repeatable), `--hibernate/--no-hibernate`,
 `--hibernate-after-seconds N`, `--poll/--no-poll`,
-`--poll-interval-seconds N`, `--git-credential NAME` (a private
+`--poll-interval-seconds N`, `--storage-size SIZE` (a persistent volume at
+`$ORBITAL_DATA_DIR`, e.g. `1Gi`, where the platform offers it; it can grow,
+never shrink), `--git-credential NAME` (a private
 repository's credential; its access is tested first), `--no-git-credential`
 (update only), `--secrets-file FILE` (create only).
 

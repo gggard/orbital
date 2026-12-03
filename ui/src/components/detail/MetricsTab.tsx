@@ -21,7 +21,8 @@ import { useState } from "react";
 import { ChartStatHeader, SeriesChart } from "@/components/charts/SeriesChart";
 import { useAppMetrics } from "@/lib/api";
 import { fmtAgo, fmtCpu, fmtMem } from "@/lib/format";
-import type { MetricsPoint, RestartInfo } from "@/lib/types";
+import { DATA_DIR } from "@/lib/storage";
+import type { MetricsPoint, RestartInfo, StorageUsage } from "@/lib/types";
 import { mono } from "@/theme";
 
 // -- pure helpers (unit-tested directly, no rendering needed) --------------
@@ -33,6 +34,26 @@ export function restartsSummary(restarts: RestartInfo | null): string {
   return restarts.last_reason ? `${when} · ${restarts.last_reason}` : when;
 }
 
+/** The Storage stat (issue #360): how full the app's volume is, when the
+ *  platform's Prometheus reports the kubelets' volume stats. */
+export function storageStat(storage: StorageUsage): {
+  value: string;
+  sub: string;
+  color?: "warning.main" | "error.main";
+} {
+  const { used, capacity } = storage;
+  if (used === null || capacity === null || capacity <= 0)
+    return {
+      value: storage.size,
+      sub: `volume at ${DATA_DIR} · usage not reported (it needs Prometheus with the kubelets' volume stats)`,
+    };
+  const pct = Math.round((used / capacity) * 100);
+  let color: "warning.main" | "error.main" | undefined;
+  if (pct >= 95) color = "error.main";
+  else if (pct >= 80) color = "warning.main";
+  return { value: `${fmtMem(used)} · ${pct}%`, sub: `of ${fmtMem(capacity)} at ${DATA_DIR}`, color };
+}
+
 // -- tab -------------------------------------------------------------------
 
 export default function MetricsTab({ appId }: { readonly appId: string }) {
@@ -42,7 +63,7 @@ export default function MetricsTab({ appId }: { readonly appId: string }) {
   if (error) return <Alert severity="error">failed to load metrics: {error.message}</Alert>;
   if (isLoading || !data) return <Skeleton variant="rounded" height={240} />;
 
-  const { series, current, limits, restarts } = data;
+  const { series, current, limits, restarts, storage } = data;
   const cpuPct = current ? Math.round((current.cpu / limits.cpu) * 100) : 0;
   const memPct = current ? Math.round((current.mem / limits.mem) * 100) : 0;
   const hasUsage = data.available && series.length > 0;
@@ -69,10 +90,20 @@ export default function MetricsTab({ appId }: { readonly appId: string }) {
     </Card>
   );
 
+  const stat = storage ? storageStat(storage) : null;
+  const storageCard = stat && (
+    <Card sx={{ width: "100%" }}>
+      <CardContent sx={{ "&:last-child": { pb: 2 } }}>
+        <ChartStatHeader title="Storage" value={stat.value} sub={stat.sub} valueColor={stat.color} />
+      </CardContent>
+    </Card>
+  );
+
   if (!hasUsage)
     return (
       <Stack spacing={2}>
         {restartsCard}
+        {storageCard}
         <Alert severity="info">
           No usage metrics yet. Samples appear ~15&thinsp;s after the app is running; if this
           persists, the cluster&apos;s metrics-server may not be installed.
@@ -83,6 +114,7 @@ export default function MetricsTab({ appId }: { readonly appId: string }) {
   return (
     <Stack spacing={2}>
       {restartsCard}
+      {storageCard}
 
       <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
         <ToggleButtonGroup

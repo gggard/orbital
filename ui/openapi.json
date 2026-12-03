@@ -1971,6 +1971,17 @@
             ],
             "title": "Git Credential Name"
           },
+          "storage_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Size"
+          },
           "last_active_at": {
             "type": "string",
             "format": "date-time",
@@ -2067,6 +2078,7 @@
           "last_polled_at",
           "git_credential_id",
           "git_credential_name",
+          "storage_size",
           "last_active_at",
           "created_at",
           "updated_at",
@@ -2499,6 +2511,18 @@
               }
             ],
             "title": "Git Credential Id"
+          },
+          "storage_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Size"
           }
         },
         "type": "object",
@@ -2711,6 +2735,17 @@
             ],
             "title": "Git Credential Name"
           },
+          "storage_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Size"
+          },
           "last_active_at": {
             "type": "string",
             "format": "date-time",
@@ -2758,6 +2793,7 @@
           "last_polled_at",
           "git_credential_id",
           "git_credential_name",
+          "storage_size",
           "last_active_at",
           "created_at",
           "updated_at"
@@ -2955,6 +2991,18 @@
               }
             ],
             "title": "Git Credential Id"
+          },
+          "storage_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Size"
           }
         },
         "type": "object",
@@ -3371,6 +3419,14 @@
           "api_token_max_ttl_days": {
             "type": "integer",
             "title": "Api Token Max Ttl Days"
+          },
+          "storage_enabled": {
+            "type": "boolean",
+            "title": "Storage Enabled"
+          },
+          "storage_max_size": {
+            "type": "string",
+            "title": "Storage Max Size"
           }
         },
         "type": "object",
@@ -3386,7 +3442,9 @@
           "git_poll_min_interval_seconds",
           "hibernation_timeout_seconds",
           "hibernation_max_timeout_seconds",
-          "api_token_max_ttl_days"
+          "api_token_max_ttl_days",
+          "storage_enabled",
+          "storage_max_size"
         ],
         "title": "MeOut",
         "description": "The signed-in caller and the platform limits the console needs."
@@ -3444,6 +3502,16 @@
                 "type": "null"
               }
             ]
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3452,7 +3520,8 @@
           "limits",
           "current",
           "series",
-          "restarts"
+          "restarts",
+          "storage"
         ],
         "title": "MetricsOut"
       },
@@ -3735,6 +3804,43 @@
           "unknown"
         ],
         "title": "Severity"
+      },
+      "StorageUsage": {
+        "properties": {
+          "size": {
+            "type": "string",
+            "title": "Size"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "size",
+          "used",
+          "capacity"
+        ],
+        "title": "StorageUsage"
       },
       "TagsOut": {
         "properties": {

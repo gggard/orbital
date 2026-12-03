@@ -29,6 +29,7 @@ export type TagsOut = Schemas["TagsOut"];
 
 export type MetricsPoint = Schemas["MetricsPoint"];
 export type RestartInfo = Schemas["RestartInfo"];
+export type StorageUsage = Schemas["StorageUsage"];
 export type MetricsOut = Schemas["MetricsOut"];
 
 export type AnalyticsDailyPoint = Schemas["AnalyticsDailyPoint"];

@@ -23,6 +23,7 @@ import RepositoryAccess from "@/components/RepositoryAccess";
 import TagPicker from "@/components/TagPicker";
 import { createApp, useMe } from "@/lib/api";
 import { type RepositoryAccessChoice, choiceComplete, withRepositoryAccess } from "@/lib/gitcred";
+import { DATA_DIR, storageSizeError } from "@/lib/storage";
 import type { AppType } from "@/lib/types";
 import { mono } from "@/theme";
 
@@ -51,14 +52,19 @@ export default function CreateAppDialog({
   const [groups, setGroups] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [secrets, setSecrets] = useState("");
+  const [storage, setStorage] = useState("");
   const [access, setAccess] = useState<RepositoryAccessChoice>({ mode: "none" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const isStatic = appType === "static";
   const slugOk = SLUG_RE.test(slug);
+  // persistent storage (issue #360): Streamlit apps, where the platform offers it
+  const offersStorage = !isStatic && !!me?.storage_enabled;
+  const storageSize = offersStorage ? storage.trim() : "";
+  const storageError = storageSize && storageSizeError(storageSize, null, me?.storage_max_size ?? null);
   const canSubmit =
-    slugOk && repoUrl.trim() !== "" && choiceComplete(access, repoUrl) && !busy;
+    slugOk && repoUrl.trim() !== "" && choiceComplete(access, repoUrl) && !storageError && !busy;
 
   const submit = async () => {
     setBusy(true);
@@ -77,6 +83,7 @@ export default function CreateAppDialog({
         allowed_groups: effectivePublic ? [] : groups,
         tags,
         secrets_toml: isStatic ? undefined : secrets.trim() || undefined,
+        storage_size: storageSize || undefined,
       };
       // a new credential is created first; the app's creation tests its access
       const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) =>
@@ -208,6 +215,21 @@ export default function CreateAppDialog({
               onChange={setGroups}
               label="Allowed groups"
               helperText="type to filter or add a group and press Enter — empty means any signed-in user"
+            />
+          )}
+          {offersStorage && (
+            <TextField
+              label="Persistent storage (optional)"
+              size="small"
+              placeholder="e.g. 1Gi"
+              value={storage}
+              onChange={(e) => setStorage(e.target.value)}
+              error={!!storageError}
+              helperText={
+                storageError ||
+                `a volume of the app's own at ${DATA_DIR} ($ORBITAL_DATA_DIR), up to ${me?.storage_max_size}: ` +
+                  "it can grow later, never shrink, and is deleted with the app"
+              }
             />
           )}
           {!isStatic && (

@@ -3,10 +3,10 @@
 A Hypothesis state machine interleaves random
 
 - user actions through the real API: create, deploy, reboot, delete, wake,
-  secrets, settings changes;
+  secrets, settings changes, persistent storage added or grown;
 - cluster outcomes on an in-memory Kubernetes (tests/fake_k8s.py): builds
   and scans finishing or failing, rollouts becoming ready, crash loops,
-  Kubernetes API errors, idle apps, new commits;
+  Kubernetes API errors, idle apps, new commits, volumes that can't grow;
 - reconciler ticks (the real Reconciler.tick),
 
 and checks after every step that:
@@ -21,6 +21,8 @@ and checks after every step that:
 - an app that's gone left nothing behind in the cluster;
 - every workload runs its app's image by the digest its build reported, not
   by tag (k8s/digests.py);
+- a workload mounts a volume only if its app has storage, its own claim,
+  which is never smaller than the size the app says it has (issue #360);
 
 and at the end, once the cluster cooperates, that every app settles: no
 pending action left, a stable state, and a running app has its workload.
@@ -128,13 +130,16 @@ class ReconcilerMachine(RuleBasedStateMachine):
     # -- user actions (through the API) ----------------------------------------------
 
     @rule(target=apps, slug=st.sampled_from(SLUGS), static=st.booleans(),
-          branch=st.sampled_from(BRANCHES), secrets=st.booleans())  # fmt: skip
-    def create(self, slug, static, branch, secrets):
+          branch=st.sampled_from(BRANCHES), secrets=st.booleans(),
+          storage=st.booleans())  # fmt: skip
+    def create(self, slug, static, branch, secrets, storage=False):
         body = {"slug": slug, "repo_url": "https://github.com/x/y", "branch": branch}
         if static:
             body |= {"app_type": "static", "output_dir": "dist"}
         if secrets and not static:
             body["secrets_toml"] = 'K = "v"'
+        if storage and not static:
+            body["storage_size"] = "1Gi"
         r = self.api.post("/api/v1/apps", json=body)
         assert r.status_code in (201, 409), r.text
         return r.json()["id"] if r.status_code == 201 else multiple()
@@ -163,10 +168,15 @@ class ReconcilerMachine(RuleBasedStateMachine):
     @rule(app=apps, change=st.sampled_from([
         {"tags": ["x"]}, {"public": False}, {"hibernate_enabled": False},
         {"branch": "main"}, {"branch": "release"}, {"branch": "broken"},
+        {"storage_size": "1Gi"}, {"storage_size": "2Gi"},
     ]))  # fmt: skip
     def update(self, app, change):
-        # 409: the app is being deleted
-        assert self.api.patch(f"/api/v1/apps/{app}", json=change).status_code in (200, 404, 409)
+        # 409: the app is being deleted; 422: a static app's storage, or a
+        # volume asked to shrink
+        r = self.api.patch(f"/api/v1/apps/{app}", json=change)
+        assert r.status_code in (200, 404, 409, 422), r.text
+        if r.status_code == 422:
+            assert "storage_size" in change, r.text
 
     @rule(app=apps, branch=st.sampled_from(["main", "release"]))
     def push_webhook(self, app, branch):
@@ -216,6 +226,10 @@ class ReconcilerMachine(RuleBasedStateMachine):
     def new_commit(self, branch):
         head = CURRENT["heads"][branch]
         CURRENT["heads"][branch] = f"{int(head[:8], 16) + 1:08x}{head[8:]}"
+
+    @rule(fixed=st.booleans())
+    def volumes_can_grow(self, fixed):
+        self.cluster.fixed_size_volumes = fixed
 
     @rule(app=apps)
     def goes_idle(self, app):
@@ -324,6 +338,34 @@ class ReconcilerMachine(RuleBasedStateMachine):
                     assert image in reported, (app.slug, image)
 
     @invariant()
+    def volumes_are_the_apps_own(self):
+        """A workload mounts a volume only if its app has storage, its own
+        claim; a claim exists only for an app with storage, and is at least
+        the size the app says it has (issue #360)."""
+        from orbital.k8s.metrics import parse_quantity
+
+        apps, _ = self.rows()
+        claim_names = {n for k, _, n in self.cluster.objects if k == "persistent_volume_claim"}
+        for (kind, _, _), obj in list(self.cluster.objects.items()):
+            app_id = obj["metadata"].get("labels", {}).get("app.orbital.io/app-id")
+            app = apps.get(app_id)
+            if app is None:
+                continue
+            if kind == "deployment":
+                claims = [v["persistentVolumeClaim"]["claimName"]
+                          for v in obj["spec"]["template"]["spec"]["volumes"]
+                          if "persistentVolumeClaim" in v]  # fmt: skip
+                assert claims in ([], [f"app-{app_id}"]), (app.slug, claims)
+                assert not claims or app.storage_size, (app.slug, "mounts a volume")
+                assert set(claims) <= claim_names, (app.slug, "mounts a missing claim")
+            if kind == "persistent_volume_claim":
+                assert app.storage_size, (app.slug, "a claim without storage")
+                size = obj["spec"]["resources"]["requests"]["storage"]
+                assert parse_quantity(size) >= parse_quantity(app.storage_size) or (
+                    app.secrets_dirty  # grown, not applied yet
+                ), (app.slug, size, app.storage_size)
+
+    @invariant()
     def deleted_apps_leave_nothing(self):
         apps, _ = self.rows()
         for app_id in self.seen - apps.keys():
@@ -359,6 +401,7 @@ def model_env(tmp_path_factory, monkeypatch):
 
     monkeypatch.setenv("ORBITAL_RECONCILER_ENABLED", "false")
     monkeypatch.setenv("ORBITAL_UI_AUTH_ENABLED", "false")
+    monkeypatch.setenv("ORBITAL_APP_STORAGE_ENABLED", "true")
     for name in ("core", "apps_v1", "batch", "networking"):
         monkeypatch.setattr(client, name, lambda: CURRENT["cluster"])
     monkeypatch.setattr(client, "ensure_namespace", lambda name: None)
@@ -422,7 +465,8 @@ def _replay():
         getattr(machine, name)()
         for name in ("transitions_follow_the_spec", "current_build_is_the_apps_own",
                      "every_build_job_has_its_build", "every_running_build_has_its_job",
-                     "deleted_apps_leave_nothing", "workloads_run_what_their_build_pushed")
+                     "deleted_apps_leave_nothing", "workloads_run_what_their_build_pushed",
+                     "volumes_are_the_apps_own")
     ]  # fmt: skip
     return machine
 

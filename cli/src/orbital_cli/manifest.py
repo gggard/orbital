@@ -7,6 +7,7 @@
     main_file = "app.py"
     public = false
     allowed_groups = ["sales"]
+    storage_size = "1Gi"
 
     [hibernate]
     enabled = true
@@ -25,6 +26,7 @@ secret never is: only its name).
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +44,7 @@ _STR = (
     "build_command",
     "output_dir",
     "git_credential",
+    "storage_size",
 )
 _BOOL = ("public",)
 _LIST = ("allowed_groups", "owner_groups", "tags")
@@ -53,7 +56,7 @@ _TABLES = {
     "poll": {"enabled": ("poll_enabled", bool), "interval_seconds": ("poll_interval_seconds", int)},
 }
 APP_TYPES = ("streamlit", "static")
-STREAMLIT_ONLY = ("main_file", "python_version")
+STREAMLIT_ONLY = ("main_file", "python_version", "storage_size")
 STATIC_ONLY = ("build_command", "output_dir")
 IMMUTABLE = ("repo_url", "app_type")  # can't be PATCHed; slug is the identity
 REBUILD_FIELDS = ("branch", "main_file", "python_version", "build_command", "output_dir")
@@ -61,6 +64,8 @@ SET_FIELDS = ("allowed_groups", "owner_groups")  # order doesn't matter
 CASE_INSENSITIVE_SET_FIELDS = ("tags",)  # the server dedupes tags case-insensitively
 # manifest keys shown by the API under another name
 APP_KEYS = {"git_credential": "git_credential_name"}
+# storage_size in MiB, so 1024Mi is the 1Gi it means
+_STORAGE_UNITS_MIB = {"Mi": 1, "Gi": 1024, "Ti": 1024 * 1024}
 
 
 def parse(text: str, source: str = "orbital.toml") -> dict[str, Any]:
@@ -131,6 +136,10 @@ def load(path: Path) -> dict[str, Any]:
 def _norm(key: str, value: Any) -> Any:
     if key == "git_credential":
         return value or None  # "" and None: no credential
+    if key == "storage_size" and isinstance(value, str):
+        size = re.fullmatch(r"([0-9]+)(Mi|Gi|Ti)", value)
+        if size:
+            return int(size[1]) * _STORAGE_UNITS_MIB[size[2]]
     if key in SET_FIELDS and isinstance(value, list):
         return sorted(set(value))
     if key in CASE_INSENSITIVE_SET_FIELDS and isinstance(value, list):
@@ -226,4 +235,6 @@ def plan(spec: dict[str, Any], app: dict | None, *, redeploy: bool) -> Plan:
         result.redeploy, result.reason = True, f"redeploy (branch {branch})"
     else:
         result.reason = "no redeploy (--no-redeploy)"
+        if "storage_size" in changes:
+            result.reason += "; the app restarts with its new storage"
     return result

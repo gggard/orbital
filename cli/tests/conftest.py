@@ -138,6 +138,7 @@ def make_app(**overrides: Any) -> dict:
         "last_polled_at": None,
         "git_credential_id": None,
         "git_credential_name": None,
+        "storage_size": None,
         "last_active_at": "2026-11-28T10:00:00Z",
         "created_at": "2026-11-28T10:00:00Z",
         "updated_at": "2026-11-28T10:00:00Z",

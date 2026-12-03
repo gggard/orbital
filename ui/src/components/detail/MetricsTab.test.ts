@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restartsSummary } from "./MetricsTab";
+import { restartsSummary, storageStat } from "./MetricsTab";
 import type { RestartInfo } from "@/lib/types";
 
 function info(overrides: Partial<RestartInfo>): RestartInfo {
@@ -42,5 +42,29 @@ describe("restartsSummary", () => {
     expect(restartsSummary(info({ count: 2, last_reason: "Error", last_at: null }))).toBe(
       "last at an unknown time · Error",
     );
+  });
+});
+
+describe("storageStat", () => {
+  it("shows the requested size when usage isn't reported", () => {
+    expect(storageStat({ size: "1Gi", used: null, capacity: null })).toEqual({
+      value: "1Gi",
+      sub: "volume at /data · usage not reported (it needs Prometheus with the kubelets' volume stats)",
+    });
+  });
+
+  it("shows how full the volume is", () => {
+    expect(storageStat({ size: "1Gi", used: 256 * 2 ** 20, capacity: 2 ** 30 })).toEqual({
+      value: "256 MiB · 25%",
+      sub: "of 1.00 GiB at /data",
+      color: undefined,
+    });
+  });
+
+  it("warns as it fills up", () => {
+    const at = (pct: number) => storageStat({ size: "1Gi", used: pct * 2 ** 30, capacity: 2 ** 30 }).color;
+    expect(at(0.79)).toBeUndefined();
+    expect(at(0.8)).toBe("warning.main");
+    expect(at(0.95)).toBe("error.main");
   });
 });

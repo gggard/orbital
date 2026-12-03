@@ -173,6 +173,26 @@ rebuilds: the next deploy uses it. `DELETE /git-credentials/{id}` answers
 409 while an app uses it. A credential is only sent to its own `host`, and
 tokens only over `https://` URLs.
 
+### Persistent storage
+
+Where the platform offers it (`GET /me` says `storage_enabled`, with its
+`storage_max_size`), a Streamlit app can have a volume of its own, mounted
+at `/data` (`ORBITAL_DATA_DIR`): `storage_size` in `POST /apps` or
+`PATCH /apps/{id}`, a whole size in `Mi`, `Gi` or `Ti` (e.g. `"1Gi"`) up to
+that maximum. It can grow, never shrink (422), and adding or growing it
+restarts the app (`restart_pending` until it has); `null` leaves it as it
+is. Deleting the app deletes the volume and its data. 422 when the platform
+doesn't offer storage, and for static apps.
+
+```bash
+curl -sX PATCH "$BASE/apps/$APP_ID" -H 'Content-Type: application/json' \
+  -d '{"storage_size": "2Gi"}' | jq '.storage_size, .restart_pending'
+```
+
+If the cluster's StorageClass can't grow the volume, the app restarts on
+its current one, `storage_size` goes back to that size, and the activity
+feed says why.
+
 ### Redeploying, rebooting, waking
 
 - `POST /apps/{id}/deploy` — rebuild and redeploy from the tracked branch's
@@ -317,7 +337,9 @@ while (true) {
 
 `GET /apps/{id}/metrics` returns CPU/memory samples (`current` value plus a
 `series`) against the app's resource `limits`; `available: false` means the
-cluster has no metrics-server data yet. `GET /apps/{id}/analytics` returns
+cluster has no metrics-server data yet. For an app with persistent storage,
+`storage` gives its `size` and the volume's `used` and `capacity` bytes
+(`null` until the platform's Prometheus reports them). `GET /apps/{id}/analytics` returns
 view counts and unique-viewer trends.
 
 ```bash
@@ -357,7 +379,8 @@ curl -sX DELETE "$BASE/apps/$APP_ID"
 ```
 
 Returns `202 {"status": "deleting"}`; the reconciler tears down the
-Deployment/Service/Ingress asynchronously.
+Deployment/Service/Ingress asynchronously, and the app's persistent volume
+with its data, if it has one.
 
 ## Reference
 

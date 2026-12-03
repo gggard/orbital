@@ -113,10 +113,11 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 - **FR-5.1 Logs**: live-streaming runtime logs (stdout/stderr of the app container) in the dashboard; downloadable as a file; build logs retained per build.
 - **FR-5.2 Reboot**: restarts the app's pods (clears memory and `st.cache_*` state) without rebuilding.
-- **FR-5.3 Delete**: removes the app and all its Kubernetes resources, images (per retention policy), secrets, and analytics.
+- **FR-5.3 Delete**: removes the app and all its Kubernetes resources, images (per retention policy), secrets, and analytics. An app's persistent volume (FR-5.7) is deleted with it, data included; the dashboard's delete confirmation says so.
 - **FR-5.4 Favorites**: developers can pin apps to the top of their workspace list.
 - **FR-5.5 Settings**: change branch, main file, Python version (triggers rebuild), subdomain slug (triggers ingress update), sharing, secrets, resource tier.
 - **FR-5.6 Resource indicators**: the dashboard shows per-app memory/CPU usage vs. limits and flags apps that were OOM-killed or restarted.
+- **FR-5.7 Persistent storage** (opt-in per Streamlit app, off platform-wide unless the admin enables it): an app may ask for a volume of its own (`storage_size`, e.g. `1Gi`, up to an admin-set maximum, on an admin-chosen StorageClass). It is mounted at `/data` and named in `ORBITAL_DATA_DIR`, and survives restarts, redeploys and hibernation. It can grow (when the StorageClass allows expansion; otherwise the app keeps its size and the activity feed says why) but never shrink. Adding or growing it restarts the app. Apps with storage redeploy with the `Recreate` strategy (a few seconds of downtime, §5.3). The Metrics tab shows its usage when the platform's Prometheus reports kubelet volume stats. Platform backups (the database) don't include volumes. Not offered to static apps.
 
 ### 4.6 Sharing & viewer access
 
@@ -134,7 +135,7 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 ### 4.8 Hibernation
 
-- **FR-8.1** An app receiving no HTTP/websocket traffic for the hibernation timeout (default **12 h**, configurable per platform and per app up to a platform-configurable maximum, default 7 days; can be disabled per app) is scaled to zero replicas. State: `Sleeping`.
+- **FR-8.1** An app receiving no HTTP/websocket traffic for the hibernation timeout (default **12 h**, configurable per platform and per app up to a platform-configurable maximum, default 7 days; can be disabled per app) is scaled to zero replicas. State: `Sleeping`. Its persistent volume (FR-5.7), if any, is kept.
 - **FR-8.2** Any incoming request wakes the app: the wake proxy returns an interstitial "This app is waking up" page (auto-refreshing), scales the Deployment to 1, and routes traffic once the pod is Ready. Target cold-start: < 30 s (image already on a node) / < 2 min (image pull needed).
 - **FR-8.3** Waking does not require authentication beyond what the app's sharing mode requires.
 
@@ -231,6 +232,7 @@ Per app, in the shared `streamlit-apps` namespace (one namespace for all apps �
 | `Service` | ClusterIP for the pods |
 | `Ingress` | `<slug>.<apps-domain>` → Service (or auth proxy for private apps) |
 | `Secret` | The app's `secrets.toml` + git credential (`streamlit` apps only) |
+| `PersistentVolumeClaim` | `app-<id>`, ReadWriteOnce, labeled like the app's other objects, mounted at `/data` (FR-5.7; apps with storage only) |
 | `ConfigMap` | Locked `config.toml` (§4.9, `streamlit` apps only) |
 | `NetworkPolicy` | Default-deny between app pods (§9) |
 
@@ -238,6 +240,7 @@ Per app, in the shared `streamlit-apps` namespace (one namespace for all apps �
 - **Replicas**: 1 by default (Streamlit sessions are sticky to a process; horizontal scaling requires session affinity and is a future-work item — v1 supports 1 replica per app).
 - **Health**: readiness/liveness probes on Streamlit's `/_stcore/health` endpoint; static apps probe `/` instead (nginx has no equivalent healthcheck path).
 - **Ephemeral storage**: apps get a writable ephemeral volume (`emptyDir`, size-limited, default 1 GiB); contents do not survive restarts or hibernation.
+- **Persistent storage** (FR-5.7): the reconciler creates the app's claim before the Deployment that mounts it, grows it when `storage_size` grows, and deletes it with the app; the orphan sweep deletes claims whose app is gone, like the app's other objects. A ReadWriteOnce volume can't be shared by an old and a new pod, so these apps roll out with the `Recreate` strategy: the old pod stops before the new one starts (a few seconds of downtime per redeploy or restart). Other apps keep the rolling update with no downtime.
 
 ### 5.4 Ingress, routing, TLS
 
@@ -309,13 +312,13 @@ All endpoints under `/api/v1`, authenticated by dashboard session or personal AP
 |---|---|
 | `POST /apps` | Create app (git URL, branch, main file, slug, python version, …) |
 | `GET /apps` / `GET /apps/{id}` | List / get apps (with state, URL, last deploy) |
-| `PATCH /apps/{id}` | Update settings (branch, main file, slug, tier, sharing…) |
+| `PATCH /apps/{id}` | Update settings (branch, main file, slug, tier, sharing, `storage_size`…) |
 | `DELETE /apps/{id}` | Delete app and all resources |
 | `POST /apps/{id}/deploy` | Trigger redeploy (optional `commit`) |
 | `POST /apps/{id}/reboot` | Restart pods without rebuild |
 | `POST /apps/{id}/rollback` | Redeploy a previous retained image |
 | `GET /apps/{id}/logs?follow=true` | Stream runtime logs (SSE) |
-| `GET /apps/{id}/metrics` | CPU/memory usage series vs. limits (FR-5.6; needs metrics-server) |
+| `GET /apps/{id}/metrics` | CPU/memory usage series vs. limits (FR-5.6; needs metrics-server), and the persistent volume's usage (FR-5.7; needs Prometheus) |
 | `GET /apps/{id}/builds` / `GET /builds/{id}/logs` | Build history / build logs |
 | `GET /apps/{id}/secrets` / `PUT /apps/{id}/secrets` | Read / replace secrets TOML |
 | `GET /git-credentials` / `POST /git-credentials` / `DELETE /git-credentials/{id}` | List (never the secret) / create / delete credentials for private repositories (§8); apps reference one by `git_credential_id` |
@@ -335,7 +338,7 @@ App code is **untrusted**. Controls, in the app runtime:
 - **Pod hardening**: `runAsNonRoot`, no privilege escalation, all capabilities dropped, seccomp `RuntimeDefault`, read-only root filesystem (writable `emptyDir` mounts for `/tmp`, repo dir, uv cache).
 - **No cluster access**: `automountServiceAccountToken: false`; a dedicated no-permission ServiceAccount.
 - **NetworkPolicy**: app pods — default deny; egress allowed to the internet (apps legitimately call external APIs) but **denied** to cluster-internal CIDRs (control plane, DB, registry, kubelet, cloud metadata endpoints e.g. `169.254.169.254`); ingress only from the ingress controller / auth proxy.
-- **Quotas**: per-pod CPU/memory limits (tier), `emptyDir` size limits, `ResourceQuota` + `LimitRange` on the apps namespace, PID limits.
+- **Quotas**: per-pod CPU/memory limits (tier), `emptyDir` size limits, a maximum persistent volume size per app, `ResourceQuota` (including the number and total size of volumes) + `LimitRange` on the apps namespace, PID limits.
 - **Optional stronger sandboxing**: the spec recommends noting gVisor (`RuntimeClass: gvisor`) or Kata Containers as an admin opt-in for hostile-tenant scenarios; not required for v1 trusted-organization use.
 - **Secrets**: app secrets are only mounted into that app's pods; API access restricted to owners/admins; audit log on read-of-value and write.
 - **Git credentials** for private repos (an HTTPS token or an SSH deploy key; scoped to one app, to an owner group, or platform-wide by admins): encrypted at rest like app secrets and write-only through the API. A build gets its app's credential in a build-scoped Kubernetes Secret mounted only into the clone step (never BuildKit or the app's pods), deleted when the build ends; the control plane's own `git ls-remote` (access test on attach, commit lookup, polling) gets it through files read by `GIT_ASKPASS` / `GIT_SSH_COMMAND`, never in the URL or a command line. A credential is only sent to its own host (tokens over HTTPS only; SSH host keys pinned by the credential's `known_hosts`), and is redacted from build logs and app errors.
@@ -350,7 +353,7 @@ App code is **untrusted**. Controls, in the app runtime:
 - Exactly one dependency file per app; detection order as in §4.3. `Pipfile`/conda unsupported.
 - Supported Python versions: security-supported CPython only, as configured by the Admin.
 - One replica per app; no horizontal scaling of a single app in v1.
-- Ephemeral storage only; files written by the app do not survive restarts or hibernation.
+- Files written by the app do not survive restarts or hibernation, except in its persistent volume (`$ORBITAL_DATA_DIR`), where the platform offers one (FR-5.7). A volume can grow but never shrink, isn't backed up by the platform, and is deleted with its app; apps with one redeploy with a few seconds of downtime.
 - Locked config values (§4.9) override the repo's `config.toml`.
 - Redeploy triggers rate-limited to 5/min per app.
 - Only one `.streamlit/config.toml` (repo root) is honored (`streamlit` apps only).
@@ -364,6 +367,6 @@ App code is **untrusted**. Controls, in the app runtime:
 - Horizontal scaling of a single app (requires websocket session affinity).
 - In-browser editing / dev containers.
 - Deep GitHub App integration (repo picker, status checks on PRs, preview deploys per PR).
-- Persistent per-app volumes.
+- Backups and snapshots of app volumes from the platform (FR-5.7; admins use their storage's volume snapshots), and shrinking a volume.
 - App gallery and public developer profiles.
 - Multi-cluster / multi-region.
