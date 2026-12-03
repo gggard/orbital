@@ -142,6 +142,7 @@ def test_apt_urls(url, stored):
         "http://proxy:3128\nRUN id",
         "http://",
         "http://proxy:123456",
+        "http://proxy:\u0663\u0661\u0662\u0668",  # Arabic-Indic digits: not a port
     ],
 )
 def test_apt_urls_refused(url):

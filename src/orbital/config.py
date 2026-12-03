@@ -20,8 +20,8 @@ DEBIAN_PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 # An apt proxy or mirror URL: http(s), a host name or IPv4 address, an
 # optional port and path. No credentials, query or fragment: the URL is
 # written into the generated Dockerfile, which build logs show, and only
-# these characters are safe there and in a shell.
-APT_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+-]+)*/?")
+# these characters are safe there and in a shell (re.ASCII: \d is 0-9 only).
+APT_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~%+-]+)*/?", re.ASCII)
 
 
 class Settings(BaseSettings):
