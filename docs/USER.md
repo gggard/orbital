@@ -174,17 +174,20 @@ command:
 
 ![The New app dialog for a Python web app: the FastAPI template fills in the start command and health check path](images/python-app-create-dialog.png)
 
-- **Framework** fills in the start command for the common ones (you can
-  edit it):
+- **Framework** fills in the start command and health check path for the
+  common frameworks (you can edit both); *Other (custom command)* leaves
+  them to you. Each framework has its own section below, with a complete
+  example.
 
-  | Framework | Start command | Your code |
-  |---|---|---|
-  | Gradio | `env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py` | `app.py` calls `demo.launch()` |
-  | Dash | `gunicorn app:server --bind 0.0.0.0:$PORT` | `server = app.server`; `gunicorn` in your dependencies |
-  | Panel | `panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*` | `.servable()` |
-  | Shiny for Python | `shiny run app.py --host 0.0.0.0 --port $PORT` | `app` in `app.py` |
-  | FastAPI | `uvicorn main:app --host 0.0.0.0 --port $PORT` | `app = FastAPI()` in `main.py` |
-  | Flask | `gunicorn app:app --bind 0.0.0.0:$PORT` | `gunicorn` in your dependencies |
+  | Framework | Template | Start command | Health check path | Path routing |
+  |---|---|---|---|---|
+  | [Gradio](#gradio) | Gradio | `env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py` | `/` | `root_path` |
+  | [Dash](#dash) | Dash | `gunicorn app:server --bind 0.0.0.0:$PORT` | `/` | `requests_pathname_prefix` |
+  | [Panel](#panel) | Panel | `panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*` | `/` | start with `pn.serve(prefix=...)` |
+  | [Shiny for Python](#shiny-for-python) | Shiny for Python | `shiny run app.py --host 0.0.0.0 --port $PORT` | `/` | mount the app under the prefix |
+  | [NiceGUI](#nicegui) | Other | `uvicorn main:app --host 0.0.0.0 --port $PORT` | `/` | `ui.run_with(mount_path=...)` |
+  | [FastAPI](#fastapi) | FastAPI | `uvicorn main:app --host 0.0.0.0 --port $PORT` | `/docs` (better: `/healthz`) | `root_path` |
+  | [Flask](#flask) | Flask | `gunicorn app:app --bind 0.0.0.0:$PORT` | `/` | nothing to do |
 
 - **Start command** runs from the repository root, **without a shell**: it's
   split into words like a shell would (quotes work), but pipes, `&&`,
@@ -193,8 +196,10 @@ command:
   variables with `env NAME=value command…`. Changing it rebuilds the app.
 - **Health check path** (default `/`) must answer 200 once the app is ready:
   the platform checks it to know when the app can take traffic, and restarts
-  the app if it stops answering. Pick a cheap page (`/healthz`, or `/docs`
-  for FastAPI). Changing it restarts the app, without a rebuild.
+  the app if it stops answering. It must answer within about 50 seconds of
+  the app starting (the first check is after 20 seconds, then every 15; three
+  failures in a row restart the app). Pick a cheap page (`/healthz`, or
+  `/docs` for FastAPI). Changing it restarts the app, without a rebuild.
 - **Secrets** are the same TOML, in the file named by `ORBITAL_SECRETS_FILE`
   (`/etc/orbital/secrets.toml`; the variable is set when the app has
   secrets):
@@ -206,13 +211,506 @@ command:
   ```
 
 - **Path routing**: on platforms configured for it (`<apps-domain>/app/<slug>`),
-  the prefix is in `ORBITAL_BASE_PATH` and `SCRIPT_NAME` (gunicorn honours
-  the latter). Pass it to your framework, e.g. `demo.launch(root_path=...)`
-  in Gradio or `FastAPI(root_path=...)`; a framework that can't serve under a
-  prefix may not work there. Subdomain routing needs nothing.
+  the app is served under a prefix, and requests reach it **with** the prefix
+  (`/app/<slug>/...`): the app must serve its pages there and build its links
+  and websocket URLs with it. The prefix is in `ORBITAL_BASE_PATH` and
+  `SCRIPT_NAME` (gunicorn honours the latter). The examples below read
+  `ORBITAL_BASE_PATH`, so the same code works with and without path routing;
+  a framework that can't serve under a prefix may not work there. Subdomain
+  routing (`<slug>.<apps-domain>`) needs nothing.
+- **Read-only files**: your code runs as a non-root user and only `/tmp`,
+  `$HOME` and the app's [persistent storage](#persistent-storage) (`/data`)
+  are writable. A framework that writes next to your code (a cache, a
+  storage file) must be pointed at one of those.
 - In a monorepo, point your server at the app's directory from the root,
   e.g. `uvicorn --app-dir services/api main:app …`; the dependency file is
   still the root's.
+
+The examples below were checked with the versions in their
+`requirements.txt`, started with the exact command shown, with and without
+path routing, as a non-root user on read-only files. Pin the versions you
+test with.
+
+#### Gradio
+
+[Gradio](https://www.gradio.app) builds a web UI around a Python function
+(a model demo, a form, a chatbot).
+
+Repository:
+
+```text
+app.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+gradio==6.33.0
+```
+
+`app.py`:
+
+```python
+import os
+
+import gradio as gr
+
+
+def greet(name: str) -> str:
+    return f"Hello, {name}!"
+
+
+demo = gr.Interface(fn=greet, inputs="text", outputs="text", title="Greeter")
+
+# root_path: the prefix under path routing ("" otherwise)
+demo.launch(root_path=os.environ.get("ORBITAL_BASE_PATH", ""))
+```
+
+In **New app**, pick *Python web app* and the **Gradio** template:
+
+- Start command: `env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py`
+- Health check path: `/`
+
+Or with the CLI, in `orbital.toml`:
+
+```toml
+app_type = "python"
+start_command = "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py"
+health_path = "/"
+```
+
+Good to know:
+
+- `GRADIO_SERVER_NAME` and `GRADIO_SERVER_PORT` make `demo.launch()` listen
+  on all interfaces and on the app's port; don't pass `server_name` or
+  `server_port` in the code, or pass the same values.
+- Don't use `share=True`: the platform already gives the app its URL.
+- Gradio sends usage analytics when it starts. To turn them off, add
+  `GRADIO_ANALYTICS_ENABLED=False` after `env` in the start command.
+- Uploaded files and temporary outputs go to `/tmp/gradio`, which is
+  writable and emptied on restart.
+- `demo.launch()` only starts serving once everything before it has run:
+  the app must answer within about 50 seconds of starting (see *Health check
+  path* above). Load a model once, at start, rather than on every request,
+  keep it within the app's memory limit, and prefer models that load
+  quickly.
+
+#### Dash
+
+[Dash](https://dash.plotly.com) builds dashboards with Plotly charts and
+callbacks. It runs on Flask, served here by gunicorn.
+
+Repository:
+
+```text
+app.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+dash==4.5.2
+gunicorn==27.0.1
+```
+
+`app.py`:
+
+```python
+import os
+
+from dash import Dash, Input, Output, dcc, html
+
+# requests_pathname_prefix: the prefix under path routing, "/" otherwise
+app = Dash(__name__, requests_pathname_prefix=os.environ.get("ORBITAL_BASE_PATH", "") + "/")
+server = app.server  # the Flask app gunicorn runs
+
+app.layout = html.Div([
+    html.H1("Sales dashboard"),
+    dcc.Input(id="name", value="world"),
+    html.P(id="greeting"),
+])
+
+
+@app.callback(Output("greeting", "children"), Input("name", "value"))
+def greet(name):
+    return f"Hello, {name}!"
+```
+
+In **New app**, pick *Python web app* and the **Dash** template:
+
+- Start command: `gunicorn app:server --bind 0.0.0.0:$PORT`
+- Health check path: `/`
+
+```toml
+app_type = "python"
+start_command = "gunicorn app:server --bind 0.0.0.0:$PORT"
+health_path = "/"
+```
+
+Good to know:
+
+- `server = app.server` is what `app:server` in the command refers to:
+  module `app` (`app.py`), variable `server`.
+- `gunicorn` must be in your dependencies; it isn't in Dash's.
+- Under path routing, gunicorn removes the prefix from the request path
+  (from `SCRIPT_NAME`), and `requests_pathname_prefix` makes Dash put it
+  back in the page's URLs. Use `dash.get_relative_path("/page")` for links
+  between pages.
+- Don't use `app.run()` (Dash's development server) in the start command.
+- gunicorn ends a request that takes more than 30 seconds; for slow
+  callbacks, add `--timeout 120` to the command.
+
+#### Panel
+
+[Panel](https://panel.holoviz.org) builds dashboards and data apps from
+notebooks and Python scripts, on Bokeh.
+
+Repository:
+
+```text
+app.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+panel==1.11.2
+```
+
+`app.py`, served with `panel serve` (the **Panel** template):
+
+```python
+import panel as pn
+
+slider = pn.widgets.IntSlider(name="Value", start=0, end=10)
+pn.Column("# Panel demo", slider, pn.bind(lambda v: f"Squared: {v * v}", slider)).servable()
+```
+
+- Start command: `panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*`
+- Health check path: `/`
+
+```toml
+app_type = "python"
+start_command = "panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*"
+health_path = "/"
+```
+
+**Under path routing**, `panel serve` needs the prefix on its command line
+(`--prefix`), which the start command can't read from the environment.
+Start the server from your code instead, which works with both routings:
+
+```python
+import os
+
+import panel as pn
+
+
+def page():
+    slider = pn.widgets.IntSlider(name="Value", start=0, end=10)
+    return pn.Column("# Panel demo", slider, pn.bind(lambda v: f"Squared: {v * v}", slider))
+
+
+pn.serve(
+    page,
+    address="0.0.0.0",
+    port=int(os.environ["PORT"]),
+    prefix=os.environ.get("ORBITAL_BASE_PATH", ""),
+    allow_websocket_origin=["*"],
+    show=False,
+)
+```
+
+with the start command `python app.py` (template *Other*) and the health
+check path `/`.
+
+Good to know:
+
+- `.servable()` marks what `panel serve` shows; `pn.serve(page, ...)` calls
+  `page()` for each visitor instead.
+- `--allow-websocket-origin=*` (or `allow_websocket_origin=["*"]`) is
+  needed: Bokeh refuses websocket connections from a host it doesn't know,
+  and the app is reached through the platform's host name. Sign-in and
+  sharing still apply.
+- With `panel serve app.py`, the app's page is `/app` (after the file's
+  name), and `/` redirects there.
+
+#### Shiny for Python
+
+[Shiny for Python](https://shiny.posit.co/py/) builds reactive apps, as in
+R's Shiny. The example uses Shiny Core (`App(app_ui, server)`).
+
+Repository:
+
+```text
+app.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+shiny==1.9.0
+```
+
+`app.py`:
+
+```python
+import os
+
+from shiny import App, render, ui
+
+app_ui = ui.page_fluid(
+    ui.h2("Shiny demo"),
+    ui.input_slider("n", "N", 0, 100, 20),
+    ui.output_text_verbatim("txt"),
+)
+
+
+def server(input, output, session):
+    @render.text
+    def txt():
+        return f"n*2 is {input.n() * 2}"
+
+
+app = App(app_ui, server)
+
+# under path routing, serve the app under its prefix
+if os.environ.get("ORBITAL_BASE_PATH"):
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    app = Starlette(routes=[Mount(os.environ["ORBITAL_BASE_PATH"], app=app)])
+```
+
+In **New app**, pick *Python web app* and the **Shiny for Python** template:
+
+- Start command: `shiny run app.py --host 0.0.0.0 --port $PORT`
+- Health check path: `/`
+
+```toml
+app_type = "python"
+start_command = "shiny run app.py --host 0.0.0.0 --port $PORT"
+health_path = "/"
+```
+
+Good to know:
+
+- `shiny run app.py` runs the variable `app` in `app.py`.
+- Shiny keeps each visitor's session in the app's process and talks to the
+  browser over a websocket; the platform keeps websocket connections open
+  for up to an hour of inactivity.
+- The last block is only needed under path routing; it's harmless
+  otherwise.
+
+#### NiceGUI
+
+[NiceGUI](https://nicegui.io) builds web UIs in Python, with Vue and
+Quasar components. There's no template: pick *Other (custom command)*.
+Mount it on a FastAPI app and serve that with uvicorn, which works with and
+without path routing.
+
+Repository:
+
+```text
+main.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+nicegui==4.1.0
+```
+
+`main.py`:
+
+```python
+import os
+
+from fastapi import FastAPI
+from nicegui import ui
+
+app = FastAPI()
+
+
+@ui.page("/")
+def index():
+    ui.label("NiceGUI demo")
+    slider = ui.slider(min=0, max=10, value=3)
+    ui.label().bind_text_from(slider, "value", lambda v: f"Value: {v}")
+
+
+# mount_path: the prefix under path routing, "/" otherwise
+ui.run_with(app, mount_path=os.environ.get("ORBITAL_BASE_PATH") or "/")
+```
+
+- Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/`
+
+```toml
+app_type = "python"
+start_command = "uvicorn main:app --host 0.0.0.0 --port $PORT"
+health_path = "/"
+```
+
+Good to know:
+
+- `ui.run(...)` with `root_path` does **not** work under path routing (its
+  pages and assets aren't found under the prefix); use `ui.run_with` as
+  above.
+- NiceGUI's `app.storage.user` and `app.storage.general` are saved in a
+  `.nicegui` folder next to your code, which is read-only. Give the app
+  [persistent storage](#persistent-storage) and point NiceGUI at it with
+  `env NICEGUI_STORAGE_PATH=/data/nicegui uvicorn main:app …`, or keep that
+  data elsewhere. `app.storage.user` also needs a `storage_secret` in
+  `ui.run_with(...)`: keep it in your [secrets](#3-secrets).
+- Like Shiny, NiceGUI keeps each visitor's state in the process, over a
+  websocket.
+
+#### FastAPI
+
+[FastAPI](https://fastapi.tiangolo.com) builds APIs (a model behind an
+HTTP endpoint, a backend for your dashboards), served by uvicorn.
+
+Repository:
+
+```text
+main.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+fastapi==0.165.1
+uvicorn==0.55.0
+```
+
+`main.py`:
+
+```python
+import os
+
+from fastapi import FastAPI
+
+# root_path: the prefix under path routing ("" otherwise)
+app = FastAPI(root_path=os.environ.get("ORBITAL_BASE_PATH", ""))
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}
+
+
+@app.get("/hello/{name}")
+def hello(name: str) -> dict:
+    return {"message": f"Hello, {name}!"}
+```
+
+In **New app**, pick *Python web app* and the **FastAPI** template:
+
+- Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/docs` from the template; with a `/healthz` route as
+  above, use `/healthz`, which is cheaper.
+
+```toml
+app_type = "python"
+start_command = "uvicorn main:app --host 0.0.0.0 --port $PORT"
+health_path = "/healthz"
+```
+
+Good to know:
+
+- `uvicorn` must be in your dependencies; it isn't in FastAPI's.
+- The interactive docs are at `/docs` (`/app/<slug>/docs` under path
+  routing). Their page loads Swagger UI from `cdn.jsdelivr.net` in the
+  viewer's browser.
+- **Calling a private app from code**: a private app is behind the
+  platform's browser sign-in ([Sharing](#4-sharing-your-app)), so scripts and other services can't call it with a plain HTTP request.
+  For an API that other programs call, make the app public and check a
+  token of your own (kept in your [secrets](#3-secrets)), or ask your admin.
+- For several worker processes, add `--workers 2` to the command, within
+  the app's CPU and memory limits.
+
+#### Flask
+
+[Flask](https://flask.palletsprojects.com) builds web pages and small APIs,
+served here by gunicorn.
+
+Repository:
+
+```text
+app.py
+requirements.txt
+```
+
+`requirements.txt`:
+
+```text
+flask==3.1.3
+gunicorn==27.0.1
+```
+
+`app.py`:
+
+```python
+from flask import Flask, url_for
+
+app = Flask(__name__)
+
+
+@app.get("/")
+def index():
+    return f'<h1>Flask demo</h1><a href="{url_for("hello", name="world")}">say hello</a>'
+
+
+@app.get("/hello/<name>")
+def hello(name):
+    return f"<p>Hello, {name}!</p>"
+
+
+@app.get("/healthz")
+def healthz():
+    return "ok"
+```
+
+In **New app**, pick *Python web app* and the **Flask** template:
+
+- Start command: `gunicorn app:app --bind 0.0.0.0:$PORT`
+- Health check path: `/` from the template, or `/healthz` with the route
+  above.
+
+```toml
+app_type = "python"
+start_command = "gunicorn app:app --bind 0.0.0.0:$PORT"
+health_path = "/healthz"
+```
+
+Good to know:
+
+- `app:app` is module `app` (`app.py`), variable `app`.
+- `gunicorn` must be in your dependencies; it isn't in Flask's.
+- Path routing needs nothing in the code: gunicorn reads the prefix from
+  `SCRIPT_NAME`, and `url_for` builds links with it. Build links with
+  `url_for`, not hard-coded `/...` paths.
+- Don't use `flask run` or `app.run()` (the development server) in the
+  start command.
+- gunicorn ends a request that takes more than 30 seconds; add
+  `--timeout 120` for slow pages, and `--workers 2` for more than one
+  request at a time.
+
+#### Other frameworks
+
+Pick *Other (custom command)* and give any command that serves HTTP on
+`$PORT` on all interfaces, from the repository root: a Starlette or Litestar
+app with `uvicorn module:app --host 0.0.0.0 --port $PORT`, a Django project
+with `gunicorn mysite.wsgi --bind 0.0.0.0:$PORT`, a script that
+reads the `PORT` environment variable... Check that its health check path
+answers 200, and, under path routing, that it serves its pages at
+`ORBITAL_BASE_PATH`.
 
 ### Persistent storage
 
