@@ -30,6 +30,12 @@ DATA_VOLUME = "data"
 # one is needed - see wake_service()/wake_endpoints().
 WAKE_SERVICE_NAME = "sh-wake-proxy"
 
+# The Ingress annotations that send requests to the control plane: the
+# private-app authorization check, and the public-app activity mirror. The
+# reconciler rewrites an Ingress when either differs (k8s/reconciler.py).
+AUTH_URL = "nginx.ingress.kubernetes.io/auth-url"
+MIRROR_TARGET = "nginx.ingress.kubernetes.io/mirror-target"
+
 
 def _is_ip_literal(host: str) -> bool:
     try:
@@ -369,19 +375,27 @@ def ingress(app: App, settings: Settings) -> dict:
         # This request also records activity (SPEC §4.8).
         port = settings.url_port_suffix()
         base = settings.authz_base_url or settings.internal_base_url()
-        annotations["nginx.ingress.kubernetes.io/auth-url"] = f"{base}/authz/{app.id}"
+        annotations[AUTH_URL] = f"{base}/authz/{app.id}"
         annotations["nginx.ingress.kubernetes.io/auth-signin"] = (
             f"{settings.auth_signin_url()}?rd=http://$host{port}$escaped_request_uri"
         )
     elif app.public and _hibernation_active(app, settings) and app.state != AppState.sleeping:
-        # public apps have no auth_request in front of them; attach a
-        # non-blocking beacon (always 200) purely to record activity so the
-        # reconciler knows the app is still being used (SPEC §4.8/§5.6).
+        # public apps have no auth_request in front of them; the ingress
+        # mirrors each request to a beacon (always 200) purely to record
+        # activity, so the reconciler knows the app is still being used
+        # (SPEC §4.8/§5.6). A mirror, not an auth_request: nginx ignores the
+        # mirror's response and its failures, so the app keeps serving while
+        # the control plane is down (restarting for an upgrade, say), where
+        # a failed auth_request would answer 500 instead. The mirrored
+        # request carries no X-Forwarded-For of the ingress's, so the
+        # client's address goes in the query string (views, FR-7.2).
         # Same base-URL override as the private-app authz annotation above -
-        # both are auth_request subrequests from the ingress controller, so
-        # they need the same "reachable from inside the cluster" address.
+        # both are requests from the ingress controller, so they need the
+        # same "reachable from inside the cluster" address.
         base = settings.authz_base_url or settings.internal_base_url()
-        annotations["nginx.ingress.kubernetes.io/auth-url"] = f"{base}/activity/{app.id}"
+        annotations[MIRROR_TARGET] = f"{base}/activity/{app.id}?ip=$remote_addr"
+        # the beacon never reads a body: uploads aren't copied to the control plane
+        annotations["nginx.ingress.kubernetes.io/mirror-request-body"] = "off"
 
     if app.state == AppState.sleeping and _hibernation_active(app, settings):
         # scaled to zero: route to the control plane, which serves the

@@ -274,3 +274,29 @@ def test_the_fetch_container_knows_its_own_user():
             "readOnly": True} in fetch["volumeMounts"]  # fmt: skip
     assert build_support_configmap(Settings())["data"]["passwd"] == FETCH_PASSWD
     assert all(m["mountPath"] != "/etc/passwd" for m in _container(job, "detect")["volumeMounts"])
+
+
+# -- system packages (issue #362) ------------------------------------------------------
+
+
+def test_detect_gets_the_system_package_allowlist_and_apt_settings():
+    settings = Settings(
+        system_packages_allowed=["graphviz", "poppler-utils"],
+        apt_proxy="http://apt-cacher.infra:3142",
+        apt_mirror="https://mirror.example.com/deb/",
+    )
+    job = build_job(_app(), _build(), settings)
+    env = {e["name"]: e["value"] for e in _container(job, "detect")["env"]}
+    assert env["SYSTEM_PACKAGES_ALLOWED"] == "graphviz poppler-utils"
+    assert env["APT_PROXY"] == "http://apt-cacher.infra:3142"
+    assert env["APT_MIRROR"] == "https://mirror.example.com/deb"  # as detect.sh splices it
+    # detect writes the Dockerfile: the clone step and BuildKit don't need them
+    for name in ("fetch", "buildkit"):
+        names = {e["name"] for e in _container(job, name)["env"]}
+        assert not names & {"SYSTEM_PACKAGES_ALLOWED", "APT_PROXY", "APT_MIRROR"}, name
+
+
+def test_by_default_detect_allows_no_system_packages():
+    env = {e["name"]: e["value"] for e in _container(build_job(_app(), _build(), Settings()),
+                                                     "detect")["env"]}  # fmt: skip
+    assert (env["SYSTEM_PACKAGES_ALLOWED"], env["APT_PROXY"], env["APT_MIRROR"]) == ("", "", "")

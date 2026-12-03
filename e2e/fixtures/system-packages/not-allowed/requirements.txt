@@ -1,0 +1,3 @@
+# Already in the base image: this file keeps the build from installing the
+# repository root's dependencies (Orbital's own) instead.
+streamlit

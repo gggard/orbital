@@ -77,6 +77,9 @@ _SCAN_TIMEOUT_GRACE_SECONDS = 60
 
 _APP_ID_LABEL = "app.orbital.io/app-id"
 
+# An app's Ingress is rewritten when one of these differs (_ensure_ingress)
+_CONTROL_PLANE_ANNOTATIONS = (resources.AUTH_URL, resources.MIRROR_TARGET)
+
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
@@ -745,14 +748,13 @@ class Reconciler:
         desired_rule = desired["spec"]["rules"][0]
         desired_host = desired_rule["host"]
         desired_path = desired_rule["http"]["paths"][0]["path"]
-        desired_auth = desired["metadata"]["annotations"].get(
-            "nginx.ingress.kubernetes.io/auth-url"
-        )
-        current_auth = (
-            (current.metadata.annotations or {}).get("nginx.ingress.kubernetes.io/auth-url")
-            if current
-            else None
-        )
+        # where the ingress sends requests to the control plane: the
+        # private-app authz check, or the public-app activity mirror (which
+        # replaced an auth-url beacon: an Ingress from before is rewritten)
+        desired_annotations = desired["metadata"]["annotations"]
+        current_annotations = (current.metadata.annotations or {}) if current else {}
+        desired_auth = [desired_annotations.get(k) for k in _CONTROL_PLANE_ANNOTATIONS]
+        current_auth = [current_annotations.get(k) for k in _CONTROL_PLANE_ANNOTATIONS]
         desired_backend = desired_rule["http"]["paths"][0]["backend"]["service"]["name"]
         current_backend = (
             current.spec.rules[0].http.paths[0].backend.service.name if current else None
@@ -769,7 +771,7 @@ class Reconciler:
                 app.slug,
                 desired_host,
                 desired_path,
-                bool(desired_auth),
+                any(desired_auth),
                 desired_backend,
             )
             _apply(

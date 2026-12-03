@@ -176,6 +176,11 @@ def _init_containers(
         {"name": "BUILD_COMMAND", "value": app.build_command or ""},
         {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
         {"name": "BASE_IMAGE", "value": base_image},
+        # packages.txt (issue #362): what it may list, and how apt reaches
+        # Debian; all checked by Settings (Debian names, plain URLs)
+        {"name": "SYSTEM_PACKAGES_ALLOWED", "value": " ".join(settings.system_packages_allowed)},
+        {"name": "APT_PROXY", "value": settings.apt_proxy},
+        {"name": "APT_MIRROR", "value": settings.apt_mirror},
         *workspace_env,
     ]
     return [

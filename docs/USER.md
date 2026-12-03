@@ -101,12 +101,42 @@ Notes:
 
 - Pin your versions (`streamlit==1.x`, `pandas>2` …) to avoid surprise
   upgrades on rebuilds.
-- **Linux (apt) packages are not supported.** A `packages.txt` file is
-  ignored with a warning; if your dependency needs a system library that is
-  not in the base image, ask your admin.
+- Linux (apt) packages: see [System packages](#system-packages) below.
 - `Pipfile` and conda `environment.yml` are not supported.
 - Streamlit itself is preinstalled; add it to your requirements only to pin
   a specific version.
+
+#### System packages
+
+Some Python packages need a system library or tool: `graphviz`,
+`poppler-utils` (for `pdf2image`), `tesseract-ocr`, `libgl1` (OpenCV),
+fonts for matplotlib, `ffmpeg`... List the Debian packages your app needs in
+a `packages.txt`, as on Streamlit Community Cloud, next to your main file or
+in the repository root (searched like the dependency file):
+
+```text
+# PDF to image
+poppler-utils
+graphviz
+```
+
+One package name per line; blank lines and `#` comments are fine. Your admin
+decides which packages apps may install:
+
+- if **every** package is on the platform's allowlist, the build installs
+  them (from the base image's Debian release, without recommended packages)
+  before your Python dependencies;
+- if **any** isn't, the build fails, and its log names the packages that
+  aren't allowed and lists the ones that are. Remove them, or ask your admin
+  to allow them;
+- if the platform allows no packages at all (the default), `packages.txt` is
+  ignored with a warning and the build goes on without them.
+
+Package names only: no versions (`graphviz=2.42`), architectures or
+wildcards. The packages are part of your app's image, so they show up in its
+vulnerability scan, and installing them adds a little to each build. Your
+app still runs as a non-root user on a read-only filesystem: tools that
+write next to themselves need a writable path such as `/tmp` or `$HOME`.
 
 ### App runtime facts
 

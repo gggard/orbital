@@ -112,6 +112,21 @@ spec:
               value: {{ .Values.builds.rootless | quote }}
             - name: ORBITAL_BUILD_TIMEOUT_SECONDS
               value: {{ .Values.builds.timeoutSeconds | quote }}
+            {{- $systemPackages := include "orbital.systemPackagesJson" . }}
+            {{- with .Values.builds.systemPackages }}
+            {{- if .allowed }}
+            - name: ORBITAL_SYSTEM_PACKAGES_ALLOWED
+              value: {{ $systemPackages | quote }}
+            {{- end }}
+            {{- with .aptProxy }}
+            - name: ORBITAL_APT_PROXY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .aptMirror }}
+            - name: ORBITAL_APT_MIRROR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             - name: ORBITAL_RECONCILE_INTERVAL
               value: {{ .Values.controlPlane.reconcileInterval | quote }}
             - name: ORBITAL_APP_CPU_REQUEST

@@ -10,8 +10,8 @@ pytest run each), around steps the workflow takes with helm and kubectl:
     helm upgrade to this commit's chart, while probing the apps
     phase "after"    - with this commit's CLI: apps kept running on the same
                        builds and kept serving through the upgrade, history
-                       and secrets intact, redeploy works; then delete the
-                       static site
+                       and secrets intact, the static site's views are
+                       counted, redeploy works; then delete the static site
     stage the pre-upgrade backup, restart the control plane
     phase "restored" - the static site is back and served again, the
                        Streamlit app is back on its pre-upgrade build
@@ -137,6 +137,17 @@ def test_after_state_survived_the_upgrade(orbital):
         assert [b["id"] for b in orbital("builds", "list", slug).json] == before["builds"]
         _served(before)
     assert orbital("secrets", "get", STREAMLIT).stdout == SECRETS
+
+
+@phase("after")
+def test_after_views_of_a_public_app_are_counted(orbital):
+    """This commit's e2e values turn hibernation on (the previous release's
+    left it off), so the upgraded reconciler gives the public static site
+    its activity mirror: the ingress copies each request to the control
+    plane, which counts it as a view (and as activity, for hibernation)."""
+    static = _state()[STATIC]
+    assert fetch(static["url"]).status_code == 200
+    eventually(lambda: orbital("analytics", STATIC).json["total_views"] >= 1, timeout=60)
 
 
 @phase("after")

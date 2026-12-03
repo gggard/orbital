@@ -1,0 +1,2 @@
+# allowed by the e2e platform (e2e/minikube-values.yaml)
+tree

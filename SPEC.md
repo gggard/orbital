@@ -18,7 +18,7 @@ This document specifies Orbital, a self-hosted platform for deploying, running, 
 
 ### Non-Goals (v1)
 
-- **No custom Linux (apt) packages.** Only Python packages installable with pip/uv into the shared base image are supported. Apps needing system libraries beyond those in the base image are out of scope.
+- **No arbitrary Linux (apt) packages.** Apps install Python packages with pip/uv into the shared base image, plus Debian packages from an admin-approved allowlist (FR-3.3); packages outside the allowlist, other package sources (PPAs, third-party apt repositories) and custom Dockerfiles are out of scope.
 - No in-browser code editing.
 - No conda/`environment.yml` or Pipfile support (see §4.3).
 - No multi-cluster or multi-region deployment.
@@ -89,7 +89,7 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
   3. `pyproject.toml` (PEP 621 / poetry — installed via `uv pip install .` or exported deps)
   Only the first file found is used; others are ignored (a build-log warning lists ignored files).
 - **FR-3.2** `Pipfile` and `environment.yml` (conda) are **not supported** in v1. If found and no supported file exists, the build fails with a clear message. If found alongside a supported file, a warning is logged.
-- **FR-3.3** `packages.txt` is **detected and rejected with a warning**: the build proceeds, the log states that Linux packages are not supported on this platform.
+- **FR-3.3** System packages: `packages.txt` (Debian package names, one per line; `#` comments and blank lines allowed), searched like the dependency file (FR-3.1), is honoured when **every** package it lists is on the admin's allowlist (`builds.systemPackages.allowed`, empty by default). Otherwise the build fails and the log names the packages that are not allowed (and any word that is not a Debian package name: names are checked against Debian's syntax before they reach the Dockerfile or a shell). With an empty allowlist, `packages.txt` is ignored with a warning and the build proceeds. The packages are installed with `apt-get install --no-install-recommends` from the base image's Debian release, in a build stage of their own ahead of the dependency file and the code, so the layer depends only on the set of packages (FR-2.3); apt's package lists and downloads stay in cache mounts, out of the image. Builds reach Debian's mirrors through their internet egress, or through an admin-configured apt proxy or mirror. The final image still runs as non-root with a read-only root filesystem, and the vulnerability scan covers the installed packages.
 - **FR-3.4** Installation uses `uv` (with pip-compatible resolution) into a virtualenv layered on the base image.
 - **FR-3.5** Streamlit is preinstalled in the base image at a platform-pinned version; an app's dependency file may override it with its own pinned `streamlit==x.y.z`.
 - **FR-3.6** Supported Python versions: the set of CPython minor versions currently receiving security updates (admin-configurable list; one base image per version). Default: latest supported.
@@ -216,7 +216,7 @@ The single stateful brain of the platform.
 - **Builder**: a Kubernetes `Job` per build in the `streamlit-builds` namespace running **BuildKit** (rootless) — chosen over Kaniko because BuildKit is actively maintained and has robust cache-mount support for pip/uv caches. The job:
   1. Clones the repo at the target commit (token/deploy-key from a build-scoped secret).
   2. Generates a Dockerfile from a platform template, branching on app type:
-     - `streamlit`: detects the dependency file (§4.3) — `FROM base:pyX.Y` → copy dependency file → `uv pip install` (cache mount) → copy app code → set entrypoint `streamlit run <main file>`.
+     - `streamlit`: detects the dependency file (§4.3) — `FROM base:pyX.Y` → allowed system packages from `packages.txt`, if any (`apt-get`, own stage, FR-3.3) → copy dependency file → `uv pip install` (cache mount) → copy app code → set entrypoint `streamlit run <main file>`.
      - `static`: with a `build_command` — a `node` build stage runs it, then `FROM static-base` copies the build output; with no `build_command` — `FROM static-base` copies `output_dir` directly (§4.3a).
   3. Pushes the image to the internal registry, tagged `apps/<app-id>:<commit-sha>`.
 - **Registry**: an in-cluster registry (e.g. `registry:2` or Harbor) or any registry the operator configures. Retention: keep the last N images per app (FR-1.5); a garbage-collection job prunes the rest.
@@ -256,7 +256,7 @@ Per app, in the shared `streamlit-apps` namespace (one namespace for all apps �
 
 ### 5.6 Hibernation controller & wake proxy
 
-- The **hibernation controller** (part of the control plane or a sidecar process) reads per-app last-activity timestamps. Activity is measured at the ingress/auth-proxy layer (access-log shipping or a lightweight traffic-mirroring counter) and covers websocket traffic. Apps idle past their timeout are scaled to 0 and their ingress is repointed at the wake proxy; state → `Sleeping`.
+- The **hibernation controller** (part of the control plane or a sidecar process) reads per-app last-activity timestamps. Activity is measured at the ingress/auth-proxy layer (access-log shipping or a lightweight traffic-mirroring counter) and covers websocket traffic. Measuring it never makes a public app depend on the control plane: the ingress mirrors public apps' requests to it and ignores the mirror's answer and failures, so they keep serving while the control plane is down (e.g. restarting for an upgrade). Private apps' activity is recorded by their authorization check, which needs the control plane anyway. Apps idle past their timeout are scaled to 0 and their ingress is repointed at the wake proxy; state → `Sleeping`.
 - The **wake proxy** serves the interstitial page, asks the control plane to scale the app to 1, polls readiness, then the control plane repoints the ingress back at the app service. Requests arriving during wake-up get the interstitial (auto-refresh every 2 s).
 
 ---
@@ -342,14 +342,14 @@ App code is **untrusted**. Controls, in the app runtime:
 - **Optional stronger sandboxing**: the spec recommends noting gVisor (`RuntimeClass: gvisor`) or Kata Containers as an admin opt-in for hostile-tenant scenarios; not required for v1 trusted-organization use.
 - **Secrets**: app secrets are only mounted into that app's pods; API access restricted to owners/admins; audit log on read-of-value and write.
 - **Git credentials** for private repos (an HTTPS token or an SSH deploy key; scoped to one app, to an owner group, or platform-wide by admins): encrypted at rest like app secrets and write-only through the API. A build gets its app's credential in a build-scoped Kubernetes Secret mounted only into the clone step (never BuildKit or the app's pods), deleted when the build ends; the control plane's own `git ls-remote` (access test on attach, commit lookup, polling) gets it through files read by `GIT_ASKPASS` / `GIT_SSH_COMMAND`, never in the URL or a command line. A credential is only sent to its own host (tokens over HTTPS only; SSH host keys pinned by the credential's `known_hosts`), and is redacted from build logs and app errors.
-- **Build isolation**: rootless BuildKit, no shared daemon, per-build ephemeral workspace, egress restricted (§5.2). A static app's `build_command` runs as an ordinary shell command inside this same isolated build job — the same trust boundary as `uv pip install`/dependency resolution for `streamlit` apps, not a new privilege crossing.
+- **Build isolation**: rootless BuildKit, no shared daemon, per-build ephemeral workspace, egress restricted (§5.2). A static app's `build_command` runs as an ordinary shell command inside this same isolated build job — the same trust boundary as `uv pip install`/dependency resolution for `streamlit` apps, not a new privilege crossing. So do allowed system packages (FR-3.3): their install scripts run in the same build sandbox, and the Admin vouches for each package by allowing it; app pods cannot gain privileges from what they install (no privilege escalation, non-root, read-only root filesystem).
 - **Platform**: XSRF on for apps (locked config), CSRF protection on the dashboard, webhook endpoints validated by per-app token and optional provider HMAC signature.
 
 ---
 
 ## 9. Constraints & Limitations (platform "Status" page)
 
-- Only pip/uv-installable **Python** packages; no apt/system packages (`packages.txt` ignored with a warning).
+- Only pip/uv-installable **Python** packages, plus the Debian packages the Admin allows (`packages.txt`, FR-3.3); with no allowlist (the default), `packages.txt` is ignored with a warning.
 - Exactly one dependency file per app; detection order as in §4.3. `Pipfile`/conda unsupported.
 - Supported Python versions: security-supported CPython only, as configured by the Admin.
 - One replica per app; no horizontal scaling of a single app in v1.
@@ -364,6 +364,7 @@ App code is **untrusted**. Controls, in the app runtime:
 ## 10. Out of Scope / Future Work
 
 - Conda (`environment.yml`) and `Pipfile` support.
+- Admin-maintained base image variants (e.g. `py3.12-ocr`, `py3.12-geo`) selectable per app, alongside the system-package allowlist (FR-3.3).
 - Horizontal scaling of a single app (requires websocket session affinity).
 - In-browser editing / dev containers.
 - Deep GitHub App integration (repo picker, status checks on PRs, preview deploys per PR).

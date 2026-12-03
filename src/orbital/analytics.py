@@ -3,10 +3,12 @@
 Views are recorded at the existing activity-beacon touchpoints (`/activity`
 for public apps, `/authz` for private apps - see `api/wake.py` /
 `api/authz.py`), which already fire on every real request via the ingress
-`auth-url`/beacon annotations added for hibernation (§4.8, `k8s/resources.py`).
-No new ingress wiring is needed.
+annotations added for hibernation (§4.8, `k8s/resources.py`): the activity
+mirror of public apps, the `auth-url` of private ones. No new ingress wiring
+is needed.
 """
 
+import ipaddress
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
@@ -32,6 +34,18 @@ def client_key(request: Request) -> str:
     if forwarded:
         return forwarded.split(",")[0].strip()
     return request.client.host if request.client else ""
+
+
+def mirrored_client_key(request: Request) -> str:
+    """client_key() for a request the ingress mirrored to the activity
+    beacon: its mirror sets no X-Forwarded-For (a client's own would pass
+    through), so it puts the client's address in `?ip=` instead
+    (`k8s/resources.py`). An Ingress written before the mirror still calls
+    the beacon as an auth_request, with no `ip`."""
+    try:
+        return str(ipaddress.ip_address(request.query_params.get("ip", "")))
+    except ValueError:
+        return client_key(request)
 
 
 def record_view(session: Session, app: App, *, viewer: str | None, viewer_key: str) -> None:

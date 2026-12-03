@@ -3,7 +3,9 @@ Dockerfile and the build scripts (issue #306).
 
 repo_url and branch reach `git` on the control plane (gitutil.py) and in
 build pods (fetch.sh). main_file and output_dir are spliced into
-Dockerfile.orbital lines. build_command runs in the build. Example-based
+Dockerfile.orbital lines. build_command runs in the build. The names in a
+repository's packages.txt, and the admin's allowlist and apt URLs, are
+spliced into the system-packages stage (issue #362). Example-based
 tests (test_detect.py) only cover the cases someone thought of; these
 generate hostile values (newlines, quotes, backslashes, `..`, absolute
 paths, unicode, shell metacharacters, option-like and very long strings)
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -25,6 +28,7 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from orbital import gitutil
+from orbital.config import DEBIAN_PACKAGE_RE, Settings
 from orbital.k8s.scripts import DETECT_SH, FETCH_SH
 from orbital.schemas import AppCreate, AppUpdate
 
@@ -274,6 +278,137 @@ def test_build_command_reaches_the_build_only_through_its_script_file(
         "COPY --from=build --chown=1000:1000 /src/dist /usr/share/nginx/html",
         "COPY --from=build /src/package.json /opt/app-manifest/package.json",
     ]
+
+
+# -- packages.txt: only allowed Debian names reach the Dockerfile (issue #362) -----
+
+ALLOWLIST = ["graphviz", "poppler-utils", "g++", "libc6.1", "tesseract-ocr"]
+package_word = st.one_of(
+    st.sampled_from(ALLOWLIST),
+    st.sampled_from(["ffmpeg", "Graphviz", "a", "-y", "graph*", "*", "$(id)", "g+", "lib\\n"]),
+    hostile_text,
+)
+packages_line = st.builds(
+    lambda words, comment, eol: " ".join(words) + comment + eol,
+    st.lists(package_word, max_size=3),
+    st.sampled_from(["", " # a comment", "#", "\t"]),
+    st.sampled_from(["\n", "\r\n", ""]),
+)
+
+
+def _package_words(content: str) -> list[str]:
+    """What detect.sh reads from packages.txt, modelled: per line, '#' starts
+    a comment; CR is a space; words are separated by spaces and tabs."""
+    words = []
+    for line in content.split("\n"):
+        line = line.split("#", 1)[0].replace("\r", " ")
+        words += [w for w in re.split("[ \t]+", line) if w]
+    return words
+
+
+@SLOW
+@given(lines=st.lists(packages_line, max_size=6))
+@example(lines=["graphviz\n", "$(touch pwned)\n"])
+@example(lines=["g++ libc6.1\r\n", "graphviz # dot\n", "graphviz"])
+@example(lines=["graphviz\nRUN id\n"])
+@example(lines=["* graphv?z\n"])
+def test_packages_txt_installs_exactly_its_allowed_packages_or_fails(lines, tmp_path_factory):
+    """Either every word of packages.txt is an allowed Debian package name and
+    the stage installs exactly that set (sorted, once each), or the build
+    fails naming each word that isn't, without writing a Dockerfile."""
+    content = "".join(lines)
+    assume("\x00" not in content)
+    src = _fresh(tmp_path_factory)
+    (src / "app.py").write_text("import streamlit\n")
+    (src / "packages.txt").write_bytes(content.encode())
+    result = subprocess.run(
+        ["sh", str(_script(src))],
+        env={"PATH": "/usr/bin:/bin", "SRC_DIR": str(src), "BASE_IMAGE": "base:1",
+             "MAIN_FILE": "app.py", "SYSTEM_PACKAGES_ALLOWED": " ".join(ALLOWLIST)},
+        capture_output=True,
+    )  # fmt: skip
+    # split("\n"): splitlines() also splits on characters such as \x1e
+    out = result.stdout.decode(errors="surrogateescape").split("\n")
+    words = _package_words(content)
+    invalid = [w for w in words if not DEBIAN_PACKAGE_RE.fullmatch(w)]
+    denied = [w for w in words if DEBIAN_PACKAGE_RE.fullmatch(w) and w not in ALLOWLIST]
+    if invalid or denied:
+        assert result.returncode == 1, out
+        assert not (src / "Dockerfile.orbital").exists()
+        prefix = "[detect] ERROR: ./packages.txt: "
+        assert (prefix + "not Debian package names: " + " ".join(invalid) in out) == bool(invalid)
+        assert (prefix + "not allowed on this platform: " + " ".join(denied) in out) == bool(
+            denied
+        )
+        return
+    assert result.returncode == 0, out
+    dockerfile = (src / "Dockerfile.orbital").read_text().splitlines()
+    if not words:
+        assert dockerfile[0] == "FROM base:1"
+        return
+    assert dockerfile[:6] == [
+        "FROM base:1 AS system-packages",
+        "RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \\",
+        "    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \\",
+        "    apt-get update && \\",
+        "    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
+        + " ".join(sorted(set(words))),
+        "FROM system-packages",
+    ]
+    assert [w.split(" ")[0] for w in dockerfile[6:]] == [
+        "WORKDIR", "COPY", "USER", "ENV", "EXPOSE", "CMD"
+    ]  # fmt: skip
+
+
+def _script(src: Path) -> Path:
+    script = src.parent / "detect.sh"
+    script.write_text(DETECT_SH)
+    return script
+
+
+LOWER_DIGITS = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+@SLOW
+@given(name=st.one_of(hostile_text, st.text(alphabet="abz09+-._A", max_size=6)))
+@example(name="g++")
+@example(name="7z")
+@example(name="a")
+@example(name="-y")
+@example(name="graphviz\n")
+def test_an_allowlist_entry_is_accepted_exactly_when_it_is_a_debian_package_name(name):
+    """The oracle is Debian Policy §5.6.1, written out: lower-case letters,
+    digits, '+', '-' and '.', at least two characters, starting with a letter
+    or a digit."""
+    accepted = _accepted(lambda: Settings(system_packages_allowed=[name])) is not None
+    policy = (
+        len(name) >= 2 and name[0] in LOWER_DIGITS and all(c in LOWER_DIGITS + "+-." for c in name)
+    )
+    assert accepted == policy, name
+
+
+@SLOW
+@given(url=st.builds(
+    lambda scheme, rest: scheme + rest,
+    st.sampled_from(["http://", "https://", "ftp://", "", "http://user:pw@"]),
+    hostile_text,
+))  # fmt: skip
+@example(url="http://proxy:3128/$(id)")
+@example(url="http://proxy:3128\nRUN id")
+@example(url="https://mirror/#g; id; #")
+def test_an_accepted_apt_url_is_a_plain_url_safe_in_a_dockerfile_and_a_shell(url):
+    """apt_proxy and apt_mirror are written into the generated Dockerfile
+    (and a sed expression delimited by '#'), and show in build logs."""
+    for field in ("apt_proxy", "apt_mirror"):
+        settings = _accepted(lambda: Settings(**{field: url}))  # noqa: B023
+        if settings is None or not url:
+            continue
+        assert url.startswith(("http://", "https://"))
+        rest = url.split("://", 1)[1]
+        assert rest and not rest.startswith(("/", ":"))
+        assert url.isascii() and url.isprintable()
+        assert not set(url) & set(" \"'`\\$;&|<>(){}[]*?!#@=,^")  # no credentials either
+        assert getattr(settings, field) == url.rstrip("/")
 
 
 # -- fixed examples, found by mutation testing: random inputs rarely hit them ------
