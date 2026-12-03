@@ -76,6 +76,14 @@ test("documentation screenshots", async ({ page, playwright }) => {
     tags: ["ml"],
   });
   await createAppViaApi(request, {
+    slug: "support-assistant",
+    repo_url: "https://github.com/acme/support-assistant",
+    app_type: "python",
+    start_command:
+      "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py",
+    tags: ["ml", "support"],
+  });
+  await createAppViaApi(request, {
     slug: "pipeline-health",
     repo_url: "https://github.com/acme/pipeline-health",
     tags: ["ops"],
@@ -121,6 +129,17 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await dialog.getByLabel("Output directory").fill("dist");
   await dialog.getByLabel("Output directory").blur();
   await shot(page, "static-app-create-dialog");
+  // a Python web app (issue #361): a framework template fills in the command
+  await dialog.getByRole("combobox", { name: "App type" }).click();
+  await page.getByRole("option", { name: "Python web app" }).click();
+  await dialog.getByLabel("Slug").fill("pricing-api");
+  await dialog
+    .getByLabel("Git repository URL")
+    .fill("https://github.com/acme/pricing-api");
+  await dialog.getByRole("combobox", { name: "Framework" }).click();
+  await page.getByRole("option", { name: "FastAPI" }).click();
+  await dialog.getByRole("combobox", { name: "Framework" }).blur();
+  await shot(page, "python-app-create-dialog");
   await page.keyboard.press("Escape");
 
   await openApp(page, sales.id);

@@ -61,7 +61,15 @@ together with the code:
 
 And by habit:
 
+- **App types** (`streamlit`, `python`, `static`): the fields that apply to
+  some types only are listed once, in `schemas.TYPE_FIELDS` (the API) and
+  `TYPE_KEYS` in `cli/src/orbital_cli/manifest.py` (`orbital.toml`); a new
+  type-specific field goes in both. A python app's `start_command` becomes
+  the image's CMD as a JSON array (`schemas.start_command_cmd`), never a
+  shell string.
 - **Schema changes need a migration** in `src/orbital/db.py`.
+  A new enum value too: PostgreSQL stores enums as types
+  (`_migrate_enum_values`).
   `tests/test_db_upgrade.py` restores a real backup of every past release on
   SQLite and PostgreSQL and compares the schema with a fresh install, so a
   forgotten migration fails there.

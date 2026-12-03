@@ -84,6 +84,7 @@ def migrate(engine, *, key: str | None) -> None:
     from . import models
 
     _migrate_apps_table(engine, models)
+    _migrate_enum_values(engine, models)
     if key:
         encrypt_legacy_secrets(engine, key)
 
@@ -148,6 +149,8 @@ _APPS_NEW_COLUMNS = [
     # git_credentials exists by then: create_all runs before migrate()
     ("git_credential_id", "VARCHAR(12) REFERENCES git_credentials (id)", None),
     ("storage_size", "VARCHAR(20)", None),
+    ("start_command", "VARCHAR(500)", None),
+    ("health_path", "VARCHAR(200)", None),
 ]
 # Columns that used to be NOT NULL (streamlit-only fields, now optional so
 # static apps can leave them unset).
@@ -186,6 +189,37 @@ def _migrate_apps_table(engine, models) -> None:
             conn.execute(text(f"ALTER TABLE apps ADD COLUMN {name} {ddl}"))
         for name in still_not_null:
             conn.execute(text(f"ALTER TABLE apps ALTER COLUMN {name} DROP NOT NULL"))
+
+
+def _migrate_enum_values(engine, models) -> None:
+    """Add the values new to an enum to its PostgreSQL type (create_all only
+    creates missing types): AppType.python (issue #361). SQLite stores enums
+    as plain strings, with no list of values to update. ADD VALUE runs
+    outside a transaction: a value added in one can't be used before it
+    commits."""
+    if engine.dialect.name != "postgresql":
+        return
+    for column in (models.App.__table__.c.app_type,):
+        enum_type = column.type
+        with engine.connect() as conn:
+            existing = set(
+                conn.execute(
+                    text(
+                        "SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid "
+                        "WHERE t.typname = :name"
+                    ),
+                    {"name": enum_type.name},
+                ).scalars()
+            )
+        if not existing:
+            continue  # not a native enum here (a column added as VARCHAR)
+        missing = [value for value in enum_type.enums if value not in existing]
+        if not missing:
+            continue
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            for value in missing:
+                # names from the model, never from user input
+                conn.execute(text(f"ALTER TYPE {enum_type.name} ADD VALUE IF NOT EXISTS '{value}'"))
 
 
 def _sqlite_rebuild_apps_table(engine, models) -> None:

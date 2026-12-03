@@ -42,6 +42,12 @@ def _app(app_type: AppType, *, secrets: bool, storage: bool = False) -> App:
     }
     if app_type == AppType.streamlit:
         fields |= {"main_file": "app.py", "python_version": "3.12"}
+    elif app_type == AppType.python:
+        fields |= {
+            "python_version": "3.12",
+            "start_command": "uvicorn main:app --host 0.0.0.0 --port $PORT",
+            "health_path": "/healthz",
+        }
     else:
         fields |= {"build_command": "npm run build", "output_dir": "dist"}
     return App(**fields)

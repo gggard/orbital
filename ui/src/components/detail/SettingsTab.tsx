@@ -29,6 +29,8 @@ import {
   storageSizeError,
   volumeDeletionWarning,
 } from "@/lib/storage";
+import { healthPathError, startCommandError } from "@/lib/pythonApps";
+import { mono } from "@/theme";
 import type { AppOut } from "@/lib/types";
 
 const PYTHON_VERSIONS = ["3.12"];
@@ -36,11 +38,30 @@ const PYTHON_VERSIONS = ["3.12"];
 // trims to at most 1 decimal, e.g. 10 -> "10", 0.5 -> "0.5"
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
-export function computeDirty(
-  app: AppOut,
-  isStatic: boolean,
-  fields: { branch: string; mainFile: string; python: string; buildCommand: string; outputDir: string },
-): boolean {
+export interface SourceFieldValues {
+  branch: string;
+  mainFile: string;
+  python: string;
+  buildCommand: string;
+  outputDir: string;
+  // python apps (issue #361)
+  startCommand?: string;
+  healthPath?: string;
+}
+
+/** A python app's changes that need a rebuild (the health path only restarts it). */
+export function computeRebuild(app: AppOut, fields: SourceFieldValues): boolean {
+  return (
+    fields.branch !== app.branch ||
+    fields.python !== (app.python_version ?? "") ||
+    (fields.startCommand ?? "").trim() !== (app.start_command ?? "")
+  );
+}
+
+export function computeDirty(app: AppOut, isStatic: boolean, fields: SourceFieldValues): boolean {
+  if (app.app_type === "python") {
+    return computeRebuild(app, fields) || (fields.healthPath ?? "") !== (app.health_path ?? "");
+  }
   if (isStatic) {
     return (
       fields.branch !== app.branch ||
@@ -259,6 +280,46 @@ export function PersistentStorage({
   );
 }
 
+function PythonFields({
+  startCommand,
+  setStartCommand,
+  healthPath,
+  setHealthPath,
+}: Readonly<{
+  startCommand: string;
+  setStartCommand: (v: string) => void;
+  healthPath: string;
+  setHealthPath: (v: string) => void;
+}>) {
+  const commandError = startCommandError(startCommand);
+  const healthError = healthPathError(healthPath);
+  return (
+    <>
+      <TextField
+        label="Start command"
+        size="small"
+        fullWidth
+        value={startCommand}
+        onChange={(e) => setStartCommand(e.target.value)}
+        error={!!commandError}
+        helperText={
+          commandError || "run from the repository root, without a shell; serve HTTP on $PORT"
+        }
+        slotProps={{ input: { sx: { fontFamily: mono, fontSize: "0.85rem" } } }}
+      />
+      <TextField
+        label="Health check path"
+        size="small"
+        fullWidth
+        value={healthPath}
+        onChange={(e) => setHealthPath(e.target.value)}
+        error={!!healthError}
+        helperText={healthError || "changing it restarts the app, without a rebuild"}
+      />
+    </>
+  );
+}
+
 function SourceFields({
   app,
   isStatic,
@@ -315,13 +376,15 @@ function SourceFields({
         </>
       ) : (
         <>
-          <TextField
-            label="Main file"
-            size="small"
-            fullWidth
-            value={mainFile}
-            onChange={(e) => setMainFile(e.target.value)}
-          />
+          {app.app_type === "streamlit" && (
+            <TextField
+              label="Main file"
+              size="small"
+              fullWidth
+              value={mainFile}
+              onChange={(e) => setMainFile(e.target.value)}
+            />
+          )}
           <TextField
             label="Python"
             size="small"
@@ -357,6 +420,9 @@ export default function SettingsTab({
   const [python, setPython] = useState(app.python_version ?? PYTHON_VERSIONS[0]);
   const [buildCommand, setBuildCommand] = useState(app.build_command ?? "");
   const [outputDir, setOutputDir] = useState(app.output_dir);
+  const isPython = app.app_type === "python";
+  const [startCommand, setStartCommand] = useState(app.start_command ?? "");
+  const [healthPath, setHealthPath] = useState(app.health_path ?? "/");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -385,7 +451,19 @@ export default function SettingsTab({
   const [accessError, setAccessError] = useState("");
   const accessDirty = computeAccessDirty(app, access);
 
-  const dirty = computeDirty(app, isStatic, { branch, mainFile, python, buildCommand, outputDir });
+  const sourceFields = {
+    branch,
+    mainFile,
+    python,
+    buildCommand,
+    outputDir,
+    startCommand,
+    healthPath,
+  };
+  const dirty = computeDirty(app, isStatic, sourceFields);
+  const rebuild = !isPython || computeRebuild(app, sourceFields);
+  const pythonInvalid =
+    isPython && (!!startCommandError(startCommand) || !!healthPathError(healthPath));
   const hibernateDirty = computeHibernateDirty(app, hibernateEnabled, hibernateHours);
   const pollDirty = computePollDirty(app, pollEnabled, pollMinutes);
 
@@ -406,13 +484,18 @@ export default function SettingsTab({
     setBusy(true);
     setError("");
     try {
-      await patchApp(
-        app.id,
-        isStatic
-          ? { branch, build_command: buildCommand || undefined, output_dir: outputDir }
-          : { branch, main_file: mainFile, python_version: python },
-      );
-      onSaved("settings saved — rebuild scheduled");
+      let body;
+      if (isStatic) body = { branch, build_command: buildCommand || undefined, output_dir: outputDir };
+      else if (isPython)
+        body = {
+          branch,
+          python_version: python,
+          start_command: startCommand.trim(),
+          health_path: healthPath,
+        };
+      else body = { branch, main_file: mainFile, python_version: python };
+      await patchApp(app.id, body);
+      onSaved(rebuild ? "settings saved — rebuild scheduled" : "settings saved — restart scheduled");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -542,13 +625,27 @@ export default function SettingsTab({
                 setOutputDir={setOutputDir}
               />
             </Stack>
+            {isPython && (
+              <PythonFields
+                startCommand={startCommand}
+                setStartCommand={setStartCommand}
+                healthPath={healthPath}
+                setHealthPath={setHealthPath}
+              />
+            )}
             <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-              <Button variant="contained" startIcon={<SaveIcon />} disabled={!dirty} loading={busy} onClick={save}>
+              <Button
+                variant="contained"
+                startIcon={<SaveIcon />}
+                disabled={!dirty || pythonInvalid}
+                loading={busy}
+                onClick={save}
+              >
                 Save
               </Button>
               {dirty && (
                 <Typography variant="caption" color="text.secondary">
-                  saving triggers a rebuild + redeploy
+                  {rebuild ? "saving triggers a rebuild + redeploy" : "saving restarts the app"}
                 </Typography>
               )}
             </Stack>

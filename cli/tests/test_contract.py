@@ -346,3 +346,24 @@ def test_storage(cli, server, monkeypatch):
     r = cli("apps", "update", "demo", "--storage-size", "1Gi")
     assert r.exit_code == 6
     assert "can only grow" in r.stderr
+
+
+def test_python_app(cli, server):
+    """A Python web app (issue #361): created with its command, which the
+    server checks; a new command rebuilds it."""
+    r = cli("apps", "create", "api", "--repo", REPO, "--type", "python")
+    assert r.exit_code == 6
+    assert "start_command is required for python apps" in r.stderr
+    r = cli("apps", "create", "api", "--repo", REPO, "--type", "python",
+            "--start-command", "python 'app.py")  # fmt: skip
+    assert r.exit_code == 6
+    assert "can't be split into words" in r.stderr
+    r = cli("apps", "create", "api", "--repo", REPO, "--type", "python",
+            "--start-command", "uvicorn main:app --host 0.0.0.0 --port $PORT")  # fmt: skip
+    assert r.exit_code == 0, r.output
+    app = json.loads(r.stdout)
+    assert (app["app_type"], app["health_path"]) == ("python", "/")
+    r = cli("apps", "update", "api", "--start-command", "gradio app.py")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["start_command"] == "gradio app.py"
+    assert "rebuild scheduled" in r.stderr

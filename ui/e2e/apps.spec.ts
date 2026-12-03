@@ -59,6 +59,45 @@ test.describe("New app dialog", () => {
     );
     await expect(card(page, "Source").getByLabel("Output directory")).toHaveValue("dist");
   });
+
+  test("deploys a Python web app from a framework template", async ({ page }) => {
+    const slug = uniqueSlug("pyweb");
+    await page.goto("/");
+    await page.getByRole("button", { name: "New app", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
+    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/api");
+    await dialog.getByRole("combobox", { name: "App type" }).click();
+    await page.getByRole("option", { name: "Python web app" }).click();
+    await expect(dialog.getByLabel("Main file")).toBeHidden();
+    await dialog.getByRole("combobox", { name: "Framework" }).click();
+    await page.getByRole("option", { name: "FastAPI" }).click();
+    await expect(dialog.getByLabel("Start command")).toHaveValue(
+      "uvicorn main:app --host 0.0.0.0 --port $PORT",
+    );
+    await expect(dialog.getByLabel("Health check path")).toHaveValue("/docs");
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: slug })).toBeVisible();
+    await expectRunning(page);
+    await expect(page.getByText("uvicorn main:app --host 0.0.0.0 --port $PORT")).toBeVisible();
+    // secrets apply: they reach the app as a TOML file
+    await openTab(page, "Secrets");
+    await expect(page.getByText("ORBITAL_SECRETS_FILE")).toBeVisible();
+
+    // a new health path restarts the app; it survives a reload
+    await openTab(page, "Settings");
+    const source = card(page, "Source");
+    await source.getByLabel("Health check path").fill("/healthz");
+    await expect(source.getByText("saving restarts the app")).toBeVisible();
+    await source.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("settings saved — restart scheduled")).toBeVisible();
+    await page.reload();
+    await openTab(page, "Settings");
+    await expect(card(page, "Source").getByLabel("Health check path")).toHaveValue("/healthz");
+  });
 });
 
 test.describe("private repositories", () => {

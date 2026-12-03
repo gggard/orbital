@@ -137,6 +137,39 @@ def test_create_with_storage(cli, api):
     assert "storage" in table.stdout and "1Gi" in table.stdout
 
 
+def test_create_a_python_app(cli, api):
+    command = "uvicorn main:app --host 0.0.0.0 --port $PORT"
+    created = make_app(state="created", app_type="python", main_file=None,
+                       start_command=command, health_path="/healthz")  # fmt: skip
+    api.on("POST", APPS, (201, created))
+    args = ("apps", "create", "demo", "--repo", "r", "--type", "python",
+            "--start-command", command, "--health-path", "/healthz")  # fmt: skip
+    result = cli(*args)
+    assert result.exit_code == 0, result.output
+    body = api.body("POST", APPS)
+    assert (body["app_type"], body["start_command"], body["health_path"]) == (
+        "python", command, "/healthz")  # fmt: skip
+    table = cli("-o", "table", *args)
+    assert "start command" in table.stdout and "--port $PORT" in table.stdout
+
+
+def test_update_start_command_rebuilds(cli, one_app):
+    one_app.on("PATCH", APP, make_app(app_type="python", start_command="gradio app.py",
+                                      pending_action="deploy"))  # fmt: skip
+    result = cli("apps", "update", "demo", "--start-command", "gradio app.py")
+    assert result.exit_code == 0, result.output
+    assert one_app.body("PATCH", APP) == {"start_command": "gradio app.py"}
+    assert "rebuild scheduled" in result.stderr
+
+
+def test_update_health_path_restarts(cli, one_app):
+    one_app.on("PATCH", APP, make_app(app_type="python", health_path="/ok",
+                                      restart_pending=True))  # fmt: skip
+    result = cli("apps", "update", "demo", "--health-path", "/ok")
+    assert result.exit_code == 0, result.output
+    assert "restart scheduled" in result.stderr
+
+
 def test_create_with_secrets_and_wait(cli, api, tmp_path):
     secrets = tmp_path / "s.toml"
     secrets.write_text('API_KEY = "x"\n')

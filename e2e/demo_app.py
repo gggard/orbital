@@ -50,6 +50,7 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
             return ""
         repo, branch, commit = target.repo_url, target.branch, build.commit_sha or ""
         app_id, static = target.id, target.app_type.value == "static"
+        start_command = target.start_command if target.app_type.value == "python" else None
     image = f"registry.example.com/apps/{app_id}:{build_id}"
     if static:
         detect = "[detect] npm build: npm run build (output: dist)"
@@ -62,6 +63,20 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
             "#7 2.871 ✓ 38 modules transformed.",
             "#7 3.006 dist/index.html  1.21 kB │ gzip: 0.58 kB",
             "#8 [stage-1 2/3] COPY --from=build --chown=1000:1000 /src/dist /usr/share/nginx/html",
+        ]
+    elif start_command is not None:
+        import json
+        import shlex
+
+        argv = [w.replace("$PORT", "8501") for w in shlex.split(start_command)]
+        detect = f"[detect] using ./requirements.txt\n[detect] start command: {json.dumps(argv)}"
+        steps = [
+            "#6 [3/5] COPY ./requirements.txt /tmp/deps/requirements.txt",
+            "#7 [4/5] RUN uv pip install --system -r /tmp/deps/requirements.txt",
+            "#7 0.231 Resolved 64 packages in 203ms",
+            "#7 6.418 Installed 41 packages in 402ms",
+            "#7 6.418  + gradio==5.49.1",
+            "#8 [5/5] COPY --chown=1000:1000 . /app",
         ]
     else:
         detect = "[detect] using ./requirements.txt"

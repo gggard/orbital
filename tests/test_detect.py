@@ -513,3 +513,82 @@ def test_static_sites_ignore_packages_txt(static_repo: Path):
     r = run_detect_static(static_repo)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "apt-get" not in dockerfile(static_repo)
+
+
+# -- python web apps (issue #361) -------------------------------------------------
+
+FASTAPI_CMD = '["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8501"]'
+
+
+def run_detect_python(src: Path, command_json: str = FASTAPI_CMD, **env: str):
+    return run_detect(src, main_file="", APP_TYPE="python", START_COMMAND_JSON=command_json, **env)
+
+
+@pytest.fixture
+def web_repo(tmp_path: Path) -> Path:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n")
+    return src
+
+
+def test_python_app_runs_its_command(web_repo: Path):
+    (web_repo / "requirements.txt").write_text("fastapi\nuvicorn\n")
+    r = run_detect_python(web_repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert dockerfile(web_repo).split("\n") == [
+        f"FROM {BASE}",
+        "WORKDIR /app",
+        "COPY ./requirements.txt /tmp/deps/requirements.txt",
+        "RUN uv pip install --system -r /tmp/deps/requirements.txt",
+        "COPY --chown=1000:1000 . /app",
+        "USER 1000",
+        "ENV HOME=/home/appuser",
+        "EXPOSE 8501",
+        f"CMD {FASTAPI_CMD}",
+        "",
+    ]
+    assert f"[detect] start command: {FASTAPI_CMD}" in r.stdout
+    assert "streamlit run" not in dockerfile(web_repo)
+
+
+def test_python_app_dependencies_come_from_the_repository_root(web_repo: Path):
+    # no main file: a dependency file in a subdirectory isn't the app's
+    (web_repo / "sub").mkdir()
+    (web_repo / "sub" / "requirements.txt").write_text("flask\n")
+    (web_repo / "uv.lock").write_text("")
+    (web_repo / "pyproject.toml").write_text("[project]\nname='x'\nversion='0'\n")
+    r = run_detect_python(web_repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "using ./uv.lock" in r.stdout
+    assert "sub/requirements.txt" not in dockerfile(web_repo)
+
+
+def test_python_app_without_a_dependency_file_warns(web_repo: Path):
+    r = run_detect_python(web_repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "no dependency file found" in r.stdout
+
+
+def test_python_app_system_packages(web_repo: Path):
+    (web_repo / "requirements.txt").write_text("gradio\n")
+    (web_repo / "packages.txt").write_text("ffmpeg\n")
+    r = run_detect_python(web_repo, SYSTEM_PACKAGES_ALLOWED="ffmpeg graphviz")
+    assert r.returncode == 0, r.stdout + r.stderr
+    df = dockerfile(web_repo)
+    assert "install -y --no-install-recommends ffmpeg" in df
+    assert df.split("\n")[-2] == f"CMD {FASTAPI_CMD}"
+
+
+@pytest.mark.parametrize("command_json", ["", "uvicorn main:app", "[unterminated"])
+def test_python_app_without_a_start_command_fails(web_repo: Path, command_json: str):
+    r = run_detect_python(web_repo, command_json=command_json)
+    assert r.returncode == 1
+    assert "python app without a start command" in r.stdout
+    assert not (web_repo / "Dockerfile.orbital").exists()
+
+
+def test_python_app_needs_no_main_file(web_repo: Path):
+    # MAIN_FILE is empty for python apps: the Streamlit check must not run
+    r = run_detect_python(web_repo)
+    assert "main file" not in r.stdout

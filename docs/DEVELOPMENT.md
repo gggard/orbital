@@ -324,8 +324,9 @@ cluster is needed. Playwright starts both servers itself
 (`ui/playwright.config.ts`): the control plane on port 8765 and the console's
 standalone server, as in its image, on port 3100.
 
-They cover deploying a Streamlit app and a static site from the New app
-dialog until the state chip reads running; app settings and secrets
+They cover deploying a Streamlit app, a Python web app (from a framework
+template) and a static site from the New app dialog until the state chip
+reads running; app settings and secrets
 persisting across a reload; creating, copying and revoking a token; and
 timestamps rendered in the viewer's timezone (a browser at UTC+5:30, the
 regression test for the UTC-offset bug fixed in #300).

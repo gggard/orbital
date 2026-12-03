@@ -91,7 +91,17 @@ MUI `Dialog` from the overview:
   key + known hosts; "Share with my groups" switch when the user has
   groups). A new one is created first and deleted again if the app can't
   be created (its access test failed, say).
-- Client-side validation: slug pattern `[a-z0-9-]`, required fields.
+- **App type** (`Select`): Streamlit, Python web app, Static site. A
+  Python web app (SPEC §4.3b) shows a **Framework** `Select` whose templates
+  (Gradio, Dash, Panel, Shiny for Python, FastAPI, Flask, or a custom
+  command; `lib/pythonApps.ts`) fill in the **start command** (monospace)
+  and **health check path**, with a one-line hint of what the app's code
+  must do; picking a template replaces the command, editing the command to
+  something else shows "Other". Static sites show the build command and
+  output directory instead of the main file.
+- Client-side validation: slug pattern `[a-z0-9-]`, required fields; a
+  python app's start command (non-empty, one line, not an option, ≤500
+  characters) and health path (a URL path), as the API checks them.
 - Submit → `POST /api/v1/apps` → close + navigate to the new app's detail.
 - API errors shown inline (409 slug taken, 422 validation).
 

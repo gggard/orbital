@@ -23,6 +23,7 @@ from ..models import (
     ScanStatus,
 )
 from ..schemas import (
+    TYPE_FIELDS,
     AnalyticsOut,
     AppCreate,
     AppOut,
@@ -113,6 +114,8 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         python_version=app.python_version,
         build_command=app.build_command,
         output_dir=app.output_dir,
+        start_command=app.start_command,
+        health_path=app.health_path,
         public=app.public,
         allowed_groups=app.allowed_groups or [],
         owner_groups=app.owner_groups or [],
@@ -193,7 +196,7 @@ def create_app(
     if db.scalar(select(App).where(App.slug == payload.slug)):
         raise HTTPException(409, f"slug {payload.slug!r} already in use")
     python_version = None
-    if payload.app_type == AppType.streamlit:
+    if payload.app_type != AppType.static:
         python_version = payload.python_version or settings.default_python_version
         if python_version not in settings.python_versions:
             raise HTTPException(
@@ -222,6 +225,8 @@ def create_app(
         python_version=python_version,
         build_command=payload.build_command,
         output_dir=payload.output_dir,
+        start_command=payload.start_command,
+        health_path=payload.health_path,
         public=payload.public,
         allowed_groups=payload.allowed_groups,
         owner_groups=owner_groups,
@@ -289,18 +294,12 @@ def get_app(
 
 def _apply_rebuild_fields(app: App, payload: AppUpdate, settings: Settings) -> bool:
     """Update the fields that require a rebuild when changed; returns whether one is needed."""
-    if app.app_type == AppType.streamlit:
-        type_fields = ("main_file", "python_version")
-        other_type_fields = ("build_command", "output_dir")
-    else:
-        type_fields = ("build_command", "output_dir")
-        other_type_fields = ("main_file", "python_version")
-    for field in other_type_fields:
-        if getattr(payload, field) is not None:
+    for field, types in TYPE_FIELDS.items():
+        if app.app_type not in types and getattr(payload, field) is not None:
             raise HTTPException(422, f"{field} does not apply to {app.app_type.value} apps")
 
     needs_rebuild = False
-    for field in ("branch", *type_fields):
+    for field in ("branch", *_REBUILD_FIELDS):
         value = getattr(payload, field)
         if value is not None and value != getattr(app, field):
             if field == "python_version" and value not in settings.python_versions:
@@ -308,6 +307,22 @@ def _apply_rebuild_fields(app: App, payload: AppUpdate, settings: Settings) -> b
             setattr(app, field, value)
             needs_rebuild = True
     return needs_rebuild
+
+
+# type-specific fields that go into the image (storage_size and health_path
+# restart the app instead)
+_REBUILD_FIELDS = ("main_file", "python_version", "build_command", "output_dir", "start_command")
+
+
+def _apply_health_path(db: Session, app: App, payload: AppUpdate, user: User) -> None:
+    """A python app's probes (issue #361): the Deployment changes, not the
+    image, so the app restarts with the current image (secrets_dirty), like
+    new secrets."""
+    if payload.health_path is None or payload.health_path == app.health_path:
+        return
+    app.health_path = payload.health_path
+    app.secrets_dirty = True
+    activity.record(db, app.slug, f"health path: {payload.health_path}", "info", user.email)
 
 
 def _apply_owner_groups(app: App, owner_groups: list[str], user: User) -> None:
@@ -393,7 +408,7 @@ def _apply_storage(db: Session, app: App, payload: AppUpdate, user: User, settin
     size = payload.storage_size
     if size is None:
         return
-    if app.app_type != AppType.streamlit:
+    if app.app_type == AppType.static:
         raise HTTPException(422, f"storage_size does not apply to {app.app_type.value} apps")
     current = app.storage_size
     if current is not None and metrics.parse_quantity(size) == metrics.parse_quantity(current):
@@ -421,6 +436,7 @@ def update_app(
     _apply_lifecycle_settings(app, payload, settings)
     _apply_git_credential(db, app, payload, user, settings)
     _apply_storage(db, app, payload, user, settings)
+    _apply_health_path(db, app, payload, user)
     if needs_rebuild and app.state != AppState.building:
         app.pending_action = PendingAction.deploy
     return to_app_out(app, settings)

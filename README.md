@@ -8,7 +8,8 @@
 [![Vulnerabilities](https://sonarcloud.io/api/project_badges/measure?project=gggard_orbital&metric=vulnerabilities)](https://sonarcloud.io/summary/new_code?id=gggard_orbital)
 
 Self-hosted platform for deploying, running, and managing [Streamlit](https://streamlit.io)
-apps — and plain static sites — on Kubernetes. Point it at a git repository
+apps — other Python web apps (Gradio, Dash, Panel, Shiny, FastAPI, Flask…)
+and plain static sites too — on Kubernetes. Point it at a git repository
 and the app is live on its own subdomain minutes later, with secrets
 management, logs, automatic redeploys on push, and hibernation of idle apps.
 
@@ -25,8 +26,13 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
   `pyproject.toml`), builds an immutable container image, and deploys it
   behind `https://<slug>.<apps-domain>`. Build/deploy status and logs stream
   live to the dashboard.
+- **Any Python web app** — Gradio, Dash, Panel, Shiny for Python, NiceGUI,
+  or a FastAPI or Flask service next to your dashboards: give the command
+  that starts it (the console has one ready for the common frameworks) and
+  it gets the same build, hardened runtime, sign-in, hibernation and
+  storage as a Streamlit app. It listens on `$PORT`; no Dockerfile needed.
 - **Static sites too** — deploy a plain static site (or an npm-built SPA)
-  the same way, as a second app type alongside Streamlit. No build step
+  the same way, as a third app type. No build step
   needed by default; set a build command (e.g. `npm run build`) and output
   directory for anything that needs one.
 - **Private repositories** — an HTTPS token or SSH deploy key per app, or
@@ -36,7 +42,8 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
   generic) triggers a rebuild on push; unchanged dependencies reuse the
   cached layer for fast rebuilds.
 - **Secrets management** — TOML secrets edited in the dashboard, mounted at
-  `.streamlit/secrets.toml` so `st.secrets` works exactly as it does locally.
+  `.streamlit/secrets.toml` so `st.secrets` works exactly as it does locally
+  (Python web apps: in the file `$ORBITAL_SECRETS_FILE` names).
   Updates restart the app without a rebuild.
 - **Sharing & access control** — apps are public or private. Private apps sit
   behind OIDC login (any provider with a groups claim) with per-app viewer

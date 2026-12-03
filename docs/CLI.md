@@ -101,6 +101,12 @@ orbital apps create my-app \
   --repo https://github.com/streamlit/streamlit-example \
   --branch master --main-file streamlit_app.py --wait
 
+# or a Python web app (Gradio, Dash, FastAPI...): your own start command
+orbital apps create my-api --type python \
+  --repo https://github.com/acme/my-api \
+  --start-command 'uvicorn main:app --host 0.0.0.0 --port $PORT' \
+  --health-path /docs --wait
+
 # see it
 orbital apps list
 orbital status my-app
@@ -297,12 +303,17 @@ updates only the settings that changed, then redeploys.
 slug = "sales-dashboard"
 repo_url = "https://github.com/acme/sales-dashboard"
 branch = "main"
-app_type = "streamlit"          # or "static"
+app_type = "streamlit"          # or "python", "static"
 
 # streamlit only
 main_file = "app.py"
+# streamlit and python
 python_version = "3.13"
 # storage_size = "1Gi"          # a persistent volume, where the platform offers one
+
+# python only (required): run from the repository root, without a shell
+# start_command = "gunicorn app:server --bind 0.0.0.0:$PORT"
+# health_path = "/"             # what the probes request
 
 # static only
 # build_command = "npm run build"
@@ -328,7 +339,8 @@ which names a [credential](#private-repositories) rather than giving its
 id; see [API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
 `app_type` cannot change after creation. `apply` stops with an error if
 they differ from the live app. `storage_size` can only grow; removing it
-from the manifest leaves the volume as it is.
+from the manifest leaves the volume as it is. A new `start_command`
+rebuilds the app; a new `health_path` only restarts it.
 
 ```bash
 orbital apply -f orbital.toml --dry-run          # show the plan, change nothing
@@ -376,13 +388,16 @@ Global options, accepted by every command:
 | `orbital apps list [--tag T] [--state S]` | List apps you can see |
 | `orbital apps get APP` | Show one app (alias: `orbital status APP`) |
 | `orbital apps create SLUG --repo URL [options] [--wait] [--follow]` | Create an app and start its first build |
-| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir) trigger one, and `--wait` waits for it. Adding or growing storage restarts the app, and `--wait` waits for that |
+| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
 | `orbital apps delete APP [--yes] [--wait]` | Delete the app and all its resources, including its persistent volume and the data on it (the confirmation says so) |
 | `orbital apps open APP` | Open the app's URL in a browser (prints it when non-interactive) |
 
 `create`/`update` options mirror the API fields: `--branch`,
-`--type streamlit|static`, `--main-file`, `--python-version`,
-`--build-command`, `--output-dir`, `--public/--private`,
+`--type streamlit|python|static`, `--main-file`, `--python-version`,
+`--build-command`, `--output-dir`, `--start-command CMD` (python apps,
+required: run from the repository root without a shell, listening on
+`$PORT`; quote it so your shell leaves `$PORT` alone), `--health-path PATH`
+(python apps, default `/`), `--public/--private`,
 `--allowed-group G` (repeatable), `--owner-group G` (repeatable),
 `--tag T` (repeatable), `--hibernate/--no-hibernate`,
 `--hibernate-after-seconds N`, `--poll/--no-poll`,

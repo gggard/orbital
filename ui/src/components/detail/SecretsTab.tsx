@@ -10,12 +10,15 @@ import Typography from "@mui/material/Typography";
 import { useState } from "react";
 import { putSecrets, useSecrets } from "@/lib/api";
 import { mono } from "@/theme";
+import type { AppType } from "@/lib/types";
 
 export default function SecretsTab({
   appId,
+  appType = "streamlit",
   onSaved,
 }: {
   readonly appId: string;
+  readonly appType?: AppType;
   readonly onSaved: () => void;
 }) {
   const { data: current, isLoading, mutate } = useSecrets(appId);
@@ -46,8 +49,18 @@ export default function SecretsTab({
   return (
     <Stack spacing={2} sx={{ maxWidth: 720 }}>
       <Typography variant="body2" color="text.secondary">
-        TOML exposed to the app as <code>st.secrets</code> (mounted at{" "}
-        <code>.streamlit/secrets.toml</code>). Saving restarts the app — no rebuild.
+        {appType === "python" ? (
+          <>
+            TOML mounted at <code>/etc/orbital/secrets.toml</code>, the file{" "}
+            <code>$ORBITAL_SECRETS_FILE</code> names.
+          </>
+        ) : (
+          <>
+            TOML exposed to the app as <code>st.secrets</code> (mounted at{" "}
+            <code>.streamlit/secrets.toml</code>).
+          </>
+        )}{" "}
+        Saving restarts the app — no rebuild.
       </Typography>
       {error && <Alert severity="error">{error}</Alert>}
       <TextField

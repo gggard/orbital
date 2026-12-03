@@ -89,6 +89,37 @@ describe("SettingsTab source", () => {
     );
   });
 
+  it("saves a python app's command (a rebuild) or health path (a restart)", async () => {
+    const onSaved = vi.fn();
+    const app = makeApp({
+      app_type: "python",
+      main_file: null,
+      start_command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
+      health_path: "/",
+    });
+    render(<SettingsTab app={app} onSaved={onSaved} />);
+    expect(screen.queryByLabelText("Main file")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/health check path/i), { target: { value: "/healthz" } });
+    expect(screen.getByText("saving restarts the app")).toBeInTheDocument();
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith("settings saved — restart scheduled"));
+    expect(patchApp).toHaveBeenCalledWith("a1", {
+      branch: "main",
+      python_version: "3.12",
+      start_command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
+      health_path: "/healthz",
+    });
+
+    fireEvent.change(screen.getByLabelText(/start command/i), { target: { value: "gradio app.py" } });
+    expect(screen.getByText(/saving triggers a rebuild/i)).toBeInTheDocument();
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenLastCalledWith("settings saved — rebuild scheduled"));
+
+    fireEvent.change(screen.getByLabelText(/start command/i), { target: { value: "" } });
+    expect(saveButton(1)).toBeDisabled();
+  });
+
   it("shows the error when saving fails", async () => {
     patchApp.mockRejectedValue(new Error("branch not found"));
     render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);

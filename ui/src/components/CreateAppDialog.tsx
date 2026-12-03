@@ -23,6 +23,12 @@ import RepositoryAccess from "@/components/RepositoryAccess";
 import TagPicker from "@/components/TagPicker";
 import { createApp, useMe } from "@/lib/api";
 import { type RepositoryAccessChoice, choiceComplete, withRepositoryAccess } from "@/lib/gitcred";
+import {
+  PYTHON_TEMPLATES,
+  healthPathError,
+  startCommandError,
+  templateFor,
+} from "@/lib/pythonApps";
 import { DATA_DIR, storageSizeError } from "@/lib/storage";
 import type { AppType } from "@/lib/types";
 import { mono } from "@/theme";
@@ -48,6 +54,9 @@ export default function CreateAppDialog({
   const [python, setPython] = useState(PYTHON_VERSIONS[0]);
   const [buildCommand, setBuildCommand] = useState("");
   const [outputDir, setOutputDir] = useState(".");
+  // python apps (issue #361): a framework template fills in the command
+  const [startCommand, setStartCommand] = useState(PYTHON_TEMPLATES[0].command);
+  const [healthPath, setHealthPath] = useState(PYTHON_TEMPLATES[0].healthPath);
   const [isPublic, setIsPublic] = useState(true);
   const [groups, setGroups] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
@@ -58,13 +67,55 @@ export default function CreateAppDialog({
   const [busy, setBusy] = useState(false);
 
   const isStatic = appType === "static";
+  const isPython = appType === "python";
+  const template = templateFor(startCommand);
+  const commandError = isPython ? startCommandError(startCommand) : "";
+  const healthError = isPython ? healthPathError(healthPath) : "";
   const slugOk = SLUG_RE.test(slug);
-  // persistent storage (issue #360): Streamlit apps, where the platform offers it
+  // persistent storage (issue #360): Streamlit and python apps, where the platform offers it
   const offersStorage = !isStatic && !!me?.storage_enabled;
   const storageSize = offersStorage ? storage.trim() : "";
   const storageError = storageSize && storageSizeError(storageSize, null, me?.storage_max_size ?? null);
   const canSubmit =
-    slugOk && repoUrl.trim() !== "" && choiceComplete(access, repoUrl) && !storageError && !busy;
+    slugOk &&
+    repoUrl.trim() !== "" &&
+    choiceComplete(access, repoUrl) &&
+    !storageError &&
+    !commandError &&
+    !healthError &&
+    !busy;
+
+  const typeFields = () => {
+    if (isStatic)
+      return { build_command: buildCommand.trim() || undefined, output_dir: outputDir.trim() || "." };
+    if (isPython)
+      return { start_command: startCommand.trim(), health_path: healthPath, python_version: python };
+    return { main_file: mainFile.trim() || "streamlit_app.py", python_version: python };
+  };
+
+  const chooseTemplate = (id: string) => {
+    const chosen = PYTHON_TEMPLATES.find((t) => t.id === id) ?? PYTHON_TEMPLATES[0];
+    // "custom" keeps what was typed, as a starting point
+    if (chosen.command) setStartCommand(chosen.command);
+    setHealthPath(chosen.healthPath);
+  };
+
+  const pythonSelect = (
+    <TextField
+      label="Python"
+      size="small"
+      select
+      sx={{ minWidth: 100 }}
+      value={python}
+      onChange={(e) => setPython(e.target.value)}
+    >
+      {PYTHON_VERSIONS.map((v) => (
+        <MenuItem key={v} value={v}>
+          {v}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
 
   const submit = async () => {
     setBusy(true);
@@ -76,9 +127,7 @@ export default function CreateAppDialog({
         repo_url: repoUrl.trim(),
         branch: branch.trim() || "main",
         app_type: appType,
-        ...(isStatic
-          ? { build_command: buildCommand.trim() || undefined, output_dir: outputDir.trim() || "." }
-          : { main_file: mainFile.trim() || "streamlit_app.py", python_version: python }),
+        ...typeFields(),
         public: effectivePublic,
         allowed_groups: effectivePublic ? [] : groups,
         tags,
@@ -136,15 +185,61 @@ export default function CreateAppDialog({
               label="App type"
               size="small"
               select
-              sx={{ minWidth: 140 }}
+              sx={{ minWidth: 170 }}
               value={appType}
               onChange={(e) => setAppType(e.target.value as AppType)}
             >
               <MenuItem value="streamlit">Streamlit</MenuItem>
+              <MenuItem value="python">Python web app</MenuItem>
               <MenuItem value="static">Static site</MenuItem>
             </TextField>
           </Stack>
-          {isStatic ? (
+          {isPython && (
+            <>
+              <Stack direction="row" spacing={2}>
+                <TextField
+                  label="Framework"
+                  size="small"
+                  select
+                  fullWidth
+                  value={template.id}
+                  onChange={(e) => chooseTemplate(e.target.value)}
+                  helperText={template.hint}
+                >
+                  {PYTHON_TEMPLATES.map((t) => (
+                    <MenuItem key={t.id} value={t.id}>
+                      {t.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                {pythonSelect}
+              </Stack>
+              <TextField
+                label="Start command"
+                required
+                size="small"
+                fullWidth
+                value={startCommand}
+                onChange={(e) => setStartCommand(e.target.value)}
+                error={!!commandError}
+                helperText={
+                  commandError ||
+                  "run from the repository root, without a shell; serve HTTP on $PORT, all interfaces"
+                }
+                slotProps={{ input: { sx: { fontFamily: mono, fontSize: "0.85rem" } } }}
+              />
+              <TextField
+                label="Health check path"
+                size="small"
+                fullWidth
+                value={healthPath}
+                onChange={(e) => setHealthPath(e.target.value)}
+                error={!!healthError}
+                helperText={healthError || "must answer 200 once the app is ready"}
+              />
+            </>
+          )}
+          {isStatic && (
             <Stack direction="row" spacing={2}>
               <TextField
                 label="Build command (optional)"
@@ -163,7 +258,8 @@ export default function CreateAppDialog({
                 onChange={(e) => setOutputDir(e.target.value)}
               />
             </Stack>
-          ) : (
+          )}
+          {appType === "streamlit" && (
             <Stack direction="row" spacing={2}>
               <TextField
                 label="Main file"
@@ -172,20 +268,7 @@ export default function CreateAppDialog({
                 value={mainFile}
                 onChange={(e) => setMainFile(e.target.value)}
               />
-              <TextField
-                label="Python"
-                size="small"
-                select
-                sx={{ minWidth: 100 }}
-                value={python}
-                onChange={(e) => setPython(e.target.value)}
-              >
-                {PYTHON_VERSIONS.map((v) => (
-                  <MenuItem key={v} value={v}>
-                    {v}
-                  </MenuItem>
-                ))}
-              </TextField>
+              {pythonSelect}
             </Stack>
           )}
           <TagPicker
@@ -248,7 +331,11 @@ export default function CreateAppDialog({
                   slotProps={{
                     input: { sx: { fontFamily: mono, fontSize: "0.8rem" } },
                   }}
-                  helperText="TOML, exposed to the app via st.secrets"
+                  helperText={
+                    isPython
+                      ? "TOML, in the file $ORBITAL_SECRETS_FILE names"
+                      : "TOML, exposed to the app via st.secrets"
+                  }
                 />
               </AccordionDetails>
             </Accordion>

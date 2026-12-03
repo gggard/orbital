@@ -77,6 +77,10 @@ def _objects() -> dict[str, dict | None]:
     static = _app(default, slug="handbook", app_type=AppType.static, output_dir="dist")
     private = _app(viewer, public=False)
     stored = _app(default, storage_size="5Gi")
+    python = {"app_type": AppType.python, "python_version": "3.12",
+              "start_command": "uvicorn main:app --host 0.0.0.0 --port $PORT",
+              "health_path": "/healthz"}
+    web = _app(default, slug="api", secrets='token = "s3cr3t"\n', **python)
     return {
         "deployment: streamlit with secrets": resources.deployment(
             streamlit, "registry.example.com/apps/x@sha256:00", default, RESTARTED),
@@ -86,6 +90,12 @@ def _objects() -> dict[str, dict | None]:
             _app(path), "img", path, RESTARTED),
         "deployment: static, path routing": resources.deployment(
             _app(path, app_type=AppType.static), "img", path, RESTARTED),
+        "deployment: python web app with secrets": resources.deployment(
+            web, "registry.example.com/apps/z@sha256:22", default, RESTARTED),
+        "deployment: python web app, path routing": resources.deployment(
+            _app(path, **python), "img", path, RESTARTED),
+        "deployment: python web app with persistent storage": resources.deployment(
+            _app(default, storage_size="5Gi", **python), "img", default, RESTARTED),
         "deployment: no registry credential": resources.deployment(
             _app(default), "img", _settings(registry_auth_key=""), RESTARTED),
         "deployment: streamlit with persistent storage": resources.deployment(
@@ -103,6 +113,7 @@ def _objects() -> dict[str, dict | None]:
         "ingress: public, subdomain": resources.ingress(streamlit, default),
         "ingress: public, path routing": resources.ingress(_app(path), path),
         "ingress: static site": resources.ingress(static, default),
+        "ingress: python web app": resources.ingress(web, default),
         "ingress: private, viewer auth": resources.ingress(private, viewer),
         "ingress: public, activity beacon (hibernation)": resources.ingress(
             _app(wake_host), wake_host),

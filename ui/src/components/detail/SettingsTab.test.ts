@@ -19,6 +19,8 @@ function app(overrides: Partial<AppOut>): AppOut {
     python_version: "3.12",
     build_command: null,
     output_dir: "dist",
+    start_command: null,
+    health_path: null,
     public: false,
     allowed_groups: [],
     owner_groups: [],

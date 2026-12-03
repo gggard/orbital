@@ -168,7 +168,7 @@ def test_static_sites_have_no_storage(world):
         "slug": "site", "repo_url": "https://github.com/x/y", "app_type": "static",
         "storage_size": "1Gi",
     })  # fmt: skip
-    assert r.status_code == 422 and "only valid for streamlit apps" in r.text
+    assert r.status_code == 422 and "only valid for streamlit and python apps" in r.text
     site = _create(api, slug="site", app_type="static")
     r = api.patch(f"/api/v1/apps/{site['id']}", json={"storage_size": "1Gi"})
     assert r.status_code == 422 and "does not apply to static apps" in r.text

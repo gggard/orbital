@@ -3,6 +3,7 @@
 from .. import gitcred, registry_auth
 from ..config import Settings
 from ..models import App, AppType, Build, GitCredentialKind
+from ..schemas import start_command_cmd
 from . import scripts
 
 SUPPORT_CONFIGMAP = "orbital-build-support"
@@ -112,6 +113,14 @@ def git_credential_secret(
     }
 
 
+def start_command_json(app: App, settings: Settings) -> str:
+    """A python app's start command as its image's exec-form CMD (a JSON
+    array, schemas.start_command_cmd); "" for the other types."""
+    if app.app_type != AppType.python or not app.start_command:
+        return ""
+    return start_command_cmd(app.start_command, settings.app_port)
+
+
 def configured_base_image(app: App, settings: Settings) -> str:
     """The app's base image as configured (by tag, normally); builds use it
     pinned by digest (digests.base_image)."""
@@ -175,6 +184,8 @@ def _init_containers(
         {"name": "MAIN_FILE", "value": app.main_file or ""},
         {"name": "BUILD_COMMAND", "value": app.build_command or ""},
         {"name": "OUTPUT_DIR", "value": app.output_dir or "."},
+        # python apps (issue #361): the image's CMD, a JSON array
+        {"name": "START_COMMAND_JSON", "value": start_command_json(app, settings)},
         {"name": "BASE_IMAGE", "value": base_image},
         # packages.txt (issue #362): what it may list, and how apt reaches
         # Debian; all checked by Settings (Debian names, plain URLs)

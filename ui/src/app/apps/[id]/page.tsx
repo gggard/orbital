@@ -191,7 +191,7 @@ export default function AppDetail() {
       {visibleTabs[tab] === "Builds" && <BuildsTab appId={app.id} />}
       {visibleTabs[tab] === "Security" && <SecurityTab appId={app.id} />}
       {visibleTabs[tab] === "Secrets" && (
-        <SecretsTab appId={app.id} onSaved={() => setSnack("secrets saved — app restarting")} />
+        <SecretsTab appId={app.id} appType={app.app_type} onSaved={() => setSnack("secrets saved — app restarting")} />
       )}
       {visibleTabs[tab] === "Sharing" && (
         <SharingTab app={app} onSaved={() => { setSnack("sharing updated"); mutate(); }} />
