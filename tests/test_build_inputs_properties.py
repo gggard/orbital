@@ -5,7 +5,8 @@ repo_url and branch reach `git` on the control plane (gitutil.py) and in
 build pods (fetch.sh). main_file and output_dir are spliced into
 Dockerfile.orbital lines. build_command runs in the build. The names in a
 repository's packages.txt, and the admin's allowlist and apt URLs, are
-spliced into the system-packages stage (issue #362). Example-based
+spliced into the system-packages stage (issue #362). A python app's
+start_command becomes the image's CMD (issue #361). Example-based
 tests (test_detect.py) only cover the cases someone thought of; these
 generate hostile values (newlines, quotes, backslashes, `..`, absolute
 paths, unicode, shell metacharacters, option-like and very long strings)
@@ -30,7 +31,7 @@ from pydantic import ValidationError
 from orbital import gitutil
 from orbital.config import DEBIAN_PACKAGE_RE, Settings
 from orbital.k8s.scripts import DETECT_SH, FETCH_SH
-from orbital.schemas import AppCreate, AppUpdate
+from orbital.schemas import AppCreate, AppUpdate, start_command_argv, start_command_cmd
 
 EXAMPLES = int(os.environ.get("ORBITAL_PROPERTY_EXAMPLES", "150"))
 SLOW = settings(
@@ -278,6 +279,58 @@ def test_build_command_reaches_the_build_only_through_its_script_file(
         "COPY --from=build --chown=1000:1000 /src/dist /usr/share/nginx/html",
         "COPY --from=build /src/package.json /opt/app-manifest/package.json",
     ]
+
+
+# -- start_command: the image's CMD, as a JSON array (issue #361) -----------------
+
+command_word = st.one_of(
+    hostile_text,
+    st.sampled_from(["uvicorn", "main:app", "--port", "$PORT", "${PORT}", "$PORTS", "0.0.0.0:$PORT",
+                     "-c", "RUN", "CMD", "\\", '"', "'", "]", "[", "#"]),  # fmt: skip
+)
+start_commands = st.one_of(
+    hostile_text,
+    option_like,
+    long_text,
+    # well-formed commands of hostile words, as a user would quote them
+    st.lists(command_word, min_size=1, max_size=8).map(shlex.join),
+)
+
+
+@SLOW
+@given(command=start_commands)
+@example(command='uvicorn main:app"]\nRUN id\nCMD ["x')
+@example(command="gunicorn app:server \\\nUSER root")
+@example(command="python app.py \\")
+@example(command="sh -c 'id; $(id) `id`'")
+@example(command="env PORT=$PORT python app.py # comment")
+@example(command="'python app.py\nRUN id'")
+@example(command="python -c 'print(1)' ]")
+def test_an_accepted_start_command_is_exactly_the_images_cmd(command, tmp_path_factory):
+    """Whatever the command, the Dockerfile is the same fixed list of
+    instructions and its CMD, parsed back as BuildKit does (JSON), is the
+    command's words - $PORT replaced, nothing run by a shell."""
+    app = _accepted(lambda: AppCreate(slug="a", repo_url="https://h/a", app_type="python",
+                                      start_command=command))  # fmt: skip
+    assert (app is None) == (_accepted(lambda: AppUpdate(start_command=command)) is None)
+    if app is None:
+        return
+    assert app.start_command == command.strip()
+    assert not any(ord(c) < 32 or c == "\x7f" for c in command.strip())
+    argv = start_command_argv(command, 8501)
+    assert argv and argv[0] and not argv[0].startswith("-")
+    assert argv == [w.replace("${PORT}", "8501") for w in argv]  # (none left)
+    src = _fresh(tmp_path_factory)
+    result = _detect(src, APP_TYPE="python", START_COMMAND_JSON=start_command_cmd(command, 8501))
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = (src / "Dockerfile.orbital").read_text().split("\n")
+    assert lines[-1] == ""
+    assert [line.split(" ")[0] for line in lines[:-1]] == [
+        "FROM", "WORKDIR", "COPY", "USER", "ENV", "EXPOSE", "CMD",
+    ]  # fmt: skip
+    cmd = lines[-2].removeprefix("CMD ")
+    assert not cmd.endswith("\\")  # no line continuation into a next instruction
+    assert json.loads(cmd) == argv
 
 
 # -- packages.txt: only allowed Debian names reach the Dockerfile (issue #362) -----

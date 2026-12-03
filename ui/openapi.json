@@ -1826,6 +1826,28 @@
             "type": "string",
             "title": "Output Dir"
           },
+          "start_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Command"
+          },
+          "health_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
+          },
           "public": {
             "type": "boolean",
             "title": "Public"
@@ -2058,6 +2080,8 @@
           "python_version",
           "build_command",
           "output_dir",
+          "start_command",
+          "health_path",
           "public",
           "allowed_groups",
           "owner_groups",
@@ -2419,6 +2443,28 @@
             "title": "Output Dir",
             "default": "."
           },
+          "start_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Command"
+          },
+          "health_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
+          },
           "public": {
             "type": "boolean",
             "title": "Public",
@@ -2589,6 +2635,28 @@
           "output_dir": {
             "type": "string",
             "title": "Output Dir"
+          },
+          "start_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Command"
+          },
+          "health_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
           },
           "public": {
             "type": "boolean",
@@ -2773,6 +2841,8 @@
           "python_version",
           "build_command",
           "output_dir",
+          "start_command",
+          "health_path",
           "public",
           "allowed_groups",
           "owner_groups",
@@ -2818,7 +2888,8 @@
         "type": "string",
         "enum": [
           "streamlit",
-          "static"
+          "static",
+          "python"
         ],
         "title": "AppType"
       },
@@ -2879,6 +2950,28 @@
               }
             ],
             "title": "Output Dir"
+          },
+          "start_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Command"
+          },
+          "health_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
           },
           "public": {
             "anyOf": [

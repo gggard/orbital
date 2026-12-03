@@ -3,6 +3,8 @@ against a real control plane over HTTP (see conftest.py)."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 MANIFEST = """
 slug = "sales"
 repo_url = "https://github.com/acme/sales"
@@ -167,7 +169,7 @@ def test_persistent_storage(orbital):
         "--storage-size", "1Gi",
     )  # fmt: skip
     assert static.code == 6
-    assert "only valid for streamlit apps" in static.error["message"]
+    assert "only valid for streamlit and python apps" in static.error["message"]
 
 
 def test_agent_conventions(orbital, tmp_path):
@@ -225,3 +227,113 @@ def test_git_credentials_never_echo_their_secret(orbital, tmp_path):
     assert unknown.code == 4, unknown.stderr
     assert orbital("credentials", "delete", "ci-token", "--yes").code == 0
     assert orbital("credentials", "list").json == []
+
+
+FASTAPI_COMMAND = (
+    "uvicorn --app-dir e2e/fixtures/python-fastapi main:app --host 127.0.0.1 --port $PORT"
+)
+GRADIO_COMMAND = (
+    "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT "
+    "python e2e/fixtures/python-gradio/app.py"
+)
+
+
+def test_python_web_apps(orbital, tmp_path):
+    """Python web apps (issue #361): a Gradio and a FastAPI app, through the
+    CLI and orbital.toml; a new command rebuilds, a new health path
+    restarts, and the server refuses a command it can't split."""
+    gradio = orbital(
+        "apps", "create", "gradio-demo", "--type", "python", "--repo", "https://github.com/x/y",
+        "--start-command", GRADIO_COMMAND, "--wait", "--timeout", "60s",
+    )  # fmt: skip
+    assert gradio.code == 0, gradio.stderr
+    assert (gradio.json["app_type"], gradio.json["state"]) == ("python", "running")
+    assert (gradio.json["start_command"], gradio.json["health_path"]) == (GRADIO_COMMAND, "/")
+
+    manifest = tmp_path / "orbital.toml"
+    manifest.write_text(
+        'slug = "api"\nrepo_url = "https://github.com/x/y"\napp_type = "python"\n'
+        f'start_command = "{FASTAPI_COMMAND}"\nhealth_path = "/healthz"\n'
+    )
+    api = orbital("apply", "-f", str(manifest), "--wait", "--timeout", "60s")
+    assert api.code == 0, api.stderr
+    assert (api.json["state"], api.json["health_path"]) == ("running", "/healthz")
+    build = api.json["current_build_id"]
+
+    restarted = orbital(
+        "apps", "update", "api", "--health-path", "/docs", "--wait", "--timeout", "60s"
+    )
+    assert restarted.code == 0, restarted.stderr
+    assert "restart scheduled" in restarted.stderr
+    assert restarted.json["current_build_id"] == build  # no rebuild
+
+    rebuilt = orbital(
+        "apps", "update", "api", "--start-command", FASTAPI_COMMAND + " --workers 2",
+        "--wait", "--timeout", "60s",
+    )  # fmt: skip
+    assert rebuilt.code == 0, rebuilt.stderr
+    assert "rebuild scheduled" in rebuilt.stderr
+    assert rebuilt.json["current_build_id"] != build
+
+    bad = orbital("apps", "update", "api", "--start-command", "uvicorn 'main:app")
+    assert bad.code == 6
+    assert "can't be split into words" in bad.error["message"]
+    wrong = orbital("apps", "update", "gradio-demo", "--main-file", "app.py")
+    assert wrong.code == 6
+    assert "main_file does not apply to python apps" in wrong.error["message"]
+
+
+def test_the_generated_command_serves_the_fastapi_fixture(orbital, tmp_path):
+    """What the image runs: the stored command, split and with $PORT replaced
+    exactly as the build does (orbital.schemas.start_command_argv), started
+    from the repository root without a shell, answers on the port at the
+    health path, with the platform's environment."""
+    import os
+    import subprocess
+    import sys
+    import time
+
+    import httpx
+    from conftest import ROOT
+    from local_platform import free_port
+
+    from orbital.schemas import start_command_argv
+
+    created = orbital(
+        "apps", "create", "fastapi-demo", "--type", "python", "--repo", "https://github.com/x/y",
+        "--start-command", FASTAPI_COMMAND, "--health-path", "/healthz",
+        "--secrets-file", "-", "--wait", "--timeout", "60s",
+        input='API_KEY = "s3cr3t"\n',
+    )  # fmt: skip
+    assert created.code == 0, created.stderr
+    app = created.json
+    port = free_port()
+    argv = start_command_argv(app["start_command"], port)
+    assert argv[-2:] == ["--port", str(port)]
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text(orbital("secrets", "get", "fastapi-demo").stdout)
+    env = {
+        **os.environ,
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "PORT": str(port),
+        "ORBITAL_SECRETS_FILE": str(secrets),
+    }
+    server = subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE)  # fmt: skip
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                health = httpx.get(f"http://127.0.0.1:{port}{app['health_path']}", timeout=2)
+                break
+            except httpx.TransportError:
+                assert server.poll() is None, server.stderr.read().decode() if server.stderr else ""
+                assert time.monotonic() < deadline, "the app never answered"
+                time.sleep(0.2)
+        assert health.status_code == 200 and health.json() == {"ok": True}
+        index = httpx.get(f"http://127.0.0.1:{port}/", timeout=5).json()
+        assert index["app"] == "orbital-e2e-python-fastapi"
+        assert (index["port"], index["secret_keys"]) == (str(port), ["API_KEY"])
+    finally:
+        server.terminate()
+        server.wait(timeout=10)

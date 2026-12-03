@@ -56,6 +56,19 @@ function DefinitionFields({ app }: Readonly<{ app: AppOut }>) {
       </>
     );
   }
+  if (app.app_type === "python") {
+    return (
+      <>
+        <Row label="Start command">
+          <span style={{ fontFamily: mono, fontSize: "0.8rem" }}>{app.start_command}</span>
+        </Row>
+        <Row label="Health check">
+          <span style={{ fontFamily: mono, fontSize: "0.8rem" }}>{app.health_path}</span>
+        </Row>
+        <Row label="Python">{app.python_version}</Row>
+      </>
+    );
+  }
   return (
     <>
       <Row label="Main file">

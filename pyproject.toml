@@ -152,5 +152,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_webhooks.py",
     "tests/test_gitcred.py",
     "tests/test_git_credentials.py",
+    "tests/test_python_apps.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

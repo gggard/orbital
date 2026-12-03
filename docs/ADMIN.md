@@ -217,7 +217,7 @@ template ... --show-only templates/monitoring.yaml`), and import
 
 | Metric | What |
 |---|---|
-| `orbital_apps{state, app_type}` | apps by state (SPEC §6) and type |
+| `orbital_apps{state, app_type}` | apps by state (SPEC §6) and type (`streamlit`, `python`, `static`) |
 | `orbital_app_state{app, app_type, state}` | 1 per app, labelled with its state |
 | `orbital_builds_in_progress` | builds pending or running |
 | `orbital_build_duration_seconds{app_type, outcome}` | histogram: builds from start to image pushed, `outcome` `succeeded` or `failed` |
@@ -291,6 +291,11 @@ Supported versions come from `baseImages.pythonVersions`. To add one:
    pushes `streamlit-base:py<version>`.
 2. The base image pins the platform's default Streamlit version; apps can
    override Streamlit in their own requirements.
+
+Python web apps (`app_type=python`: Gradio, Dash, FastAPI…, SPEC §4.3b)
+use the same `streamlit-base:py<version>` images: their own dependencies go
+on top, and the preinstalled Streamlit is simply unused. There's no other
+image to build, pull or scan.
 
 To refresh base images (e.g. for security updates), just `helm upgrade` —
 the build job re-runs. Apps pick the new base at their next rebuild
@@ -394,6 +399,11 @@ mode is best-effort for them: plain multi-page HTML works, but a built SPA
 bundle with absolute root-relative asset paths may break under a `/prefix`
 unless the build itself was configured for it. Prefer subdomain routing for
 static apps where possible.
+
+Python web apps get the prefix in `ORBITAL_BASE_PATH` and `SCRIPT_NAME` (the
+reconciler restarts them with the new value when the mode changes, like
+Streamlit apps), but whether they serve under it depends on the framework
+and the app: path mode is best-effort for them too.
 
 ### Hibernation
 

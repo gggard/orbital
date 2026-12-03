@@ -7,7 +7,7 @@
 
 ## 1. Overview & Goals
 
-This document specifies Orbital, a self-hosted platform for deploying, running, and managing [Streamlit](https://streamlit.io) applications on a Kubernetes cluster. A developer points the platform at a git repository, and minutes later the app is live on its own subdomain, with secrets management, logs, automatic redeploys on push, and hibernation of idle apps.
+This document specifies Orbital, a self-hosted platform for deploying, running, and managing [Streamlit](https://streamlit.io) applications — and, alongside them, other Python web apps (Gradio, Dash, Panel, Shiny, FastAPI, Flask…) and static sites — on a Kubernetes cluster. A developer points the platform at a git repository, and minutes later the app is live on its own subdomain, with secrets management, logs, automatic redeploys on push, and hibernation of idle apps.
 
 ### Goals
 
@@ -68,7 +68,7 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 ### 4.1 App deployment
 
-- **FR-1.1** An app is defined by: git URL, git credentials (optional), branch, app type (`streamlit` or `static`), subdomain slug, secrets, sharing settings, resource tier, plus type-specific fields: `streamlit` apps take a main file path and Python version; `static` apps take an optional build command and an output directory (§4.3a).
+- **FR-1.1** An app is defined by: git URL, git credentials (optional), branch, app type (`streamlit`, `python` or `static`), subdomain slug, secrets, sharing settings, resource tier, plus type-specific fields: `streamlit` apps take a main file path and Python version; `python` apps take a start command, a health check path and a Python version (§4.3b); `static` apps take an optional build command and an output directory (§4.3a). The app type can't change after creation.
 - **FR-1.2** The main file path is interpreted relative to the repository root. The app's working directory at runtime is the repository root.
 - **FR-1.3** Deploys are asynchronous; the dashboard shows the state machine (§7.2) and streams build logs.
 - **FR-1.4** Redeploying the same app replaces the running version with zero-config rollover (new pods must be Ready before old pods terminate).
@@ -83,13 +83,13 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 ### 4.3 Dependency resolution
 
-- **FR-3.1** The platform searches for exactly one Python dependency file, first in the main file's directory, then in the repository root. Detection priority:
+- **FR-3.1** The platform searches for exactly one Python dependency file, first in the main file's directory, then in the repository root (`python` apps, which have no main file: the repository root only). Detection priority:
   1. `uv.lock` (with `pyproject.toml`)
   2. `requirements.txt`
   3. `pyproject.toml` (PEP 621 / poetry — installed via `uv pip install .` or exported deps)
   Only the first file found is used; others are ignored (a build-log warning lists ignored files).
 - **FR-3.2** `Pipfile` and `environment.yml` (conda) are **not supported** in v1. If found and no supported file exists, the build fails with a clear message. If found alongside a supported file, a warning is logged.
-- **FR-3.3** System packages: `packages.txt` (Debian package names, one per line; `#` comments and blank lines allowed), searched like the dependency file (FR-3.1), is honoured when **every** package it lists is on the admin's allowlist (`builds.systemPackages.allowed`, empty by default). Otherwise the build fails and the log names the packages that are not allowed (and any word that is not a Debian package name: names are checked against Debian's syntax before they reach the Dockerfile or a shell). With an empty allowlist, `packages.txt` is ignored with a warning and the build proceeds. The packages are installed with `apt-get install --no-install-recommends` from the base image's Debian release, in a build stage of their own ahead of the dependency file and the code, so the layer depends only on the set of packages (FR-2.3); apt's package lists and downloads stay in cache mounts, out of the image. Builds reach Debian's mirrors through their internet egress, or through an admin-configured apt proxy or mirror. The final image still runs as non-root with a read-only root filesystem, and the vulnerability scan covers the installed packages.
+- **FR-3.3** System packages: `packages.txt` (Debian package names, one per line; `#` comments and blank lines allowed), searched like the dependency file (FR-3.1; `streamlit` and `python` apps), is honoured when **every** package it lists is on the admin's allowlist (`builds.systemPackages.allowed`, empty by default). Otherwise the build fails and the log names the packages that are not allowed (and any word that is not a Debian package name: names are checked against Debian's syntax before they reach the Dockerfile or a shell). With an empty allowlist, `packages.txt` is ignored with a warning and the build proceeds. The packages are installed with `apt-get install --no-install-recommends` from the base image's Debian release, in a build stage of their own ahead of the dependency file and the code, so the layer depends only on the set of packages (FR-2.3); apt's package lists and downloads stay in cache mounts, out of the image. Builds reach Debian's mirrors through their internet egress, or through an admin-configured apt proxy or mirror. The final image still runs as non-root with a read-only root filesystem, and the vulnerability scan covers the installed packages.
 - **FR-3.4** Installation uses `uv` (with pip-compatible resolution) into a virtualenv layered on the base image.
 - **FR-3.5** Streamlit is preinstalled in the base image at a platform-pinned version; an app's dependency file may override it with its own pinned `streamlit==x.y.z`.
 - **FR-3.6** Supported Python versions: the set of CPython minor versions currently receiving security updates (admin-configurable list; one base image per version). Default: latest supported.
@@ -101,10 +101,19 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 - **FR-3a.3** Static apps are served by a shared platform-maintained static-file-server base image (nginx), analogous to the Streamlit base image (§5.2), with the app's files layered on top at build time.
 - **FR-3a.4** Static builds ignore the repository's `.dockerignore`: it is written for the repo's own Dockerfile, not the generated one, and could exclude the very `output_dir` being served (#296). The build step writes an Orbital-owned, pattern-free `Dockerfile.orbital.dockerignore`, which BuildKit uses instead of the root `.dockerignore`. Streamlit builds keep honouring `.dockerignore` (e.g. to keep local data or a `.venv` out of the image).
 
+### 4.3b Python web apps
+
+- **FR-3b.1** `python` apps (issue #361) run any Python package served over HTTP and websockets — Gradio, Dash, Panel, Shiny for Python, NiceGUI, FastAPI, Flask… They are built like `streamlit` apps: same dependency resolution (§4.3, from the repository root), `packages.txt` (FR-3.3), Python versions (FR-3.6) and base images (§5.2; the preinstalled Streamlit is unused and harmless).
+- **FR-3b.2** `start_command` (required, at most 500 characters) starts the app, from the repository root. It is split into words like a shell would (`shlex`) and run **without a shell**: no pipes, redirections, `&&` or variable expansion — except `$PORT` / `${PORT}`, replaced by the platform's port. The control plane refuses a command it can't split (an unclosed quote), one with control characters (a newline), or one that starts with an option. The command becomes the image's `CMD`, as a JSON array (exec form): changing it rebuilds the app. Environment variables can be set with `env NAME=value command…`.
+- **FR-3b.3** The app must listen on `$PORT` (set by the platform, today 8501) on all interfaces (`0.0.0.0`).
+- **FR-3b.4** `health_path` (default `/`) is requested by the readiness and liveness probes: it must answer 2xx/3xx once the app is ready. Changing it restarts the app without a rebuild.
+- **FR-3b.5** Streamlit-specific parts don't apply: no locked `config.toml` (§4.9). Secrets are mounted as TOML at `/etc/orbital/secrets.toml`, the path in `ORBITAL_SECRETS_FILE` (set when the app has secrets). Persistent storage (FR-5.7), hibernation, sharing and OIDC work as for Streamlit apps; the ingress keeps websockets open as long (§5.4).
+- **FR-3b.6** Under `routing_mode=path`, the app's prefix is passed as `ORBITAL_BASE_PATH` and `SCRIPT_NAME` (which WSGI servers such as gunicorn honour); serving under a prefix depends on the framework and is best-effort (§9).
+
 ### 4.4 Secrets management
 
-- **FR-4.1** Each `streamlit` app has a secrets blob in TOML format, edited in the dashboard (create/view/update), validated as TOML on save. `static` apps have no runtime process to consume secrets and reject them (422).
-- **FR-4.2** Secrets are stored as a Kubernetes `Secret` and mounted into the app container at `<repo-root>/.streamlit/secrets.toml`, so `st.secrets` works exactly as it does locally.
+- **FR-4.1** Each `streamlit` and `python` app has a secrets blob in TOML format, edited in the dashboard (create/view/update), validated as TOML on save. `static` apps have no runtime process to consume secrets and reject them (422).
+- **FR-4.2** Secrets are stored as a Kubernetes `Secret` and mounted into the app container at `<repo-root>/.streamlit/secrets.toml`, so `st.secrets` works exactly as it does locally; `python` apps get them at `/etc/orbital/secrets.toml`, named by `ORBITAL_SECRETS_FILE` (FR-3b.5).
 - **FR-4.3** Secret updates do **not** require a rebuild. Saving secrets triggers a rolling restart of the app pods (propagation within ~1 minute).
 - **FR-4.4** A `secrets.toml` committed to the repository is ignored (the mounted secret shadows it) and a build warning is emitted.
 - **FR-4.5** Secrets are write/replace-visible only to the app's owner(s) and Admins; audit-logged on change.
@@ -217,6 +226,7 @@ The single stateful brain of the platform.
   1. Clones the repo at the target commit (token/deploy-key from a build-scoped secret).
   2. Generates a Dockerfile from a platform template, branching on app type:
      - `streamlit`: detects the dependency file (§4.3) — `FROM base:pyX.Y` → allowed system packages from `packages.txt`, if any (`apt-get`, own stage, FR-3.3) → copy dependency file → `uv pip install` (cache mount) → copy app code → set entrypoint `streamlit run <main file>`.
+     - `python`: the same, with the dependency file and `packages.txt` from the repository root, and the app's start command as `CMD` (a JSON array, `$PORT` replaced; FR-3b.2).
      - `static`: with a `build_command` — a `node` build stage runs it, then `FROM static-base` copies the build output; with no `build_command` — `FROM static-base` copies `output_dir` directly (§4.3a).
   3. Pushes the image to the internal registry, tagged `apps/<app-id>:<commit-sha>`.
 - **Registry**: an in-cluster registry (e.g. `registry:2` or Harbor) or any registry the operator configures. Retention: keep the last N images per app (FR-1.5); a garbage-collection job prunes the rest.
@@ -228,23 +238,23 @@ Per app, in the shared `streamlit-apps` namespace (one namespace for all apps �
 
 | Object | Purpose |
 |---|---|
-| `Deployment` (1 replica) | Runs the app image; `streamlit run <main file>` (static: nginx serving `output_dir`) |
+| `Deployment` (1 replica) | Runs the app image; `streamlit run <main file>` (python: the app's start command, with `PORT` set; static: nginx serving `output_dir`) |
 | `Service` | ClusterIP for the pods |
 | `Ingress` | `<slug>.<apps-domain>` → Service (or auth proxy for private apps) |
-| `Secret` | The app's `secrets.toml` + git credential (`streamlit` apps only) |
+| `Secret` | The app's `secrets.toml` + git credential (`streamlit` and `python` apps) |
 | `PersistentVolumeClaim` | `app-<id>`, ReadWriteOnce, labeled like the app's other objects, mounted at `/data` (FR-5.7; apps with storage only) |
 | `ConfigMap` | Locked `config.toml` (§4.9, `streamlit` apps only) |
 | `NetworkPolicy` | Default-deny between app pods (§9) |
 
 - **Resources**: default tier `requests: 500m CPU / 1 GiB`, `limits: 1 CPU / 2 GiB`. Admins define tiers; developers pick from allowed tiers.
 - **Replicas**: 1 by default (Streamlit sessions are sticky to a process; horizontal scaling requires session affinity and is a future-work item — v1 supports 1 replica per app).
-- **Health**: readiness/liveness probes on Streamlit's `/_stcore/health` endpoint; static apps probe `/` instead (nginx has no equivalent healthcheck path).
+- **Health**: readiness/liveness probes on Streamlit's `/_stcore/health` endpoint; `python` apps on their `health_path` (default `/`, FR-3b.4); static apps probe `/` (nginx has no equivalent healthcheck path).
 - **Ephemeral storage**: apps get a writable ephemeral volume (`emptyDir`, size-limited, default 1 GiB); contents do not survive restarts or hibernation.
 - **Persistent storage** (FR-5.7): the reconciler creates the app's claim before the Deployment that mounts it, grows it when `storage_size` grows, and deletes it with the app; the orphan sweep deletes claims whose app is gone, like the app's other objects. A ReadWriteOnce volume can't be shared by an old and a new pod, so these apps roll out with the `Recreate` strategy: the old pod stops before the new one starts (a few seconds of downtime per redeploy or restart). Other apps keep the rolling update with no downtime.
 
 ### 5.4 Ingress, routing, TLS
 
-- Wildcard DNS `*.<apps-domain>` (e.g. `*.apps.example.com`) points at the ingress controller (NGINX Ingress or equivalent with websocket support — Streamlit requires long-lived websockets; proxy read timeouts set ≥ 1 h).
+- Wildcard DNS `*.<apps-domain>` (e.g. `*.apps.example.com`) points at the ingress controller (NGINX Ingress or equivalent with websocket support — Streamlit, and most Python web frameworks, require long-lived websockets; proxy read timeouts set ≥ 1 h for `streamlit` and `python` apps).
 - TLS via cert-manager with a wildcard certificate (DNS-01) — one cert covers all app subdomains; no per-app issuance latency.
 - The dashboard lives at a dedicated host, e.g. `streamlit.<domain>`.
 
@@ -357,6 +367,7 @@ App code is **untrusted**. Controls, in the app runtime:
 - Locked config values (§4.9) override the repo's `config.toml`.
 - Redeploy triggers rate-limited to 5/min per app.
 - Only one `.streamlit/config.toml` (repo root) is honored (`streamlit` apps only).
+- Python web apps (§4.3b): the start command runs without a shell, from the repository root, and the dependency file is looked for at the root only; the app must listen on `$PORT`. Under `routing_mode=path`, the prefix is passed as `ORBITAL_BASE_PATH` and `SCRIPT_NAME`, but a framework that can't serve under a prefix breaks there (best-effort, like static SPAs). Subdomain routing is unaffected.
 - Static apps: npm-based builds only in v1 (§4.3a); no runtime secrets. Under `routing_mode=path`, static apps have no equivalent of Streamlit's base-path env var, so serving under a `/prefix` is best-effort — plain multi-page HTML works, but a built SPA bundle with absolute root-relative asset paths may break unless the build itself is configured for that prefix. Subdomain routing is unaffected.
 
 ---
@@ -364,7 +375,8 @@ App code is **untrusted**. Controls, in the app runtime:
 ## 10. Out of Scope / Future Work
 
 - Conda (`environment.yml`) and `Pipfile` support.
-- Admin-maintained base image variants (e.g. `py3.12-ocr`, `py3.12-geo`) selectable per app, alongside the system-package allowlist (FR-3.3).
+- Admin-maintained base image variants (e.g. `py3.12-ocr`, `py3.12-geo`) selectable per app, alongside the system-package allowlist (FR-3.3); a slimmer base image without Streamlit for `python` apps.
+- A working directory for `python` apps in a subdirectory of a monorepo (today: the repository root; `--app-dir`-style flags work around it).
 - Horizontal scaling of a single app (requires websocket session affinity).
 - In-browser editing / dev containers.
 - Deep GitHub App integration (repo picker, status checks on PRs, preview deploys per PR).

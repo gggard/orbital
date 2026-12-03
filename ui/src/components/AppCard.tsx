@@ -50,12 +50,12 @@ export default function AppCard({
     }
   };
 
-  const metaLine =
-    app.app_type === "static"
-      ? [app.branch, app.output_dir, app.build_command && `build: ${app.build_command}`]
-          .filter(Boolean)
-          .join(" · ")
-      : `${app.branch} · py${app.python_version}`;
+  let metaLine = `${app.branch} · py${app.python_version}`;
+  if (app.app_type === "static")
+    metaLine = [app.branch, app.output_dir, app.build_command && `build: ${app.build_command}`]
+      .filter(Boolean)
+      .join(" · ");
+  else if (app.app_type === "python") metaLine += ` · ${app.start_command}`;
   const hasRestarts = !!app.restarts;
 
   return (

@@ -63,6 +63,17 @@ describe("AppCard", () => {
     expect(push).toHaveBeenCalledWith("/apps/app1");
   });
 
+  it("shows a python web app's command and type", async () => {
+    render(
+      <AppCard
+        app={app({ app_type: "python", python_version: "3.12", start_command: "gradio app.py" })}
+        readOnly={false}
+        onAction={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/py3\.12 · gradio app\.py/)).toBeInTheDocument();
+  });
+
   it("renders a chip for every tag", () => {
     render(<AppCard app={app({ tags: ["prod", "critical"] })} readOnly={false} onAction={vi.fn()} />);
     expect(screen.getByText("prod")).toBeInTheDocument();

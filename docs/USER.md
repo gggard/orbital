@@ -1,6 +1,8 @@
 # Orbital — User Manual
 
-Audience: developers deploying Streamlit apps (creator role) and app viewers.
+Audience: developers deploying Streamlit apps, other Python web apps (Gradio,
+Dash, Panel, Shiny, FastAPI, Flask…) and static sites (creator role), and app
+viewers.
 The screenshots come from the real console (regenerated with
 `make docs-screenshots`, see docs/DEVELOPMENT.md).
 If something in the console is missing for you (no "New app" button, no
@@ -17,9 +19,11 @@ Settings tab), your role doesn't include it — see your platform admin.
      or for SSH `git@host:org/repo`.
    - **Repository access** — *None* for a public repository; for a private
      one, a credential (see [Private repositories](#private-repositories)).
-   - **Branch** (default `main`) and **main file** (default
-     `streamlit_app.py`), the path of the Streamlit script relative to the
-     repository root.
+   - **Branch** (default `main`) and **app type**: *Streamlit*, *Python web
+     app* (see [Python web apps](#python-web-apps-gradio-dash-fastapi)) or
+     *Static site*.
+   - For a Streamlit app, the **main file** (default `streamlit_app.py`), the
+     path of the Streamlit script relative to the repository root.
    - **Python version**.
    - **Public / Private** and, for private apps, the viewer groups.
    - Optional **persistent storage**, e.g. `1Gi`, if your platform offers it
@@ -89,7 +93,8 @@ environment variable such as `ORBITAL_GIT_TOKEN`, a file or a prompt), then
 ### Dependencies
 
 The platform installs your Python dependencies from **exactly one** file,
-searched first next to your main file, then in the repository root:
+searched first next to your main file, then in the repository root (a
+Python web app has no main file: the repository root only):
 
 | Priority | File | Handling |
 |---|---|---|
@@ -142,22 +147,77 @@ write next to themselves need a writable path such as `/tmp` or `$HOME`.
 
 - Your working directory is the repository root; use relative paths for data
   files.
+- Streamlit apps and Python web apps are served on port `$PORT` (8501): a
+  Python web app must listen there, on all interfaces.
 - The filesystem is read-only except `/tmp` and `$HOME`; anything written is
   lost on restart, except in the app's persistent volume, if it has one
   (below).
 - Default resources per app: ~1 CPU / 2 GiB memory (platform-configurable).
   The app is restarted if it exceeds its memory limit.
-- Your repo's `.dockerignore` is honored for Streamlit apps: files it
+- Your repo's `.dockerignore` is honored for Streamlit and Python web apps: files it
   excludes are not copied into the app (handy for local data or a `.venv`).
   It is **not** applied to static sites, whose whole repository is
   available to the build.
 - Your repo's `.streamlit/config.toml` (repo root) is honored — except a few
   locked options (error details hidden from viewers, XSRF protection on).
+  (Streamlit apps.)
+
+### Python web apps (Gradio, Dash, FastAPI…)
+
+Pick **Python web app** as the app type to run anything that a Python
+command serves over HTTP and websockets: Gradio, Dash, Panel, Shiny for
+Python, NiceGUI, or a FastAPI or Flask service next to your dashboards. It's
+built like a Streamlit app (same [dependencies](#dependencies), from the
+repository root, and [system packages](#system-packages)) and runs the same
+way (sharing, sign-in, hibernation, storage, logs), started by your own
+command:
+
+![The New app dialog for a Python web app: the FastAPI template fills in the start command and health check path](images/python-app-create-dialog.png)
+
+- **Framework** fills in the start command for the common ones (you can
+  edit it):
+
+  | Framework | Start command | Your code |
+  |---|---|---|
+  | Gradio | `env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py` | `app.py` calls `demo.launch()` |
+  | Dash | `gunicorn app:server --bind 0.0.0.0:$PORT` | `server = app.server`; `gunicorn` in your dependencies |
+  | Panel | `panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*` | `.servable()` |
+  | Shiny for Python | `shiny run app.py --host 0.0.0.0 --port $PORT` | `app` in `app.py` |
+  | FastAPI | `uvicorn main:app --host 0.0.0.0 --port $PORT` | `app = FastAPI()` in `main.py` |
+  | Flask | `gunicorn app:app --bind 0.0.0.0:$PORT` | `gunicorn` in your dependencies |
+
+- **Start command** runs from the repository root, **without a shell**: it's
+  split into words like a shell would (quotes work), but pipes, `&&`,
+  redirections and variables don't — except `$PORT`, replaced by the port
+  the app must listen on, on all interfaces (`0.0.0.0`). Set environment
+  variables with `env NAME=value command…`. Changing it rebuilds the app.
+- **Health check path** (default `/`) must answer 200 once the app is ready:
+  the platform checks it to know when the app can take traffic, and restarts
+  the app if it stops answering. Pick a cheap page (`/healthz`, or `/docs`
+  for FastAPI). Changing it restarts the app, without a rebuild.
+- **Secrets** are the same TOML, in the file named by `ORBITAL_SECRETS_FILE`
+  (`/etc/orbital/secrets.toml`; the variable is set when the app has
+  secrets):
+
+  ```python
+  import os, tomllib
+  with open(os.environ["ORBITAL_SECRETS_FILE"], "rb") as f:
+      secrets = tomllib.load(f)
+  ```
+
+- **Path routing**: on platforms configured for it (`<apps-domain>/app/<slug>`),
+  the prefix is in `ORBITAL_BASE_PATH` and `SCRIPT_NAME` (gunicorn honours
+  the latter). Pass it to your framework, e.g. `demo.launch(root_path=...)`
+  in Gradio or `FastAPI(root_path=...)`; a framework that can't serve under a
+  prefix may not work there. Subdomain routing needs nothing.
+- In a monorepo, point your server at the app's directory from the root,
+  e.g. `uvicorn --app-dir services/api main:app …`; the dependency file is
+  still the root's.
 
 ### Persistent storage
 
 Where your platform offers it (the field shows in **New app** only then), a
-Streamlit app can have a volume of its own: a SQLite database, uploaded
+Streamlit app or Python web app can have a volume of its own: a SQLite database, uploaded
 files, a cache worth keeping. Ask for a size when you create the app, or add
 one later in **Settings → Persistent storage**, up to the platform's maximum
 shown there.
@@ -206,8 +266,9 @@ shown there.
 - **Manually**: the **Redeploy** button rebuilds from the branch head.
 - **Reboot** restarts the app without rebuilding (clears memory and
   `st.cache_*`).
-- Changing branch / main file / Python version in **Settings** triggers a
-  rebuild. Changing *Repository access* doesn't: redeploy to build with the
+- Changing branch / main file / Python version / start command in
+  **Settings** triggers a rebuild; a new health check path only restarts
+  the app. Changing *Repository access* doesn't: redeploy to build with the
   new credential.
 
 ![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
@@ -215,7 +276,10 @@ shown there.
 ## 3. Secrets
 
 The **Secrets** tab holds TOML that your app reads via `st.secrets` —
-identical to local development with `.streamlit/secrets.toml`:
+identical to local development with `.streamlit/secrets.toml` (a Python web
+app reads the file named by `ORBITAL_SECRETS_FILE`, see
+[Python web apps](#python-web-apps-gradio-dash-fastapi)). Static sites have
+no secrets:
 
 ```toml
 api_key = "sk-..."
@@ -294,5 +358,8 @@ button on the app page.
   (S3, databases, …).
 - Webhook redeploys are rate-limited (bursts are coalesced).
 - Keep memory below the app limit; cache with `st.cache_data` judiciously.
-- The app must listen as a standard Streamlit script — no custom servers,
-  ports, or Procfiles; the platform runs `streamlit run <main file>`.
+- A Streamlit app is a standard Streamlit script: the platform runs
+  `streamlit run <main file>`. For anything else Python serves — a custom
+  server, Gradio, Dash, FastAPI… — use a
+  [Python web app](#python-web-apps-gradio-dash-fastapi): one command, one
+  port (`$PORT`), no Procfile or Dockerfile.

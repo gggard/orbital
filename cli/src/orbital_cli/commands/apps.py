@@ -23,6 +23,7 @@ apps_app = typer.Typer(help="Create, inspect, update and delete apps.", no_args_
 class AppType(StrEnum):
     streamlit = "streamlit"
     static = "static"
+    python = "python"
 
 
 class WaitTarget(StrEnum):
@@ -57,6 +58,8 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("storage", "storage_size"),
     ("build command", "build_command"),
     ("output dir", "output_dir"),
+    ("start command", "start_command"),
+    ("health path", "health_path"),
     ("public", "public"),
     ("allowed groups", "allowed_groups"),
     ("owner groups", "owner_groups"),
@@ -102,6 +105,8 @@ def settings_payload(
     python_version: str | None,
     build_command: str | None,
     output_dir: str | None,
+    start_command: str | None,
+    health_path: str | None,
     public: bool | None,
     allowed_groups: list[str] | None,
     owner_groups: list[str] | None,
@@ -118,6 +123,8 @@ def settings_payload(
         "python_version": python_version,
         "build_command": build_command,
         "output_dir": output_dir,
+        "start_command": start_command,
+        "health_path": health_path,
         "public": public,
         # repeatable options: an empty list means "not given"
         "allowed_groups": allowed_groups or None,
@@ -134,9 +141,20 @@ def settings_payload(
 
 BRANCH = typer.Option(None, "--branch", help="Git branch to track [create default: main]")
 MAIN_FILE = typer.Option(None, "--main-file", help="Streamlit entry point")
-PYTHON = typer.Option(None, "--python-version", help="Python version (streamlit)")
+PYTHON = typer.Option(None, "--python-version", help="Python version (streamlit, python)")
 BUILD_COMMAND = typer.Option(None, "--build-command", help="npm build command (static)")
 OUTPUT_DIR = typer.Option(None, "--output-dir", help="Directory served (static)")
+START_COMMAND = typer.Option(
+    None,
+    "--start-command",
+    metavar="COMMAND",
+    help="Command that starts the app, run from the repository root without a shell; "
+    "it must listen on $PORT, all interfaces, e.g. "
+    "'uvicorn main:app --host 0.0.0.0 --port $PORT' (python; required)",
+)
+HEALTH_PATH = typer.Option(
+    None, "--health-path", metavar="PATH", help="Path the probes request [default: /] (python)"
+)
 PUBLIC = typer.Option(
     None, "--public/--private", help="Public, or behind login", show_default=False
 )
@@ -151,7 +169,7 @@ STORAGE_SIZE = typer.Option(
     None,
     "--storage-size",
     metavar="SIZE",
-    help="Persistent volume at $ORBITAL_DATA_DIR (/data), e.g. 1Gi (streamlit; "
+    help="Persistent volume at $ORBITAL_DATA_DIR (/data), e.g. 1Gi (streamlit, python; "
     "if the platform offers it). It can grow, never shrink; deleting the app deletes it",
 )
 GIT_CREDENTIAL = typer.Option(
@@ -198,6 +216,8 @@ def create_app(
     python_version: str | None = PYTHON,
     build_command: str | None = BUILD_COMMAND,
     output_dir: str | None = OUTPUT_DIR,
+    start_command: str | None = START_COMMAND,
+    health_path: str | None = HEALTH_PATH,
     public: bool | None = PUBLIC,
     allowed_group: list[str] = ALLOWED,
     owner_group: list[str] = OWNERS,
@@ -228,6 +248,8 @@ def create_app(
             python_version=python_version,
             build_command=build_command,
             output_dir=output_dir,
+            start_command=start_command,
+            health_path=health_path,
             public=public,
             allowed_groups=allowed_group,
             owner_groups=owner_group,
@@ -258,7 +280,14 @@ def create_app(
     show_app(created)
 
 
-REBUILD_FIELDS = ("branch", "main_file", "python_version", "build_command", "output_dir")
+REBUILD_FIELDS = (
+    "branch",
+    "main_file",
+    "python_version",
+    "build_command",
+    "output_dir",
+    "start_command",
+)
 
 
 @apps_app.command("update")
@@ -269,6 +298,8 @@ def update_app(
     python_version: str | None = PYTHON,
     build_command: str | None = BUILD_COMMAND,
     output_dir: str | None = OUTPUT_DIR,
+    start_command: str | None = START_COMMAND,
+    health_path: str | None = HEALTH_PATH,
     public: bool | None = PUBLIC,
     allowed_group: list[str] = ALLOWED,
     owner_group: list[str] = OWNERS,
@@ -287,7 +318,8 @@ def update_app(
     timeout: float = timeout_option(),
 ) -> None:
     """Change an app's settings. Changing the branch, main file, Python
-    version, build command or output dir triggers a rebuild; adding or
+    version, build command, output dir or start command triggers a rebuild;
+    a new health path restarts the app; adding or
     growing storage restarts the app (with a few seconds of downtime);
     changing the git credential does neither (redeploy to build with it)."""
     s = get_state()
@@ -299,6 +331,8 @@ def update_app(
         python_version=python_version,
         build_command=build_command,
         output_dir=output_dir,
+        start_command=start_command,
+        health_path=health_path,
         public=public,
         allowed_groups=allowed_group,
         owner_groups=owner_group,
@@ -318,7 +352,7 @@ def update_app(
     before = resolve_app(s.client, app)
     updated = s.client.patch(f"/apps/{before['id']}", json=payload)
     rebuild = any(updated.get(f) != before.get(f) for f in REBUILD_FIELDS)
-    # new storage restarts a running app without a rebuild (a sleeping one
+    # new storage or a new health path restarts a running app without a rebuild (a sleeping one
     # gets it when it wakes)
     restart = not rebuild and bool(updated.get("restart_pending"))
     if rebuild:

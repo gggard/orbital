@@ -688,6 +688,10 @@ export interface components {
             build_command: string | null;
             /** Output Dir */
             output_dir: string;
+            /** Start Command */
+            start_command: string | null;
+            /** Health Path */
+            health_path: string | null;
             /** Public */
             public: boolean;
             /** Allowed Groups */
@@ -878,6 +882,10 @@ export interface components {
              * @default .
              */
             output_dir?: string;
+            /** Start Command */
+            start_command?: string | null;
+            /** Health Path */
+            health_path?: string | null;
             /**
              * Public
              * @default true
@@ -935,6 +943,10 @@ export interface components {
             build_command: string | null;
             /** Output Dir */
             output_dir: string;
+            /** Start Command */
+            start_command: string | null;
+            /** Health Path */
+            health_path: string | null;
             /** Public */
             public: boolean;
             /** Allowed Groups */
@@ -1003,7 +1015,7 @@ export interface components {
          * AppType
          * @enum {string}
          */
-        AppType: "streamlit" | "static";
+        AppType: "streamlit" | "static" | "python";
         /** AppUpdate */
         AppUpdate: {
             /** Branch */
@@ -1016,6 +1028,10 @@ export interface components {
             build_command?: string | null;
             /** Output Dir */
             output_dir?: string | null;
+            /** Start Command */
+            start_command?: string | null;
+            /** Health Path */
+            health_path?: string | null;
             /** Public */
             public?: boolean | null;
             /** Allowed Groups */

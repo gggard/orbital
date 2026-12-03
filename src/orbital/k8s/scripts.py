@@ -2,9 +2,10 @@
 
 fetch.sh  - clones the repo at the requested branch/commit (init container
             "fetch", alpine/git), with the app's git credential if it has one
-detect.sh - branches on APP_TYPE: for streamlit apps, detects the Python
-            dependency file and checks packages.txt against the admin's
-            allowlist per SPEC §4.3; for static apps, optionally runs an npm
+detect.sh - branches on APP_TYPE: for streamlit and python apps, detects
+            the Python dependency file and checks packages.txt against the
+            admin's allowlist per SPEC §4.3 (a python app runs its own start
+            command, issue #361); for static apps, optionally runs an npm
             build. Either way, generates a Dockerfile (init container
             "detect": it never sees the git credential).
 build.sh  - builds and pushes the image with rootless BuildKit (daemonless)
@@ -139,11 +140,24 @@ if [ "$APP_TYPE" = "static" ]; then
   exit 0
 fi
 
-if [ ! -f "$MAIN_FILE" ]; then
-  echo "[detect] ERROR: main file '$MAIN_FILE' not found in repository"
-  exit 1
+if [ "$APP_TYPE" = "python" ]; then
+  # A Python web app (issue #361): its start command, split and checked by
+  # the control plane, arrives as the image's CMD - a JSON array on one line
+  # (START_COMMAND_JSON). It runs from the repository root, where the
+  # dependency file and packages.txt are looked for.
+  START_COMMAND_JSON="${START_COMMAND_JSON:-}"
+  case "$START_COMMAND_JSON" in
+    "["*"]") ;;
+    *) echo "[detect] ERROR: python app without a start command"; exit 1 ;;
+  esac
+  MAIN_DIR="."
+else
+  if [ ! -f "$MAIN_FILE" ]; then
+    echo "[detect] ERROR: main file '$MAIN_FILE' not found in repository"
+    exit 1
+  fi
+  MAIN_DIR=$(dirname -- "$MAIN_FILE")
 fi
-MAIN_DIR=$(dirname -- "$MAIN_FILE")
 
 DEP_TYPE=""
 DEP_DIR=""
@@ -296,8 +310,15 @@ esac
   echo "USER 1000"
   echo "ENV HOME=/home/appuser"
   echo "EXPOSE 8501"
-  printf 'CMD ["streamlit", "run", "%s", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--client.showErrorDetails=false", "--server.enableXsrfProtection=true", "--browser.gatherUsageStats=false"]\n' "$MAIN_FILE"
+  if [ "$APP_TYPE" = "python" ]; then
+    printf '%s\n' "CMD $START_COMMAND_JSON"
+  else
+    printf 'CMD ["streamlit", "run", "%s", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--client.showErrorDetails=false", "--server.enableXsrfProtection=true", "--browser.gatherUsageStats=false"]\n' "$MAIN_FILE"
+  fi
 } >> "$DF"
+if [ "$APP_TYPE" = "python" ]; then
+  printf '%s\n' "[detect] start command: $START_COMMAND_JSON"
+fi
 
 echo "[detect] generated Dockerfile:"
 cat "$DF"

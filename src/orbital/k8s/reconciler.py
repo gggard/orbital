@@ -783,15 +783,21 @@ class Reconciler:
             )
 
     def _ensure_base_path(self, app: App):
-        """Converge the pod's Streamlit baseUrlPath when routing_mode changes.
+        """Converge the pod's base path when routing_mode changes: Streamlit's
+        baseUrlPath, a python app's ORBITAL_BASE_PATH (issue #361).
 
         Static apps have no equivalent env var (see resources.deployment),
         so there's nothing to converge - and without this guard they'd look
         like a permanent mismatch (env absent vs. desired path set) and get
         redeployed on every tick in path-routing mode.
         """
-        if app.app_type != AppType.streamlit:
+        if app.app_type == AppType.static:
             return
+        variable = (
+            "STREAMLIT_SERVER_BASE_URL_PATH"
+            if app.app_type == AppType.streamlit
+            else resources.BASE_PATH_ENV
+        )
         dep = _not_found_ok(
             client.apps_v1().read_namespaced_deployment,
             resources.name_for(app),
@@ -800,7 +806,7 @@ class Reconciler:
         if dep is None or not app.current_image:
             return
         env = dep.spec.template.spec.containers[0].env or []
-        current = next((e.value for e in env if e.name == "STREAMLIT_SERVER_BASE_URL_PATH"), "")
+        current = next((e.value for e in env if e.name == variable), "")
         desired = self.settings.base_url_path(app.slug)
         if current != desired:
             log.info(

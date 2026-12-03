@@ -59,14 +59,19 @@ app moves through `building → deploying → running` (poll `GET /apps/{id}` or
 tail logs to watch it, see [Monitoring](#monitoring-an-app) below).
 
 **Request body** (`AppCreate`): `slug` (DNS-safe, e.g. `my-app`), `repo_url`,
-`branch` (default `main`), `app_type` (`streamlit` or `static`, default
-`streamlit`), `public` (default `true`), `allowed_groups`, `secrets_toml`,
+`branch` (default `main`), `app_type` (`streamlit`, `python` or `static`,
+default `streamlit`; it can't change later), `public` (default `true`), `allowed_groups`, `secrets_toml`,
 `hibernate_enabled`, `hibernate_after_seconds`, `git_credential_id` (a
 private repository, see [below](#deploying-from-a-private-repository)).
 
-Two more fields depend on `app_type` and are rejected for the other type:
+More fields depend on `app_type` and are rejected (422) for the other types:
 
-- **`streamlit`**: `main_file` (default `streamlit_app.py`), `python_version`.
+- **`streamlit`**: `main_file` (default `streamlit_app.py`), `python_version`,
+  `storage_size`.
+- **`python`** (a Python web app: Gradio, Dash, Panel, Shiny, FastAPI,
+  Flask…): `start_command` (required), `health_path` (default `/`),
+  `python_version`, `storage_size`. See
+  [Deploying a Python web app](#deploying-a-python-web-app).
 - **`static`**: `build_command` (optional; unset serves the repo as-is,
   otherwise runs an npm build - requires a `package.json`), `output_dir`
   (default `.`; the directory served, or the build output directory when
@@ -149,6 +154,35 @@ curl -sX POST "$BASE/apps" \
       }'
 ```
 
+### Deploying a Python web app
+
+Same endpoint, `app_type: "python"`, with the command that starts the app.
+It's built like a Streamlit app (the dependency file and `packages.txt` from
+the repository root) and runs `start_command` from the repository root,
+**without a shell**: the server splits it into words like a shell would
+(`shlex`) and replaces `$PORT` / `${PORT}` with the port the app must listen
+on, on all interfaces. A command it can't split (an unclosed quote), with
+control characters, longer than 500 characters or starting with an option is
+refused (422). The probes request `health_path`. Secrets reach the app as
+TOML in the file `ORBITAL_SECRETS_FILE` names; under path routing, the
+prefix is in `ORBITAL_BASE_PATH` and `SCRIPT_NAME`.
+
+```bash
+curl -sX POST "$BASE/apps" \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "slug": "pricing-api",
+        "repo_url": "https://github.com/org/pricing-api",
+        "app_type": "python",
+        "start_command": "uvicorn main:app --host 0.0.0.0 --port $PORT",
+        "health_path": "/docs"
+      }'
+```
+
+`PATCH /apps/{id}` with a new `start_command` rebuilds the app
+(`pending_action: "deploy"`); a new `health_path` restarts it with the
+current image (`restart_pending` until it has).
+
 ### Deploying from a private repository
 
 Create a git credential, then give its id as `git_credential_id`. The
@@ -176,7 +210,7 @@ tokens only over `https://` URLs.
 ### Persistent storage
 
 Where the platform offers it (`GET /me` says `storage_enabled`, with its
-`storage_max_size`), a Streamlit app can have a volume of its own, mounted
+`storage_max_size`), a Streamlit or Python web app can have a volume of its own, mounted
 at `/data` (`ORBITAL_DATA_DIR`): `storage_size` in `POST /apps` or
 `PATCH /apps/{id}`, a whole size in `Mi`, `Gi` or `Ti` (e.g. `"1Gi"`) up to
 that maximum. It can grow, never shrink (422), and adding or growing it

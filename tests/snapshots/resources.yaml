@@ -368,6 +368,300 @@
         - name: home
           emptyDir:
             sizeLimit: 1Gi
+'deployment: python web app with secrets':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: registry.example.com/apps/z@sha256:22
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          - name: PORT
+            value: '8501'
+          - name: ORBITAL_SECRETS_FILE
+            value: /etc/orbital/secrets.toml
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+          - name: secrets
+            mountPath: /etc/orbital/secrets.toml
+            subPath: secrets.toml
+            readOnly: true
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: secrets
+          secret:
+            secretName: app-0123456789ab-secrets
+'deployment: python web app, path routing':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: RollingUpdate
+      rollingUpdate:
+        maxUnavailable: 0
+        maxSurge: 1
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          - name: PORT
+            value: '8501'
+          - name: ORBITAL_BASE_PATH
+            value: /app/sales
+          - name: SCRIPT_NAME
+            value: /app/sales
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /app/sales/healthz
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /app/sales/healthz
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+'deployment: python web app with persistent storage':
+  apiVersion: apps/v1
+  kind: Deployment
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+  spec:
+    replicas: 1
+    selector:
+      matchLabels:
+        app.orbital.io/app-id: 0123456789ab
+    strategy:
+      type: Recreate
+    template:
+      metadata:
+        labels:
+          app.orbital.io/managed-by: control-plane
+          app.orbital.io/app-id: 0123456789ab
+        annotations:
+          app.orbital.io/restarted-at: '2026-12-01T12:00:00+00:00'
+      spec:
+        automountServiceAccountToken: false
+        imagePullSecrets:
+        - name: orbital-registry-pull
+        terminationGracePeriodSeconds: 35
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          fsGroup: 1000
+          seccompProfile:
+            type: RuntimeDefault
+          fsGroupChangePolicy: OnRootMismatch
+        containers:
+        - name: app
+          image: img
+          imagePullPolicy: IfNotPresent
+          ports:
+          - containerPort: 8501
+          env:
+          - name: HOME
+            value: /home/appuser
+          - name: PORT
+            value: '8501'
+          - name: ORBITAL_DATA_DIR
+            value: /data
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+              - ALL
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                - sleep
+                - '5'
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: home
+            mountPath: /home/appuser
+          - name: data
+            mountPath: /data
+        volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: home
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: data
+          persistentVolumeClaim:
+            claimName: app-0123456789ab
 'deployment: no registry credential':
   apiVersion: apps/v1
   kind: Deployment
@@ -720,6 +1014,34 @@ registry pull secret:
     ingressClassName: nginx
     rules:
     - host: handbook.apps.example.com
+      http:
+        paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: app-0123456789ab
+              port:
+                number: 80
+'ingress: python web app':
+  apiVersion: networking.k8s.io/v1
+  kind: Ingress
+  metadata:
+    name: app-0123456789ab
+    namespace: streamlit-apps
+    labels:
+      app.orbital.io/managed-by: control-plane
+      app.orbital.io/app-id: 0123456789ab
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+      nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+      nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab?ip=$remote_addr
+      nginx.ingress.kubernetes.io/mirror-request-body: 'off'
+  spec:
+    ingressClassName: nginx
+    rules:
+    - host: api.apps.example.com
       http:
         paths:
         - path: /

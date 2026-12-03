@@ -92,6 +92,24 @@ asking for a package that isn't allowed (`not-allowed/`) fails to build
 the platform's apt proxy or mirror. Like the static site, the fixture is
 deployed from `ORBITAL_E2E_STATIC_REPO` and `_BRANCH`.
 
+### Python web apps
+
+`test_cluster_python_app.py` (issue #361) deploys the FastAPI app of
+`e2e/fixtures/python-fastapi` as a `python` app, from
+`ORBITAL_E2E_STATIC_REPO` and `_BRANCH` like the static site: its
+dependencies come from this repository's root `uv.lock` (the dependency file
+of a python app is looked for at the root), and its start command points
+uvicorn at the fixture with `--app-dir`. The build log shows the command
+baked into the image with `$PORT` replaced; through the ingress, the app
+answers at its health path and reports its port, its secrets file and uid
+1000; a new health path restarts it without a rebuild. Needs only the CLI
+and the ingress, plus build pods that can reach PyPI.
+
+The local tier deploys a Gradio and a FastAPI app through the CLI and
+`orbital.toml` (`test_cli_local.py::test_python_web_apps`), and runs the
+FastAPI fixture with the exact command the build generates
+(`test_the_generated_command_serves_the_fastapi_fixture`).
+
 ### Failure injection
 
 `test_cluster_failures.py` (issue #304) breaks things while

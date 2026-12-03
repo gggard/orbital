@@ -43,6 +43,8 @@ _STR = (
     "python_version",
     "build_command",
     "output_dir",
+    "start_command",
+    "health_path",
     "git_credential",
     "storage_size",
 )
@@ -55,11 +57,26 @@ _TABLES = {
     },
     "poll": {"enabled": ("poll_enabled", bool), "interval_seconds": ("poll_interval_seconds", int)},
 }
-APP_TYPES = ("streamlit", "static")
-STREAMLIT_ONLY = ("main_file", "python_version", "storage_size")
-STATIC_ONLY = ("build_command", "output_dir")
+APP_TYPES = ("streamlit", "static", "python")
+# the keys that apply to some app types only (like the API's TYPE_FIELDS)
+TYPE_KEYS = {
+    "main_file": ("streamlit",),
+    "python_version": ("streamlit", "python"),
+    "storage_size": ("streamlit", "python"),
+    "build_command": ("static",),
+    "output_dir": ("static",),
+    "start_command": ("python",),
+    "health_path": ("python",),
+}
 IMMUTABLE = ("repo_url", "app_type")  # can't be PATCHed; slug is the identity
-REBUILD_FIELDS = ("branch", "main_file", "python_version", "build_command", "output_dir")
+REBUILD_FIELDS = (
+    "branch",
+    "main_file",
+    "python_version",
+    "build_command",
+    "output_dir",
+    "start_command",
+)
 SET_FIELDS = ("allowed_groups", "owner_groups")  # order doesn't matter
 CASE_INSENSITIVE_SET_FIELDS = ("tags",)  # the server dedupes tags case-insensitively
 # manifest keys shown by the API under another name
@@ -108,10 +125,11 @@ def parse(text: str, source: str = "orbital.toml") -> dict[str, Any]:
     app_type = spec.setdefault("app_type", "streamlit")
     if app_type not in APP_TYPES:
         raise usage(f"{source}: app_type must be one of {', '.join(APP_TYPES)}")
-    wrong = STATIC_ONLY if app_type == "streamlit" else STREAMLIT_ONLY
-    for key in wrong:
-        if key in spec:
+    for key, types in TYPE_KEYS.items():
+        if key in spec and app_type not in types:
             raise usage(f"{source}: {key} does not apply to {app_type} apps")
+    if app_type == "python" and "start_command" not in spec:
+        raise usage(f"{source}: python apps need a start_command")
     for key in ("hibernate_after_seconds", "poll_interval_seconds"):
         if key in spec and spec[key] <= 0:
             raise usage(f"{source}: {key.replace('_', '.', 1)} must be positive")
@@ -136,6 +154,8 @@ def load(path: Path) -> dict[str, Any]:
 def _norm(key: str, value: Any) -> Any:
     if key == "git_credential":
         return value or None  # "" and None: no credential
+    if key == "start_command" and isinstance(value, str):
+        return value.strip()  # as the server stores it
     if key == "storage_size" and isinstance(value, str):
         size = re.fullmatch(r"([0-9]+)(Mi|Gi|Ti)", value)
         if size:
@@ -237,4 +257,6 @@ def plan(spec: dict[str, Any], app: dict | None, *, redeploy: bool) -> Plan:
         result.reason = "no redeploy (--no-redeploy)"
         if "storage_size" in changes:
             result.reason += "; the app restarts with its new storage"
+        elif "health_path" in changes:
+            result.reason += "; the app restarts with its new health path"
     return result

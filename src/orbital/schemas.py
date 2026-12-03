@@ -1,4 +1,6 @@
+import json
 import re
+import shlex
 from datetime import datetime
 from typing import Literal
 
@@ -97,6 +99,66 @@ def _storage_size(v: str | None) -> str | None:
     return v
 
 
+# Python web apps (issue #361). start_command is split with shlex and run
+# without a shell, from the repository root: the control plane turns it into
+# the image's CMD, a JSON array (k8s/scripts.py, detect.sh), so no character
+# of it can reach a shell or start another Dockerfile instruction. Control
+# characters are refused all the same (a newline would be a second command
+# to a reader, and is never what was meant).
+MAX_START_COMMAND_LENGTH = 500
+MAX_START_COMMAND_WORDS = 100
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+# $PORT and ${PORT}, not $PORTS: replaced by the port the platform runs the
+# app on, as a shell would (there is none)
+_PORT_VARIABLE = re.compile(r"\$(?:\{PORT\}|PORT(?![A-Za-z0-9_]))")
+# the path the probes request: a URL path, optionally with a query string
+MAX_HEALTH_PATH_LENGTH = 200
+HEALTH_PATH_RE = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*")
+
+
+def _start_command(v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("start_command must not be empty")
+    if len(v) > MAX_START_COMMAND_LENGTH:
+        raise ValueError(f"start_command must be at most {MAX_START_COMMAND_LENGTH} characters")
+    if _CONTROL_CHARS.search(v):
+        raise ValueError("start_command must be a single line, without control characters")
+    try:
+        words = shlex.split(v)
+    except ValueError as e:  # an unclosed quote, a trailing backslash
+        raise ValueError(f"start_command can't be split into words: {e}") from e
+    if not words or not words[0]:
+        raise ValueError("start_command must start with a program name")
+    if words[0].startswith("-"):
+        raise ValueError("start_command must start with a program name, not an option")
+    if len(words) > MAX_START_COMMAND_WORDS:
+        raise ValueError(f"start_command must have at most {MAX_START_COMMAND_WORDS} words")
+    return v
+
+
+def start_command_argv(command: str, port: int) -> list[str]:
+    """The program and arguments a python app's container runs: the command
+    split like a shell would (shlex), each $PORT / ${PORT} replaced by the
+    app's port. No other expansion: no shell runs it."""
+    return [_PORT_VARIABLE.sub(str(port), word) for word in shlex.split(command)]
+
+
+def start_command_cmd(command: str, port: int) -> str:
+    """start_command_argv as a Dockerfile exec-form CMD argument: a JSON
+    array, on one line (json.dumps escapes newlines and quotes)."""
+    return json.dumps(start_command_argv(command, port))
+
+
+def _health_path(v: str) -> str:
+    if len(v) > MAX_HEALTH_PATH_LENGTH or not HEALTH_PATH_RE.fullmatch(v):
+        raise ValueError(
+            "health_path must be a URL path starting with '/' "
+            f"(at most {MAX_HEALTH_PATH_LENGTH} characters, no spaces)"
+        )
+    return v
+
+
 def _branch(v: str) -> str:
     """A branch name git accepts (git check-ref-format --branch), that can't
     be read as an option or a path."""
@@ -112,7 +174,45 @@ def _branch(v: str) -> str:
     return v
 
 
-class AppCreate(BaseModel):
+# The fields that apply to some app types only (app_type can't change).
+# output_dir's default "." is accepted for every type.
+TYPE_FIELDS: dict[str, tuple[AppType, ...]] = {
+    "main_file": (AppType.streamlit,),
+    "python_version": (AppType.streamlit, AppType.python),
+    "build_command": (AppType.static,),
+    "output_dir": (AppType.static,),
+    "start_command": (AppType.python,),
+    "health_path": (AppType.python,),
+    "storage_size": (AppType.streamlit, AppType.python),
+}
+
+
+def _types(types: tuple[AppType, ...]) -> str:
+    return " and ".join(t.value for t in types)
+
+
+class _AppFieldChecks(BaseModel):
+    """The validators AppCreate and AppUpdate share (a field left out is None).
+    The fields stay declared in each model, which keeps their order in the API
+    schema."""
+
+    @field_validator("storage_size", check_fields=False)
+    @classmethod
+    def storage_size_valid(cls, v: str | None) -> str | None:
+        return _storage_size(v)
+
+    @field_validator("start_command", check_fields=False)
+    @classmethod
+    def start_command_valid(cls, v: str | None) -> str | None:
+        return _start_command(v) if v is not None else v
+
+    @field_validator("health_path", check_fields=False)
+    @classmethod
+    def health_path_valid(cls, v: str | None) -> str | None:
+        return _health_path(v) if v is not None else v
+
+
+class AppCreate(_AppFieldChecks):
     slug: str = Field(min_length=1, max_length=63)
     repo_url: str = Field(min_length=1)
     branch: str = Field(default="main", min_length=1)
@@ -121,6 +221,9 @@ class AppCreate(BaseModel):
     python_version: str | None = None  # streamlit only
     build_command: str | None = None  # static only; None = serve output_dir as-is
     output_dir: str = "."  # static only
+    # python only (issue #361): required; run from the repository root
+    start_command: str | None = None
+    health_path: str | None = None  # python only; defaults to "/"
     public: bool = True
     allowed_groups: list[str] = []
     owner_groups: list[str] | None = None  # default: the creator's groups
@@ -135,14 +238,9 @@ class AppCreate(BaseModel):
     # a private repository's credential (GET /git-credentials); its access
     # to the repository's branch is tested before the app is created
     git_credential_id: str | None = Field(default=None, max_length=12)
-    # streamlit only: a persistent volume of this size, mounted at /data
-    # (ORBITAL_DATA_DIR), where the platform offers it (GET /me)
+    # streamlit and python apps: a persistent volume of this size, mounted at
+    # /data (ORBITAL_DATA_DIR), where the platform offers it (GET /me)
     storage_size: str | None = Field(default=None, max_length=10)
-
-    @field_validator("storage_size")
-    @classmethod
-    def storage_size_valid(cls, v: str | None) -> str | None:
-        return _storage_size(v)
 
     @field_validator("repo_url")
     @classmethod
@@ -173,31 +271,30 @@ class AppCreate(BaseModel):
 
     @model_validator(mode="after")
     def _type_specific_fields(self) -> "AppCreate":
-        if self.app_type == AppType.streamlit:
-            if self.main_file is None:
-                self.main_file = "streamlit_app.py"
-            if self.build_command is not None:
-                raise ValueError("build_command is only valid for static apps")
-            if self.output_dir != ".":
-                raise ValueError("output_dir is only valid for static apps")
-        else:
-            if self.main_file is not None:
-                raise ValueError("main_file is only valid for streamlit apps")
-            if self.python_version is not None:
-                raise ValueError("python_version is only valid for streamlit apps")
-            if self.secrets_toml:
-                raise ValueError("secrets_toml is not supported for static apps")
-            if self.storage_size is not None:
-                raise ValueError("storage_size is only valid for streamlit apps")
+        for field in TYPE_FIELDS:
+            value = getattr(self, field)
+            if self.app_type not in TYPE_FIELDS[field] and value not in (None, "."):
+                raise ValueError(f"{field} is only valid for {_types(TYPE_FIELDS[field])} apps")
+        if self.app_type == AppType.static and self.secrets_toml:
+            raise ValueError("secrets_toml is not supported for static apps")
+        if self.app_type == AppType.streamlit and self.main_file is None:
+            self.main_file = "streamlit_app.py"
+        if self.app_type == AppType.python:
+            if self.start_command is None:
+                raise ValueError("start_command is required for python apps")
+            if self.health_path is None:
+                self.health_path = "/"
         return self
 
 
-class AppUpdate(BaseModel):
+class AppUpdate(_AppFieldChecks):
     branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None
     python_version: str | None = None
     build_command: str | None = None
     output_dir: str | None = None
+    start_command: str | None = None  # rebuilds the app
+    health_path: str | None = None  # restarts the app
     public: bool | None = None
     allowed_groups: list[str] | None = None
     owner_groups: list[str] | None = None
@@ -219,11 +316,6 @@ class AppUpdate(BaseModel):
     @classmethod
     def branch_valid(cls, v: str | None) -> str | None:
         return _branch(v) if v is not None else v
-
-    @field_validator("storage_size")
-    @classmethod
-    def storage_size_valid(cls, v: str | None) -> str | None:
-        return _storage_size(v)
 
     @field_validator("main_file", "output_dir")
     @classmethod
@@ -295,6 +387,8 @@ class AppOut(BaseModel):
     python_version: str | None
     build_command: str | None
     output_dir: str
+    start_command: str | None
+    health_path: str | None
     public: bool
     allowed_groups: list[str]
     owner_groups: list[str]

@@ -120,6 +120,8 @@ def make_app(**overrides: Any) -> dict:
         "python_version": None,
         "build_command": None,
         "output_dir": ".",
+        "start_command": None,
+        "health_path": None,
         "public": True,
         "allowed_groups": [],
         "owner_groups": ["devs"],

@@ -151,6 +151,54 @@ describe("CreateAppDialog", () => {
     });
   });
 
+  it("creates a python web app from a framework template", async () => {
+    render(<CreateAppDialog open onClose={vi.fn()} />);
+    fillRequired("api");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /app type/i }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Python web app"));
+    expect(screen.queryByLabelText("Main file")).not.toBeInTheDocument();
+    // Gradio first, its command filled in
+    expect(screen.getByLabelText(/start command/i)).toHaveValue(
+      "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py",
+    );
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /framework/i }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("FastAPI"));
+    expect(screen.getByText("main.py defines app = FastAPI()")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Secrets (optional)"));
+    expect(screen.getByText(/\$ORBITAL_SECRETS_FILE/)).toBeInTheDocument();
+    fireEvent.click(deploy());
+
+    await vi.waitFor(() => expect(createApp).toHaveBeenCalled());
+    expect(createApp.mock.calls[0][0]).toMatchObject({
+      slug: "api",
+      app_type: "python",
+      start_command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
+      health_path: "/docs",
+      python_version: "3.12",
+    });
+    expect(createApp.mock.calls[0][0].main_file).toBeUndefined();
+  });
+
+  it("takes a custom command, and says what the API would refuse", () => {
+    render(<CreateAppDialog open onClose={vi.fn()} />);
+    fillRequired("api");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /app type/i }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Python web app"));
+    const command = screen.getByLabelText(/start command/i);
+    fireEvent.change(command, { target: { value: "  " } });
+    expect(screen.getByText("a start command is required")).toBeInTheDocument();
+    expect(deploy()).toBeDisabled();
+    fireEvent.change(command, { target: { value: "--port 1" } });
+    expect(screen.getByText(/not an option/)).toBeInTheDocument();
+    fireEvent.change(command, { target: { value: "python serve.py" } });
+    expect(screen.getByRole("combobox", { name: /framework/i })).toHaveTextContent("Other (custom command)");
+    fireEvent.change(screen.getByLabelText(/health check path/i), { target: { value: "healthz" } });
+    expect(screen.getByText(/a URL path starting with/)).toBeInTheDocument();
+    expect(deploy()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/health check path/i), { target: { value: "/healthz" } });
+    expect(deploy()).toBeEnabled();
+  });
+
   it("forces private apps when the platform restricts publishing", async () => {
     me = makeMe({ can_publish: false });
     render(<CreateAppDialog open onClose={vi.fn()} />);

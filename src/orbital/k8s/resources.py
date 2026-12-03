@@ -24,6 +24,12 @@ DATA_DIR = "/data"
 DATA_DIR_ENV = "ORBITAL_DATA_DIR"
 DATA_VOLUME = "data"
 
+# Python web apps (issue #361): their secrets, as TOML, at a fixed path named
+# by ORBITAL_SECRETS_FILE; their path-routing prefix in ORBITAL_BASE_PATH
+SECRETS_FILE = "/etc/orbital/secrets.toml"
+SECRETS_FILE_ENV = "ORBITAL_SECRETS_FILE"
+BASE_PATH_ENV = "ORBITAL_BASE_PATH"
+
 # in-namespace Service that lets the apps-namespace Ingress objects reach the
 # control plane (a different namespace) as the wake proxy and activity-beacon
 # backend (SPEC §5.6). Also the name of its companion Endpoints object, when
@@ -138,6 +144,18 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
             # path routing: Streamlit serves under the prefix (env var, no rebuild;
             # CLI flags in the image CMD don't set baseUrlPath so env wins)
             env.append({"name": "STREAMLIT_SERVER_BASE_URL_PATH", "value": base_path})
+    elif app.app_type == AppType.python:
+        # a Python web app (issue #361) listens on $PORT; under path routing
+        # it learns its prefix from ORBITAL_BASE_PATH and SCRIPT_NAME (WSGI
+        # servers such as gunicorn honour the latter) - best-effort, like
+        # static SPAs: an app that can't serve under a prefix breaks there
+        health_path = f"{base_path}{app.health_path or '/'}"
+        env.append({"name": "PORT", "value": str(settings.app_port)})
+        if base_path:
+            env.append({"name": BASE_PATH_ENV, "value": base_path})
+            env.append({"name": "SCRIPT_NAME", "value": base_path})
+        if app.secrets_toml:
+            env.append({"name": SECRETS_FILE_ENV, "value": SECRETS_FILE})
     else:
         # static apps have no generic base-path mechanism (best-effort under
         # path routing - see docs/ADMIN.md); nginx just serves at "/"
@@ -151,11 +169,17 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
         {"name": "tmp", "emptyDir": {"sizeLimit": "1Gi"}},
         {"name": "home", "emptyDir": {"sizeLimit": "1Gi"}},
     ]
-    if app.app_type == AppType.streamlit and app.secrets_toml:
+    if app.app_type != AppType.static and app.secrets_toml:
+        # Streamlit reads st.secrets from .streamlit/secrets.toml; a python
+        # app gets the same TOML at a fixed path, named by ORBITAL_SECRETS_FILE
         volume_mounts.append(
             {
                 "name": "secrets",
-                "mountPath": "/app/.streamlit/secrets.toml",
+                "mountPath": (
+                    "/app/.streamlit/secrets.toml"
+                    if app.app_type == AppType.streamlit
+                    else SECRETS_FILE
+                ),
                 "subPath": "secrets.toml",
                 "readOnly": True,
             }
@@ -364,8 +388,9 @@ def ingress(app: App, settings: Settings) -> dict:
         host = f"{app.slug}.{settings.apps_domain}"
         path = "/"
     annotations = {"nginx.ingress.kubernetes.io/proxy-body-size": "200m"}
-    if app.app_type == AppType.streamlit:
-        # Streamlit needs long-lived websockets; static apps get ingress
+    if app.app_type != AppType.static:
+        # Streamlit, and most Python web frameworks (Gradio, Shiny, Panel,
+        # NiceGUI...), need long-lived websockets; static apps get ingress
         # defaults, which is more correct (no reason to hang for an hour).
         annotations["nginx.ingress.kubernetes.io/proxy-read-timeout"] = "3600"
         annotations["nginx.ingress.kubernetes.io/proxy-send-timeout"] = "3600"

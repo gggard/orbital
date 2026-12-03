@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbital — self-hosted Streamlit &amp; static-site platform</title>
-<meta name="description" content="Self-hosted platform for deploying, running, and managing Streamlit apps and static sites on Kubernetes. Point it at a git repo and the app is live minutes later.">
-<meta property="og:title" content="Orbital — self-hosted Streamlit & static-site platform">
-<meta property="og:description" content="Point Orbital at a git repo — a Streamlit app or a static site — and it's live on its own subdomain minutes later, on your own Kubernetes cluster.">
+<title>Orbital — self-hosted platform for Streamlit, Python web apps &amp; static sites</title>
+<meta name="description" content="Self-hosted platform for deploying, running, and managing Streamlit apps, Python web apps (Gradio, Dash, Panel, Shiny, FastAPI, Flask) and static sites on Kubernetes. Point it at a git repo and the app is live minutes later.">
+<meta property="og:title" content="Orbital — self-hosted platform for Streamlit, Python web apps & static sites">
+<meta property="og:description" content="Point Orbital at a git repo — a Streamlit app, a Gradio, Dash or FastAPI app, or a static site — and it's live on its own subdomain minutes later, on your own Kubernetes cluster.">
 <meta property="og:image" content="https://gggard.github.io/orbital/images/apps-dashboard-mixed-types.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -90,21 +90,27 @@
   h1 .accent{color:var(--accent)}
   .rotator{display:inline-grid;vertical-align:top;text-align:center}
   .rotator-text{grid-area:1/1;white-space:nowrap;opacity:0}
-  .rotator-text.a{animation:rotate-a 6s ease-in-out infinite}
-  .rotator-text.b{animation:rotate-b 6s ease-in-out infinite}
+  .rotator-text.a{animation:rotate-a 9s ease-in-out infinite}
+  .rotator-text.b{animation:rotate-b 9s ease-in-out infinite}
+  .rotator-text.c{animation:rotate-c 9s ease-in-out infinite}
   @keyframes rotate-a{
-    0%,40%{opacity:1;transform:translateY(0)}
-    50%,90%{opacity:0;transform:translateY(-.3em)}
+    0%,27%{opacity:1;transform:translateY(0)}
+    33%,94%{opacity:0;transform:translateY(-.3em)}
     100%{opacity:1;transform:translateY(0)}
   }
   @keyframes rotate-b{
-    0%,40%{opacity:0;transform:translateY(.3em)}
-    50%,90%{opacity:1;transform:translateY(0)}
-    100%{opacity:0;transform:translateY(.3em)}
+    0%,27%{opacity:0;transform:translateY(.3em)}
+    33%,60%{opacity:1;transform:translateY(0)}
+    67%,100%{opacity:0;transform:translateY(-.3em)}
+  }
+  @keyframes rotate-c{
+    0%,60%{opacity:0;transform:translateY(.3em)}
+    67%,94%{opacity:1;transform:translateY(0)}
+    100%{opacity:0;transform:translateY(-.3em)}
   }
   @media (prefers-reduced-motion: reduce){
     .rotator-text.a{animation:none;opacity:1}
-    .rotator-text.b{animation:none;opacity:0}
+    .rotator-text.b,.rotator-text.c{animation:none;opacity:0}
   }
   .lede{font-size:1.15rem;color:var(--text-muted);max-width:640px;margin:0 auto 34px}
   .cta-row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-bottom:20px}
@@ -245,10 +251,11 @@
   <section class="hero">
     <div class="wrap">
       <span class="eyebrow">GPL-3.0 · self-hosted · Kubernetes-native</span>
-      <h1><span class="rotator"><span class="rotator-text a">Streamlit apps</span><span class="rotator-text b">Static sites</span></span> hosted on <span class="accent">your</span> cluster.</h1>
+      <h1><span class="rotator"><span class="rotator-text a">Streamlit apps</span><span class="rotator-text b">Python web apps</span><span class="rotator-text c">Static sites</span></span> hosted on <span class="accent">your</span> cluster.</h1>
       <p class="lede">
-        Point Orbital at a git repo — a Streamlit app or a static site — and
-        it's live on its own subdomain minutes later, with logs, automatic
+        Point Orbital at a git repo — a Streamlit app, a Gradio, Dash or
+        FastAPI app, or a static site — and it's live on its own subdomain
+        minutes later, with logs, automatic
         redeploys, and hibernation, all running on infrastructure you control.
       </p>
       <div class="cta-row">
@@ -275,7 +282,7 @@
         <div class="step">
           <div class="num">1</div>
           <h3>Point at a repo</h3>
-          <p>Give a git URL and branch — Streamlit or static. Streamlit dependencies resolve from <code>uv.lock</code>, <code>requirements.txt</code>, or <code>pyproject.toml</code>; static sites run an optional npm build, or serve the repo as-is.</p>
+          <p>Give a git URL and branch — Streamlit, any Python web app, or static. Python dependencies resolve from <code>uv.lock</code>, <code>requirements.txt</code>, or <code>pyproject.toml</code>; Python web apps run their own start command; static sites run an optional npm build, or serve the repo as-is.</p>
         </div>
         <div class="step">
           <div class="num">2</div>
@@ -295,7 +302,7 @@
     <div class="wrap">
       <div class="section-head">
         <span class="kicker">Capabilities</span>
-        <h2>Everything a team needs to run Streamlit apps and static sites</h2>
+        <h2>Everything a team needs to run Streamlit apps, Python web apps and static sites</h2>
         <p>Not just a deploy button — day-two operations are built in.</p>
       </div>
       <div class="features">
@@ -313,7 +320,15 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
           </div>
           <h3>Static sites, same workflow</h3>
-          <p>A second app type alongside Streamlit: serve a repo's files as-is, or set a build command (e.g. <code>npm run build</code>) and output directory for anything that needs a build step.</p>
+          <p>Serve a repo's files as-is, or set a build command (e.g. <code>npm run build</code>) and output directory for anything that needs a build step.</p>
+        </div>
+
+        <div class="feature">
+          <div class="icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </div>
+          <h3>Any Python web app</h3>
+          <p>Gradio, Dash, Panel, Shiny, NiceGUI, or a FastAPI or Flask service next to your dashboards: give the command that starts it — ready-made for the common frameworks — and it gets the same build, hardened runtime, sign-in and hibernation.</p>
         </div>
 
         <div class="feature">
@@ -329,7 +344,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </div>
           <h3>Secrets management</h3>
-          <p>TOML secrets edited in the dashboard, mounted at <code>.streamlit/secrets.toml</code> so <code>st.secrets</code> works exactly as it does locally (Streamlit apps).</p>
+          <p>TOML secrets edited in the dashboard, mounted at <code>.streamlit/secrets.toml</code> so <code>st.secrets</code> works exactly as it does locally — or, for Python web apps, in the file <code>$ORBITAL_SECRETS_FILE</code> names.</p>
         </div>
 
         <div class="feature">
@@ -435,7 +450,7 @@
 
         <div class="show-row reverse">
           <div class="show-copy">
-            <h3>Streamlit or static — one deploy flow</h3>
+            <h3>Streamlit, Python or static — one deploy flow</h3>
             <p>Pick the app type when you deploy. Static sites skip the Python fields entirely: an optional build command and an output directory are all they need.</p>
             <ul>
               <li>No build command — the repo's files are served as-is</li>
@@ -446,6 +461,22 @@
           <div class="show-media frame">
             <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
             <img src="images/static-app-create-dialog.png" alt="Orbital console: deploying a static site with a build command and output directory">
+          </div>
+        </div>
+
+        <div class="show-row">
+          <div class="show-copy">
+            <h3>Gradio, Dash, FastAPI… with one command</h3>
+            <p>A Python web app is built like a Streamlit app — same dependency detection, same hardened pod — and started by its own command. Pick a framework and the console fills it in.</p>
+            <ul>
+              <li>Templates for Gradio, Dash, Panel, Shiny for Python, FastAPI and Flask, or any command that serves HTTP on <code class="mono">$PORT</code></li>
+              <li>Run without a shell, baked into the image; a health check path you choose</li>
+              <li>Secrets, persistent storage, sign-in and hibernation, like every app</li>
+            </ul>
+          </div>
+          <div class="show-media frame">
+            <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+            <img src="images/python-app-create-dialog.png" alt="Orbital console: deploying a Python web app from the FastAPI template, with its start command and health check path">
           </div>
         </div>
       </div>
@@ -465,7 +496,7 @@
         </p>
         <ul class="arch-list">
           <li><span class="dot2"></span><div><b>FastAPI control plane</b><span>Reconciles desired state (in the database) against the cluster — the single brain that owns every Kubernetes write.</span></div></li>
-          <li><span class="dot2"></span><div><b>BuildKit in a Job</b><span>Each build runs isolated in the <code class="mono">streamlit-builds</code> namespace, non-root — cache-mount speedups for pip/uv, or an npm build stage for static sites.</span></div></li>
+          <li><span class="dot2"></span><div><b>BuildKit in a Job</b><span>Each build runs isolated in the <code class="mono">streamlit-builds</code> namespace, non-root — cache-mount speedups for pip/uv for Streamlit and Python web apps, or an npm build stage for static sites.</span></div></li>
           <li><span class="dot2"></span><div><b>Hardened app Deployments</b><span>One namespace for all apps, per-pod isolation: non-root, read-only rootfs, no service-account token.</span></div></li>
           <li><span class="dot2"></span><div><b>oauth2-proxy + your IdP</b><span>Private apps and the console itself sit behind OIDC login; roles and allowlists resolve from group claims.</span></div></li>
         </ul>
@@ -533,7 +564,7 @@
         <a href="https://github.com/gggard/orbital/issues" target="_blank" rel="noopener">Issues</a>
       </div>
     </div>
-    <p class="footer-note">Self-hosted platform for Streamlit apps and static sites on Kubernetes. Licensed under GPL-3.0.</p>
+    <p class="footer-note">Self-hosted platform for Streamlit apps, Python web apps and static sites on Kubernetes. Licensed under GPL-3.0.</p>
   </div>
 </footer>
 

@@ -189,3 +189,32 @@ def test_plan_to_dict():
         "redeploy": True,
         "reason": "redeploy (branch main)",
     }
+
+
+def test_python_apps():
+    """Python web apps (issue #361): start_command is required and belongs to
+    them; a new command rebuilds, a new health path restarts."""
+    base = 'slug = "demo"\nrepo_url = "https://github.com/x/y"\napp_type = "python"\n'
+    command = "uvicorn main:app --host 0.0.0.0 --port $PORT"
+    spec = manifest.parse(base + f'start_command = "{command}"\nhealth_path = "/healthz"\n')
+    assert (spec["start_command"], spec["health_path"]) == (command, "/healthz")
+    live = make_app(app_type="python", main_file=None, start_command=command,
+                    health_path="/healthz")  # fmt: skip
+    assert manifest.plan(spec, live, redeploy=False).action == "none"
+    # the server stores the command trimmed
+    padded = manifest.parse(base + f'start_command = "  {command} "\nhealth_path = "/healthz"\n')
+    assert manifest.plan(padded, live, redeploy=False).action == "none"
+    rebuilt = manifest.plan(spec, {**live, "start_command": "gradio app.py"}, redeploy=False)
+    assert rebuilt.rebuild_by_patch and rebuilt.redeploy
+    restarted = manifest.plan(spec, {**live, "health_path": "/"}, redeploy=False)
+    assert not restarted.redeploy
+    assert restarted.reason.endswith("; the app restarts with its new health path")
+    with pytest.raises(CliError, match="python apps need a start_command"):
+        manifest.parse(base)
+    with pytest.raises(CliError, match="main_file does not apply to python apps"):
+        manifest.parse(base + 'start_command = "x"\nmain_file = "app.py"\n')
+    for key in ("start_command", "health_path"):
+        with pytest.raises(CliError, match=f"{key} does not apply to streamlit apps"):
+            manifest.parse(f'slug = "a"\nrepo_url = "x"\n{key} = "/x"\n')
+    # python apps take a Python version and storage, like Streamlit ones
+    manifest.parse(base + 'start_command = "x"\npython_version = "3.12"\nstorage_size = "1Gi"\n')

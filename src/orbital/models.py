@@ -52,6 +52,7 @@ class UTCDateTime(TypeDecorator):
 class AppType(str, enum.Enum):
     streamlit = "streamlit"
     static = "static"
+    python = "python"  # a Python web app started by its own command (issue #361)
 
 
 class AppState(str, enum.Enum):
@@ -150,6 +151,11 @@ class App(Base):
     # static apps only: directory served (repo-relative, or build-stage
     # output-relative when build_command is set)
     output_dir: Mapped[str] = mapped_column(String(500), default=".")
+    # python apps only (issue #361): the command that starts the app, run
+    # from the repository root without a shell (split with shlex, baked into
+    # the image as its CMD), and the path its probes request
+    start_command: Mapped[str | None] = mapped_column(String(500), default=None)
+    health_path: Mapped[str | None] = mapped_column(String(200), default=None)
     public: Mapped[bool] = mapped_column(default=True)
     # OIDC groups allowed to open a private app; empty = any authenticated user
     allowed_groups: Mapped[list | None] = mapped_column(JSON, default=list)
