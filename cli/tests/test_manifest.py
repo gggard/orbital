@@ -89,6 +89,28 @@ def test_plan_compares_git_credential_names():
     assert manifest.plan(none, make_app(git_credential_name=None), redeploy=False).action == "none"
 
 
+def test_storage_size():
+    """Persistent storage (issue #360): streamlit only; 1024Mi is the 1Gi
+    the server may show, so no change; growing it changes the setting
+    without a rebuild."""
+    base = 'slug = "demo"\nrepo_url = "https://github.com/x/y"\n'
+    spec = manifest.parse(base + 'storage_size = "1Gi"')
+    assert spec["storage_size"] == "1Gi"
+    assert manifest.plan(spec, make_app(storage_size="1Gi"), redeploy=False).action == "none"
+    assert manifest.plan(spec, make_app(storage_size="1024Mi"), redeploy=False).action == "none"
+    plan = manifest.plan(spec, make_app(storage_size=None), redeploy=False)
+    assert plan.changes == {"storage_size": {"from": None, "to": "1Gi"}}
+    assert not plan.rebuild_by_patch and not plan.redeploy
+    assert plan.reason == "no redeploy (--no-redeploy); the app restarts with its new storage"
+    # left to the server, which says what's wrong
+    odd = manifest.parse(base + 'storage_size = "1G"')
+    assert manifest.plan(odd, make_app(storage_size="1Gi"), redeploy=False).action == "update"
+    with pytest.raises(CliError, match="storage_size does not apply to static apps"):
+        manifest.parse('slug = "a"\nrepo_url = "x"\napp_type = "static"\nstorage_size = "1Gi"')
+    with pytest.raises(CliError, match="storage_size must be a str"):
+        manifest.parse('slug = "a"\nrepo_url = "x"\nstorage_size = 1')
+
+
 def test_load_missing_file(tmp_path):
     with pytest.raises(CliError) as e:
         manifest.load(tmp_path / "nope.toml")

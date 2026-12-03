@@ -125,6 +125,15 @@ describe("AppCard", () => {
     await waitFor(() => expect(onAction).toHaveBeenCalledWith("deleting my-app"));
   });
 
+  it("says the delete takes the app's volume and its data", async () => {
+    render(<AppCard app={app({ storage_size: "2Gi" })} readOnly={false} onAction={vi.fn()} />);
+    openOverflowMenu();
+    fireEvent.click(await screen.findByText("Delete…"));
+    expect(
+      screen.getByText(/This also deletes its 2Gi volume and all the data on it\./),
+    ).toBeInTheDocument();
+  });
+
   it("hides mutating controls in read-only mode", () => {
     render(<AppCard app={app()} readOnly onAction={vi.fn()} />);
     expect(screen.queryByLabelText("Redeploy (rebuild from git)")).not.toBeInTheDocument();

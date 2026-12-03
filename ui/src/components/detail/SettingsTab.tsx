@@ -23,6 +23,12 @@ import {
   choiceFor,
   withRepositoryAccess,
 } from "@/lib/gitcred";
+import {
+  DATA_DIR,
+  storageChanged,
+  storageSizeError,
+  volumeDeletionWarning,
+} from "@/lib/storage";
 import type { AppOut } from "@/lib/types";
 
 const PYTHON_VERSIONS = ["3.12"];
@@ -150,6 +156,106 @@ export function WebhookSecret({
         onClose={() => setConfirmRemove(false)}
       />
     </Stack>
+  );
+}
+
+// Persistent storage (issue #360): added or grown, never shrunk; either
+// restarts the app on its volume (a sleeping app gets it when it wakes).
+export function PersistentStorage({
+  app,
+  onSaved,
+}: Readonly<{ app: AppOut; onSaved: (msg: string) => void }>) {
+  const { data: me } = useMe();
+  const [size, setSize] = useState(app.storage_size ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const changed = storageChanged(app, size);
+  const sizeError = changed ? storageSizeError(size, app.storage_size, me?.storage_max_size ?? null) : "";
+  const offered = !!me?.storage_enabled;
+
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await patchApp(app.id, { storage_size: size.trim() });
+      setSize(saved.storage_size ?? "");
+      onSaved(
+        `${app.storage_size ? "volume grown" : "persistent storage added"} — ` +
+          (saved.restart_pending ? "the app restarts on it" : "the app gets it when it next starts"),
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardContent>
+        <Typography variant="h6" gutterBottom>
+          Persistent storage
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          {app.storage_size ? (
+            <>
+              A <b>{app.storage_size}</b> volume of the app&apos;s own, at <b>{DATA_DIR}</b>{" "}
+              (<code>$ORBITAL_DATA_DIR</code>). Its files survive restarts, redeploys and
+              hibernation; deleting the app deletes them.
+            </>
+          ) : (
+            <>
+              A volume of the app&apos;s own at <b>{DATA_DIR}</b> (<code>$ORBITAL_DATA_DIR</code>),
+              for files that must survive restarts, redeploys and hibernation. The rest of the
+              container&apos;s filesystem starts empty every time.
+            </>
+          )}
+        </Typography>
+        {error && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {error}
+          </Alert>
+        )}
+        {offered ? (
+          <Stack spacing={2}>
+            <TextField
+              label={app.storage_size ? "Size" : "Size (e.g. 1Gi)"}
+              size="small"
+              sx={{ maxWidth: 260 }}
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              error={!!sizeError}
+              helperText={
+                sizeError ||
+                `${app.storage_size ? "can grow, never shrink" : "it can grow later, never shrink"}` +
+                  (me?.storage_max_size ? ` · maximum: ${me.storage_max_size}` : "")
+              }
+            />
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+              <Button
+                variant="contained"
+                startIcon={<SaveIcon />}
+                disabled={!changed || !!sizeError}
+                loading={busy}
+                onClick={save}
+              >
+                {app.storage_size ? "Grow" : "Add storage"}
+              </Button>
+              {changed && !sizeError && (
+                <Typography variant="caption" color="text.secondary">
+                  the app restarts, with a few seconds of downtime
+                </Typography>
+              )}
+            </Stack>
+          </Stack>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            This platform doesn&apos;t offer persistent storage
+            {app.storage_size ? " to new apps, so the volume can't grow." : "."}
+          </Typography>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -450,6 +556,10 @@ export default function SettingsTab({
         </CardContent>
       </Card>
 
+      {!isStatic && (me?.storage_enabled || app.storage_size) && (
+        <PersistentStorage app={app} onSaved={onSaved} />
+      )}
+
       <Card>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -621,7 +731,9 @@ export default function SettingsTab({
             Danger zone
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Deleting removes the app, its builds, images and secrets. This cannot be undone.
+            Deleting removes the app, its builds, images and secrets
+            {app.storage_size ? ", and its persistent volume with all its data" : ""}. This cannot
+            be undone.
           </Typography>
           <Button variant="outlined" color="error" onClick={() => setConfirmDelete(true)}>
             Delete this app
@@ -632,7 +744,7 @@ export default function SettingsTab({
       <ConfirmDialog
         open={confirmDelete}
         title={`Delete ${app.slug}?`}
-        text={`Type the app slug ("${app.slug}") to confirm deletion.`}
+        text={`${volumeDeletionWarning(app).trim()} Type the app slug ("${app.slug}") to confirm deletion.`.trim()}
         confirmLabel="Delete forever"
         requireText={app.slug}
         onClose={() => setConfirmDelete(false)}

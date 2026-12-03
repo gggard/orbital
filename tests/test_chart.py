@@ -93,6 +93,12 @@ VALUE_SETS = {
         "--set", "controlPlane.replicas=2",
     ],
     "path-routing": ["--set", "apps.routing=path"],
+    "app-storage": [
+        "--set", "apps.storage.enabled=true",
+        "--set", "apps.storage.storageClass=fast-ssd",
+        "--set", "apps.storage.maxSize=50Gi",
+        "--set", "monitoring.prometheusUrl=http://prometheus.monitoring.svc:9090",
+    ],
     "monitoring": [
         "--set", "registry.internal.enabled=true",
         "--set", "monitoring.serviceMonitor.enabled=true",
@@ -316,6 +322,33 @@ def test_network_policy_check_rbac_and_settings():
     assert env["ORBITAL_NETWORK_POLICY_ENABLED"] == "false"
     env = _control_plane_env(manifests("--set", "networkPolicy.check.image=busybox:1.37"))
     assert env["ORBITAL_NETWORK_POLICY_PROBE_IMAGE"] == "busybox:1.37"
+
+
+def test_app_storage_settings_rbac_and_quota():
+    """Persistent storage (issue #360): off unless enabled, its settings
+    reach the control plane, which may manage app volumes even while it's
+    off (deleting an app, or the orphan sweep, still takes its volume),
+    within the apps namespace's quota."""
+    docs = manifests()
+    env = _control_plane_env(docs)
+    assert env["ORBITAL_APP_STORAGE_ENABLED"] == "false"
+    assert env["ORBITAL_APP_STORAGE_CLASS"] == ""
+    assert env["ORBITAL_APP_STORAGE_MAX_SIZE"] == "10Gi"
+    assert "ORBITAL_PROMETHEUS_URL" not in env
+    role = next(d for d in docs if _name(d) == "Role/orbital-apps")
+    assert [r for r in role["rules"] if "persistentvolumeclaims" in r["resources"]] == [{
+        "apiGroups": [""], "resources": ["persistentvolumeclaims"],
+        "verbs": ["get", "list", "create", "patch", "delete"],
+    }]  # fmt: skip
+    quota = next(d for d in docs if _name(d) == "ResourceQuota/orbital-apps-quota")
+    assert quota["spec"]["hard"]["persistentvolumeclaims"] == "50"
+    assert quota["spec"]["hard"]["requests.storage"] == "200Gi"
+
+    env = _control_plane_env(manifests(*VALUE_SETS["app-storage"]))
+    assert env["ORBITAL_APP_STORAGE_ENABLED"] == "true"
+    assert env["ORBITAL_APP_STORAGE_CLASS"] == "fast-ssd"
+    assert env["ORBITAL_APP_STORAGE_MAX_SIZE"] == "50Gi"
+    assert env["ORBITAL_PROMETHEUS_URL"] == "http://prometheus.monitoring.svc:9090"
 
 
 # -- monitoring (docs/ADMIN.md, "Monitoring") -----------------------------------------

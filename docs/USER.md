@@ -22,6 +22,8 @@ Settings tab), your role doesn't include it — see your platform admin.
      repository root.
    - **Python version**.
    - **Public / Private** and, for private apps, the viewer groups.
+   - Optional **persistent storage**, e.g. `1Gi`, if your platform offers it
+     (see [Persistent storage](#persistent-storage)).
    - Optional **secrets** (TOML).
 
    ![The New app dialog with a slug, repository, branch, main file and Python version filled in](images/user-new-app-dialog.png)
@@ -111,7 +113,8 @@ Notes:
 - Your working directory is the repository root; use relative paths for data
   files.
 - The filesystem is read-only except `/tmp` and `$HOME`; anything written is
-  lost on restart.
+  lost on restart, except in the app's persistent volume, if it has one
+  (below).
 - Default resources per app: ~1 CPU / 2 GiB memory (platform-configurable).
   The app is restarted if it exceeds its memory limit.
 - Your repo's `.dockerignore` is honored for Streamlit apps: files it
@@ -120,6 +123,36 @@ Notes:
   available to the build.
 - Your repo's `.streamlit/config.toml` (repo root) is honored — except a few
   locked options (error details hidden from viewers, XSRF protection on).
+
+### Persistent storage
+
+Where your platform offers it (the field shows in **New app** only then), a
+Streamlit app can have a volume of its own: a SQLite database, uploaded
+files, a cache worth keeping. Ask for a size when you create the app, or add
+one later in **Settings → Persistent storage**, up to the platform's maximum
+shown there.
+
+- It's mounted at `/data`, and its path is in the `ORBITAL_DATA_DIR`
+  environment variable:
+
+  ```python
+  import os, sqlite3
+  db = sqlite3.connect(os.path.join(os.environ["ORBITAL_DATA_DIR"], "app.db"))
+  ```
+
+- Its files survive restarts, redeploys and hibernation.
+- It can **grow** (Settings, or `orbital apps update --storage-size`), never
+  shrink. Adding or growing it restarts the app. If your platform's storage
+  can't grow volumes, the app keeps its size and the activity feed says why.
+- **Deleting the app deletes the volume and everything on it.** The delete
+  dialog says so. The platform doesn't back volumes up: keep anything you
+  can't lose elsewhere too, or ask your admin about volume snapshots.
+- An app with storage redeploys with a few seconds of downtime: its volume
+  can be attached to one pod at a time, so the old pod stops before the new
+  one starts. Apps without storage keep switching over with no downtime.
+- The Metrics tab shows how full it is, where the platform reports volume
+  usage.
+- Not offered to static sites.
 
 ## 2. Updating your app
 
@@ -198,7 +231,8 @@ belong to — transferring an app entirely to another team is done by an admin.
   value and its share of the app's limit. Memory climbing toward 100% means
   the app risks an out-of-memory restart — cache less or ask your admin for a
   higher tier. (Requires the cluster's metrics-server; if it's absent the tab
-  says so.)
+  says so.) For an app with persistent storage, a **Storage** stat shows how
+  much of its volume is used, where the platform reports it.
 - **Overview**: current state, commit, build times, ownership, visibility.
 
 ![The Builds tab with a build's log expanded](images/user-app-builds.png)
@@ -213,6 +247,7 @@ Apps with no traffic for 12 hours (platform default) scale to zero and show
 as **Sleeping**. The next visit to the app's URL wakes it automatically — the
 visitor sees a "waking up" page for a few seconds while it starts back up,
 then lands on the app. No sign-in beyond what the app normally requires.
+An app's persistent volume, if it has one, keeps its files while it sleeps.
 
 In Settings you can raise or lower your app's timeout — up to a
 platform-wide maximum shown there — or turn hibernation off entirely if it
@@ -223,7 +258,10 @@ button on the app page.
 ## 8. Limits & good practices
 
 - One dependency file; Python packages only.
-- Ephemeral storage only — persist data in external services (S3, DBs, …).
+- Files the app writes are lost on restart, except in its persistent volume
+  (`$ORBITAL_DATA_DIR`) where the platform offers one. A volume isn't backed
+  up and goes with the app: keep data you can't lose in external services
+  (S3, databases, …).
 - Webhook redeploys are rate-limited (bursts are coalesced).
 - Keep memory below the app limit; cache with `st.cache_data` judiciously.
 - The app must listen as a standard Streamlit script — no custom servers,

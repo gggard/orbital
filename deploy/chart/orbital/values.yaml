@@ -31,6 +31,16 @@ apps:
     cpuLimit: "1"
     memRequest: 512Mi
     memLimit: 2Gi
+  # Persistent storage (issue #360): an app may ask for a volume of its own
+  # (storage_size, e.g. 1Gi), mounted at /data and named in ORBITAL_DATA_DIR.
+  # Off unless enabled here. See docs/ADMIN.md, "Persistent storage".
+  storage:
+    enabled: false
+    # StorageClass of app volumes; empty = the cluster's default class. Apps
+    # can grow their volume only if the class has allowVolumeExpansion: true.
+    storageClass: ""
+    # the largest volume one app may ask for
+    maxSize: 10Gi
   # Namespace-wide backstop (issue #80) against a single tenant creating
   # unbounded apps and starving the cluster for everyone else. Sized ~50-100x
   # a single app's per-pod defaults above, so it never trips under normal
@@ -43,6 +53,9 @@ apps:
     requestsMemory: 40Gi
     limitsCpu: "50"
     limitsMemory: 100Gi
+    # app volumes (apps.storage above): how many, and their total size
+    persistentVolumeClaims: "50"
+    requestsStorage: 200Gi
 
 # Hibernation (SPEC §4.8): idle apps scale to zero and wake on the next
 # request. timeoutHours is the platform default; apps can override or opt
@@ -275,6 +288,11 @@ controlPlane:
 # the Prometheus Operator (e.g. kube-prometheus-stack) and Grafana's
 # dashboard sidecar pick up. All off by default.
 monitoring:
+  # A Prometheus that scrapes the kubelets (kube-prometheus-stack does), for
+  # the volume usage the Metrics tab shows for apps with persistent storage,
+  # e.g. http://kube-prometheus-stack-prometheus.monitoring.svc:9090. Empty:
+  # usage isn't shown.
+  prometheusUrl: ""
   # A NetworkPolicy peer (namespaceSelector and/or podSelector) allowed to
   # scrape the control plane, whose NetworkPolicy otherwise admits only the
   # console and the ingress controller. E.g. kube-prometheus-stack in

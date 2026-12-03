@@ -76,6 +76,7 @@ def _objects() -> dict[str, dict | None]:
     streamlit = _app(default, secrets='[db]\npassword = "s3cr3t"\n')
     static = _app(default, slug="handbook", app_type=AppType.static, output_dir="dist")
     private = _app(viewer, public=False)
+    stored = _app(default, storage_size="5Gi")
     return {
         "deployment: streamlit with secrets": resources.deployment(
             streamlit, "registry.example.com/apps/x@sha256:00", default, RESTARTED),
@@ -87,6 +88,12 @@ def _objects() -> dict[str, dict | None]:
             _app(path, app_type=AppType.static), "img", path, RESTARTED),
         "deployment: no registry credential": resources.deployment(
             _app(default), "img", _settings(registry_auth_key=""), RESTARTED),
+        "deployment: streamlit with persistent storage": resources.deployment(
+            stored, "img", default, RESTARTED),
+        "persistent volume claim: the cluster's default class": (
+            resources.persistent_volume_claim(stored, default)),
+        "persistent volume claim: a chosen class": resources.persistent_volume_claim(
+            stored, _settings(app_storage_class="fast-ssd")),
         "service": resources.service(streamlit, default),
         "secret": resources.secret(streamlit, default),
         "registry pull secret": resources.registry_pull_secret(default),

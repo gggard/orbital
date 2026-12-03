@@ -45,6 +45,7 @@ def test_delete_app_cleans_up_cluster_resources_and_metrics(reconciler):
     metrics.restart_counts.set(
         app.id, metrics.RestartInfo(count=2, last_reason="Error", last_at=None)
     )
+    metrics.volume_usage.set(app.id, metrics.VolumeUsage(used=1.0, capacity=2.0))
 
     fake_networking = Mock()
     fake_apps_v1 = Mock()
@@ -75,13 +76,19 @@ def test_delete_app_cleans_up_cluster_resources_and_metrics(reconciler):
         fake_core.delete_namespaced_secret.assert_called_once_with(
             "app-demo-secrets", reconciler.settings.apps_namespace
         )
+        # its persistent volume, with its data (issue #360)
+        fake_core.delete_namespaced_persistent_volume_claim.assert_called_once_with(
+            "app-demo", reconciler.settings.apps_namespace
+        )
         assert fake_batch.list_namespaced_job.call_count == 2  # builds + scans namespaces
         session.delete.assert_called_once_with(app)
         assert metrics.store.latest(app.id) is None
         assert metrics.restart_counts.get(app.id) is None
+        assert metrics.volume_usage.get(app.id) is None
     finally:
         metrics.store.drop(app.id)
         metrics.restart_counts.drop(app.id)
+        metrics.volume_usage.drop(app.id)
 
 
 def test_delete_app_deletes_matching_jobs(reconciler):
@@ -166,6 +173,10 @@ def test_gc_deletes_orphans_and_skips_items_without_metadata(reconciler):
     fake_core = Mock()
     fake_core.list_namespaced_service.return_value = Mock(items=[])
     fake_core.list_namespaced_secret.return_value = Mock(items=[])
+    # a volume left by a deleted app goes too (issue #360)
+    fake_core.list_namespaced_persistent_volume_claim.return_value = Mock(
+        items=[_labelled("app-gone", "gone"), _labelled("app-live", "live")]
+    )
     fake_networking = Mock()
     fake_networking.list_namespaced_ingress.return_value = Mock(items=[])
 
@@ -177,5 +188,8 @@ def test_gc_deletes_orphans_and_skips_items_without_metadata(reconciler):
         reconciler._gc_orphaned_resources([make_app("live")])
 
     fake_apps_v1.delete_namespaced_deployment.assert_called_once_with(
+        "app-gone", reconciler.settings.apps_namespace
+    )
+    fake_core.delete_namespaced_persistent_volume_claim.assert_called_once_with(
         "app-gone", reconciler.settings.apps_namespace
     )

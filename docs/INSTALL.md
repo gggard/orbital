@@ -225,6 +225,10 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 | `apps.domain` | `apps.example.com` | apps domain (wildcard in subdomain mode; single host in path mode) |
 | `apps.urlPort` | `80` | port in generated app URLs (tunnel setups) |
 | `apps.resources.*` | 250m/1 CPU, 512Mi/2Gi | per-app requests/limits |
+| `apps.storage.enabled` | `false` | let apps ask for a persistent volume (see [ADMIN.md](ADMIN.md#persistent-storage)) |
+| `apps.storage.storageClass` | `""` (the cluster's default) | StorageClass of app volumes; with `allowVolumeExpansion: true` for apps to grow them |
+| `apps.storage.maxSize` | `10Gi` | the largest volume one app may ask for |
+| `apps.resourceQuota.*` | 50 pods, 20/50 CPU, 40Gi/100Gi, 50 volumes, 200Gi | apps namespace backstop: pods, CPU/memory, and app volumes' count (`persistentVolumeClaims`) and total size (`requestsStorage`) |
 | `builds.rootless` | `true` | rootless vs privileged BuildKit |
 | `registry.pushUrl` / `pullPrefix` | minikube addon | app image registry |
 | `registry.internal.enabled` | `false` | in-cluster registry |
@@ -242,6 +246,7 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 | `networkPolicy.check.enabled` | `true` | probe that the policies are enforced and warn if not (see [ADMIN.md](ADMIN.md#network-policies)); `false` for clusters isolated another way |
 | `networkPolicy.check.intervalMinutes` | `60` | how often the probe runs (also once at startup) |
 | `networkPolicy.check.image` | `""` (the git image) | probe image; needs `sh`, `timeout` and `wget` |
+| `monitoring.prometheusUrl` | `""` | a Prometheus that scrapes the kubelets, for app volumes' usage in the Metrics tab (see [ADMIN.md](ADMIN.md#persistent-storage)) |
 | `monitoring.scrapeFrom` | `{}` | NetworkPolicy peer allowed to scrape the control plane's `/metrics`, e.g. your Prometheus's namespace (see [ADMIN.md](ADMIN.md#monitoring-the-platform-with-prometheus-and-grafana)) |
 | `monitoring.serviceMonitor.enabled` | `false` | ServiceMonitors for the Prometheus Operator (control plane, registry gateway); `.labels` to match its selector, `.interval` |
 | `monitoring.prometheusRule.enabled` | `false` | alerting rules (PrometheusRule); `.labels`, `.slowWakeSeconds` (60), `.buildFailureRatio` (0.5) |

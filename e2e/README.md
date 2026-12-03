@@ -68,6 +68,17 @@ needs `kubectl` (`ORBITAL_E2E_FAULTS=1`), and a cluster where the control
 plane and build pods may reach the git server's Service (CI's minikube
 doesn't enforce NetworkPolicy).
 
+### Persistent storage
+
+`test_cluster_storage.py` (issue #360) deploys a Streamlit app with a 1Gi
+volume and writes a file to `$ORBITAL_DATA_DIR` in its pod. The file must
+still be there after a reboot, a redeploy, and a sleep and wake (the app is
+set to sleep after 20 idle seconds). It then asks for 2Gi: on a StorageClass
+that can't grow volumes (minikube's hostpath provisioner), the app keeps its
+1Gi volume and the activity feed says why. Deleting the app deletes the
+volume. It needs `kubectl` (`ORBITAL_E2E_FAULTS=1`) and a platform with
+storage and hibernation on, as in `e2e/minikube-values.yaml`.
+
 ### Failure injection
 
 `test_cluster_failures.py` (issue #304) breaks things while

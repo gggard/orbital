@@ -1,9 +1,10 @@
 """The reconciler's whole job, step by step, against a reviewed record
 (tests/snapshots/reconciler_lifecycle.yaml).
 
-Two apps (a Streamlit app with secrets, a static site) go through set-up,
-build, deploy, scan, reboot, new secrets, hibernation and wake, a git poll,
-a broken build, a crash loop and deletion, on the in-memory cluster
+Two apps (a Streamlit app with secrets and persistent storage, a static
+site) go through set-up, build, deploy, scan, reboot, new secrets, a grown
+volume, hibernation and wake, a git poll, a broken build, a crash loop and
+deletion, on the in-memory cluster
 (fake_k8s.py). After each step the record holds every object in the
 cluster, each app's row, its builds and scans, and the activity feed. The
 other reconciler tests check one behaviour each; this one checks everything
@@ -18,6 +19,7 @@ When a change is intended, regenerate the record and review its diff:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -127,7 +129,7 @@ def _record(db, cluster: FakeCluster, names: _Names) -> dict:
                     "error": a.error, "current_image": a.current_image,
                     "current_build": a.current_build_id, "secrets_dirty": a.secrets_dirty,
                     "wake_requested": a.wake_requested_at is not None,
-                    "last_scan": a.last_scan_id,
+                    "last_scan": a.last_scan_id, "storage_size": a.storage_size,
                 }
                 for a in apps
             },
@@ -147,8 +149,10 @@ def _record(db, cluster: FakeCluster, names: _Names) -> dict:
                 for e in s.scalars(select(Event).order_by(Event.created_at)).all()
             ],
         }  # fmt: skip
+    # copies: a later patch (a scale to zero, a grown volume) changes the
+    # cluster's objects in place, and showed in the earlier steps' records
     objects = {
-        f"{kind} {ns}/{name}": {k: v for k, v in obj.items() if k != "status"}
+        f"{kind} {ns}/{name}": copy.deepcopy({k: v for k, v in obj.items() if k != "status"})
         for (kind, ns, name), obj in sorted(cluster.objects.items())
     }
     return {"cluster": objects, **state}
@@ -211,7 +215,8 @@ def test_the_reconciler_lifecycle_matches_the_record(world):
     life.checkpoint("set up")
 
     _create(db, slug="sales", main_file="app.py", python_version="3.12",
-            secrets='[db]\npassword = "s3cr3t"\n', hibernate_enabled=True)  # fmt: skip
+            secrets='[db]\npassword = "s3cr3t"\n', hibernate_enabled=True,
+            storage_size="1Gi")  # fmt: skip
     _create(db, slug="handbook", app_type=AppType.static, build_command="npm run build",
             output_dir="dist", public=False, hibernate_enabled=False)  # fmt: skip
     life.tick()
@@ -241,6 +246,13 @@ def test_the_reconciler_lifecycle_matches_the_record(world):
                 secrets_dirty=True)  # fmt: skip
     life.tick()
     life.checkpoint("new secrets: redeploying")
+    cluster.finish_rollouts()
+    life.tick()
+
+    # what PATCH /apps/{id} {"storage_size": "2Gi"} does (api/apps.py)
+    life.change("sales", storage_size="2Gi", secrets_dirty=True)
+    life.tick()
+    life.checkpoint("volume grown: restarting")
     cluster.finish_rollouts()
     life.tick()
 
@@ -281,6 +293,11 @@ def test_the_reconciler_lifecycle_matches_the_record(world):
             "spec": {"containers": [{"name": "app", "image": "gone"}]}}},
         "status": {},
     }  # fmt: skip
+    cluster.objects[("persistent_volume_claim", "streamlit-apps", "app-0rphan0rphan")] = {
+        "metadata": {"name": "app-0rphan0rphan", "labels": labels},
+        "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}},
+        "status": {},
+    }
     life.change("sales", pending_action=PendingAction.delete)
     life.change("handbook", pending_action=PendingAction.delete)
     life.tick()

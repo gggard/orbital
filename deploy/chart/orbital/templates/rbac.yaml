@@ -19,6 +19,12 @@ rules:
   - apiGroups: [""]
     resources: [pods, pods/log]
     verbs: [get, list, watch]
+  # apps' persistent volumes (apps.storage): created, grown (patch) and
+  # deleted with their app; listed by the orphan sweep and deleted with an
+  # app even while storage is off, so a volume never outlives its app
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, create, patch, delete]
   {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.check.enabled }}
   # the NetworkPolicy self-check's probe pod (docs/ADMIN.md, "Network
   # policies"); delete is limited to that pod by name (create can't be)

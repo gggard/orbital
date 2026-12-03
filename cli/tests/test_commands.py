@@ -128,6 +128,15 @@ def test_create(cli, api):
     assert "created demo" in result.stderr
 
 
+def test_create_with_storage(cli, api):
+    api.on("POST", APPS, (201, make_app(state="created", storage_size="1Gi")))
+    result = cli("apps", "create", "demo", "--repo", "r", "--storage-size", "1Gi")
+    assert result.exit_code == 0, result.output
+    assert api.body("POST", APPS)["storage_size"] == "1Gi"
+    table = cli("-o", "table", "apps", "create", "demo", "--repo", "r", "--storage-size", "1Gi")
+    assert "storage" in table.stdout and "1Gi" in table.stdout
+
+
 def test_create_with_secrets_and_wait(cli, api, tmp_path):
     secrets = tmp_path / "s.toml"
     secrets.write_text('API_KEY = "x"\n')
@@ -179,6 +188,46 @@ def test_update_without_rebuild_does_not_wait(cli, one_app):
     assert result.exit_code == 0
     assert one_app.body("PATCH", APP) == {"public": False, "allowed_groups": ["g"]}
     assert one_app.calls("GET", APP) == []
+
+
+def test_update_storage_restarts_and_waits(cli, one_app):
+    """Growing the volume restarts the app without a rebuild; --wait waits
+    for the restart."""
+    one_app.on("PATCH", APP, make_app(storage_size="2Gi", restart_pending=True))
+    one_app.on(
+        "GET",
+        APP,
+        make_app(storage_size="2Gi", restart_pending=True),
+        make_app(storage_size="2Gi", state="deploying"),
+        make_app(storage_size="2Gi"),
+    )
+    result = cli("apps", "update", "demo", "--storage-size", "2Gi", "--wait")
+    assert result.exit_code == 0, result.output
+    assert one_app.body("PATCH", APP) == {"storage_size": "2Gi"}
+    assert "restart scheduled" in result.stderr
+    assert json.loads(result.stdout)["state"] == "running"
+    assert len(one_app.calls("GET", APP)) == 3
+
+
+def test_update_storage_of_a_sleeping_app_does_not_wait(cli, one_app):
+    """A sleeping app gets its volume when it wakes: nothing to wait for."""
+    one_app.on("PATCH", APP, make_app(state="sleeping", storage_size="1Gi"))
+    result = cli("apps", "update", "demo", "--storage-size", "1Gi", "--wait")
+    assert result.exit_code == 0, result.output
+    assert "scheduled" not in result.stderr
+    assert one_app.calls("GET", APP) == []
+
+
+def test_delete_names_the_volume(cli, api, monkeypatch):
+    """The confirmation says the volume and its data go too."""
+    from orbital_cli.state import State
+
+    monkeypatch.setattr(State, "interactive", property(lambda self: True))
+    api.on("GET", APPS, [make_app(storage_size="5Gi")])
+    result = cli("apps", "delete", "demo", input="n\n")
+    assert result.exit_code == 1
+    assert "including its 5Gi volume and the data on it?" in result.stderr
+    assert api.calls("DELETE", APP) == []
 
 
 def test_delete_requires_yes_when_non_interactive(cli, one_app):

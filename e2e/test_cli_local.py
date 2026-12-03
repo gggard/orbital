@@ -143,6 +143,33 @@ def test_wake_a_hibernating_app(orbital, local_platform):
     assert woke.json["state"] == "running"
 
 
+def test_persistent_storage(orbital):
+    """A volume with the app (issue #360); growing it restarts the app,
+    which --wait waits for; it never shrinks (exit 6)."""
+    created = orbital(
+        "apps", "create", "keeper", "--repo", "https://github.com/x/y",
+        "--storage-size", "1Gi", "--wait", "--timeout", "60s",
+    )  # fmt: skip
+    assert created.code == 0, created.stderr
+    assert created.json["storage_size"] == "1Gi"
+    grown = orbital(
+        "apps", "update", "keeper", "--storage-size", "2Gi", "--wait", "--timeout", "60s"
+    )
+    assert grown.code == 0, grown.stderr
+    assert "restart scheduled" in grown.stderr
+    assert grown.json["storage_size"] == "2Gi"
+    assert grown.json["state"] == "running" and not grown.json["restart_pending"]
+    shrunk = orbital("apps", "update", "keeper", "--storage-size", "1Gi")
+    assert shrunk.code == 6
+    assert "can only grow" in shrunk.error["message"]
+    static = orbital(
+        "apps", "create", "flat", "--type", "static", "--repo", "https://github.com/x/y",
+        "--storage-size", "1Gi",
+    )  # fmt: skip
+    assert static.code == 6
+    assert "only valid for streamlit apps" in static.error["message"]
+
+
 def test_agent_conventions(orbital, tmp_path):
     # unknown app: exit 4 and a JSON error, nothing on stdout
     missing = orbital("status", "nope")

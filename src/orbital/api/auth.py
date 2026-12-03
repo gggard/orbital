@@ -168,6 +168,8 @@ def me(
         "hibernation_timeout_seconds": settings.hibernation_timeout_seconds,
         "hibernation_max_timeout_seconds": settings.hibernation_max_timeout_seconds,
         "api_token_max_ttl_days": settings.api_token_max_ttl_days,
+        "storage_enabled": settings.app_storage_enabled,
+        "storage_max_size": settings.app_storage_max_size,
     }
 
 

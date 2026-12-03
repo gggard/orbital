@@ -51,6 +51,7 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     last_polled_at: null,
     git_credential_id: null,
     git_credential_name: null,
+    storage_size: null,
     last_active_at: "",
     created_at: "",
     updated_at: "",

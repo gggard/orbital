@@ -154,6 +154,21 @@ class Settings(BaseSettings):
     app_mem_limit: str = "2Gi"
     app_port: int = 8501
 
+    # Persistent storage per app (issue #360): off unless the operator turns
+    # it on. An app that asks for it gets a PersistentVolumeClaim of its own
+    # (ReadWriteOnce, storage_size up to app_storage_max_size), mounted at
+    # /data. app_storage_class names its StorageClass; empty -> the cluster's
+    # default class. Turning it off later keeps existing volumes.
+    app_storage_enabled: bool = False
+    app_storage_class: str = ""
+    app_storage_max_size: str = "10Gi"
+
+    # Prometheus, as the control plane reaches it (e.g.
+    # http://kps-kube-prometheus-stack-prometheus.monitoring:9090), for apps'
+    # volume usage: the kubelet_volume_stats_* series it scrapes from the
+    # kubelets. Empty -> the Metrics tab shows a volume's size, not its usage.
+    prometheus_url: str = ""
+
     # Reconciler
     reconciler_enabled: bool = True
     reconcile_interval: float = 3.0
@@ -251,6 +266,21 @@ class Settings(BaseSettings):
                 "ORBITAL_HIBERNATION_MAX_TIMEOUT_SECONDS "
                 f"({self.hibernation_max_timeout_seconds}) must be >= "
                 f"ORBITAL_HIBERNATION_TIMEOUT_SECONDS ({self.hibernation_timeout_seconds})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_storage_max_size(self) -> "Settings":
+        from .k8s.metrics import parse_quantity
+
+        try:
+            size = parse_quantity(self.app_storage_max_size)
+        except ValueError:
+            size = 0
+        if size <= 0:
+            raise ValueError(
+                "ORBITAL_APP_STORAGE_MAX_SIZE must be a Kubernetes storage quantity, "
+                f"e.g. 10Gi (got {self.app_storage_max_size!r})"
             )
         return self
 

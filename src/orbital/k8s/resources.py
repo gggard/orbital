@@ -1,4 +1,5 @@
-"""Per-app runtime manifests: Deployment, Service, Ingress, Secret (SPEC §5.3)."""
+"""Per-app runtime manifests: Deployment, Service, Ingress, Secret and, for
+apps with persistent storage, a PersistentVolumeClaim (SPEC §5.3)."""
 
 import base64
 import ipaddress
@@ -16,6 +17,12 @@ APP_ID_LABEL = "app.orbital.io/app-id"
 # needs a writable /tmp), not the host's - isolated per-pod, so the shared-directory
 # risk S5443 warns about doesn't apply here.
 _APP_TMP_DIR = "/tmp"  # NOSONAR
+
+# Persistent storage (issue #360): the app's volume, mounted here and named
+# to the app by ORBITAL_DATA_DIR
+DATA_DIR = "/data"
+DATA_DIR_ENV = "ORBITAL_DATA_DIR"
+DATA_VOLUME = "data"
 
 # in-namespace Service that lets the apps-namespace Ingress objects reach the
 # control plane (a different namespace) as the wake proxy and activity-beacon
@@ -63,11 +70,34 @@ def secret(app: App, settings: Settings) -> dict:
 # from the Service endpoints, and ingress-nginx takes a moment to drop it from
 # its upstreams - requests routed to it meanwhile got 502s. The preStop sleep
 # keeps the old pod serving through that window; the rollout never removes the
-# old pod before the new one is ready (maxUnavailable 0). `sleep` is an exec
+# old pod before the new one is ready (maxUnavailable 0) - except for an app
+# with persistent storage, see deployment(). `sleep` is an exec
 # hook rather than the native preStop sleep action, which needs Kubernetes
 # 1.30 (docs/INSTALL.md supports 1.27+); both base images ship it.
 PRE_STOP_SLEEP_SECONDS = 5
 TERMINATION_GRACE_SECONDS = 30 + PRE_STOP_SLEEP_SECONDS
+
+
+def persistent_volume_claim(app: App, settings: Settings) -> dict:
+    """The app's volume (issue #360): ReadWriteOnce is enough, an app runs
+    one pod (and moves with Recreate, see deployment()). Same name and labels
+    as its other objects, so deleting the app and the orphan sweep find it."""
+    spec: dict[str, Any] = {
+        "accessModes": ["ReadWriteOnce"],
+        "resources": {"requests": {"storage": app.storage_size}},
+    }
+    if settings.app_storage_class:
+        spec["storageClassName"] = settings.app_storage_class
+    return {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            "name": name_for(app),
+            "namespace": settings.apps_namespace,
+            "labels": app_labels(app),
+        },
+        "spec": spec,
+    }
 
 
 def registry_pull_secret(settings: Settings) -> dict:
@@ -125,6 +155,31 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
             }
         )
         volumes.append({"name": "secrets", "secret": {"secretName": secret_name(app)}})
+    pod_security: dict[str, Any] = {
+        "runAsNonRoot": True,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "fsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    # the new pod starts before the old one stops (see PRE_STOP_SLEEP_SECONDS)
+    strategy: dict[str, Any] = {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
+    }
+    if app.storage_size:
+        # persistent storage (issue #360)
+        volume_mounts.append({"name": DATA_VOLUME, "mountPath": DATA_DIR})
+        volumes.append({"name": DATA_VOLUME, "persistentVolumeClaim": {"claimName": name_for(app)}})
+        env.append({"name": DATA_DIR_ENV, "value": DATA_DIR})
+        # the volume (fsGroup) is made the app's once, not again on every
+        # start, which would walk every file
+        pod_security["fsGroupChangePolicy"] = "OnRootMismatch"
+        # a ReadWriteOnce volume attaches to one node: a new pod scheduled on
+        # another one would wait for it while the old one holds it, and the
+        # rollout would never end. The old pod stops first: a few seconds
+        # without the app on every restart.
+        strategy = {"type": "Recreate"}
 
     return {
         "apiVersion": "apps/v1",
@@ -137,10 +192,7 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
         "spec": {
             "replicas": 1,
             "selector": {"matchLabels": {APP_ID_LABEL: app.id}},
-            "strategy": {
-                "type": "RollingUpdate",
-                "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
-            },
+            "strategy": strategy,
             "template": {
                 "metadata": {
                     "labels": app_labels(app),
@@ -155,13 +207,7 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
                         else {}
                     ),
                     "terminationGracePeriodSeconds": TERMINATION_GRACE_SECONDS,
-                    "securityContext": {
-                        "runAsNonRoot": True,
-                        "runAsUser": 1000,
-                        "runAsGroup": 1000,
-                        "fsGroup": 1000,
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
+                    "securityContext": pod_security,
                     "containers": [
                         {
                             "name": "app",

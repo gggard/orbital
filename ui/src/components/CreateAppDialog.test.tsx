@@ -87,6 +87,45 @@ describe("CreateAppDialog", () => {
     });
   });
 
+  it("offers persistent storage only where the platform does, for Streamlit apps", () => {
+    render(<CreateAppDialog open onClose={vi.fn()} />);
+    expect(screen.queryByLabelText(/persistent storage/i)).not.toBeInTheDocument();
+  });
+
+  it("creates a streamlit app with a volume, within the platform maximum", async () => {
+    me = makeMe({ storage_enabled: true, storage_max_size: "5Gi" });
+    render(<CreateAppDialog open onClose={vi.fn()} />);
+    fillRequired();
+    const storage = screen.getByLabelText(/persistent storage/i);
+    expect(screen.getByText(/up to 5Gi/)).toBeInTheDocument();
+
+    fireEvent.change(storage, { target: { value: "8Gi" } });
+    expect(screen.getByText("at most 5Gi (platform maximum)")).toBeInTheDocument();
+    expect(deploy()).toBeDisabled();
+    fireEvent.change(storage, { target: { value: "1.5Gi" } });
+    expect(screen.getByText(/a whole size in Mi, Gi or Ti/)).toBeInTheDocument();
+    expect(deploy()).toBeDisabled();
+
+    fireEvent.change(storage, { target: { value: " 2Gi " } });
+    expect(deploy()).toBeEnabled();
+    fireEvent.click(deploy());
+    await vi.waitFor(() => expect(createApp).toHaveBeenCalled());
+    expect(createApp.mock.calls[0][0]).toMatchObject({ app_type: "streamlit", storage_size: "2Gi" });
+  });
+
+  it("doesn't send storage for a static site", async () => {
+    me = makeMe({ storage_enabled: true });
+    render(<CreateAppDialog open onClose={vi.fn()} />);
+    fillRequired("site");
+    fireEvent.change(screen.getByLabelText(/persistent storage/i), { target: { value: "1Gi" } });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /app type/i }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Static site"));
+    expect(screen.queryByLabelText(/persistent storage/i)).not.toBeInTheDocument();
+    fireEvent.click(deploy());
+    await vi.waitFor(() => expect(createApp).toHaveBeenCalled());
+    expect(createApp.mock.calls[0][0].storage_size).toBeUndefined();
+  });
+
   it("creates a private static site restricted to groups", async () => {
     render(<CreateAppDialog open onClose={vi.fn()} />);
     fillRequired("site");

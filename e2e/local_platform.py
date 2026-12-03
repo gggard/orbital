@@ -45,7 +45,7 @@ class SimulatedReconciler(threading.Thread):
 
     pending deploy -> building (new Build row) -> deploying -> running,
     or build_failed when the branch is named "broken"; pending reboot or
-    new secrets (restart_pending) -> deploying -> running; wake request on
+    new secrets or storage (restart_pending) -> deploying -> running; wake request on
     a sleeping app -> deploying -> running; pending delete -> row removed.
     Apps whose slug starts with "frozen" are never touched (to exercise
     --wait timeouts).
@@ -119,7 +119,7 @@ class SimulatedReconciler(threading.Thread):
                     app.state = AppState.running
                 elif app.pending_action == PendingAction.reboot:
                     app.state, app.pending_action = AppState.deploying, PendingAction.none
-                elif app.restart_pending:  # new secrets: re-apply, no rebuild
+                elif app.restart_pending:  # new secrets or storage: re-apply, no rebuild
                     app.state, app.secrets_dirty = AppState.deploying, False
                 elif app.state == AppState.sleeping and app.wake_requested_at is not None:
                     app.state, app.wake_requested_at = AppState.deploying, None
@@ -173,6 +173,8 @@ def local_platform(
         "ORBITAL_NETWORK_POLICY_CHECK_ENABLED": "false",
         "ORBITAL_UI_AUTH_ENABLED": "false",
         "ORBITAL_SECRETS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+        # persistent storage (issue #360), offered as a platform can
+        "ORBITAL_APP_STORAGE_ENABLED": "true",
     }
     if demo:  # what the screenshots show as the platform's addresses
         env |= {
