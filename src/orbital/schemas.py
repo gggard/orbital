@@ -191,7 +191,28 @@ def _types(types: tuple[AppType, ...]) -> str:
     return " and ".join(t.value for t in types)
 
 
-class AppCreate(BaseModel):
+class _AppFieldChecks(BaseModel):
+    """The validators AppCreate and AppUpdate share (a field left out is None).
+    The fields stay declared in each model, which keeps their order in the API
+    schema."""
+
+    @field_validator("storage_size", check_fields=False)
+    @classmethod
+    def storage_size_valid(cls, v: str | None) -> str | None:
+        return _storage_size(v)
+
+    @field_validator("start_command", check_fields=False)
+    @classmethod
+    def start_command_valid(cls, v: str | None) -> str | None:
+        return _start_command(v) if v is not None else v
+
+    @field_validator("health_path", check_fields=False)
+    @classmethod
+    def health_path_valid(cls, v: str | None) -> str | None:
+        return _health_path(v) if v is not None else v
+
+
+class AppCreate(_AppFieldChecks):
     slug: str = Field(min_length=1, max_length=63)
     repo_url: str = Field(min_length=1)
     branch: str = Field(default="main", min_length=1)
@@ -220,21 +241,6 @@ class AppCreate(BaseModel):
     # streamlit and python apps: a persistent volume of this size, mounted at
     # /data (ORBITAL_DATA_DIR), where the platform offers it (GET /me)
     storage_size: str | None = Field(default=None, max_length=10)
-
-    @field_validator("storage_size")
-    @classmethod
-    def storage_size_valid(cls, v: str | None) -> str | None:
-        return _storage_size(v)
-
-    @field_validator("start_command")
-    @classmethod
-    def start_command_valid(cls, v: str | None) -> str | None:
-        return _start_command(v) if v is not None else v
-
-    @field_validator("health_path")
-    @classmethod
-    def health_path_valid(cls, v: str | None) -> str | None:
-        return _health_path(v) if v is not None else v
 
     @field_validator("repo_url")
     @classmethod
@@ -281,7 +287,7 @@ class AppCreate(BaseModel):
         return self
 
 
-class AppUpdate(BaseModel):
+class AppUpdate(_AppFieldChecks):
     branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None
     python_version: str | None = None
@@ -310,21 +316,6 @@ class AppUpdate(BaseModel):
     @classmethod
     def branch_valid(cls, v: str | None) -> str | None:
         return _branch(v) if v is not None else v
-
-    @field_validator("storage_size")
-    @classmethod
-    def storage_size_valid(cls, v: str | None) -> str | None:
-        return _storage_size(v)
-
-    @field_validator("start_command")
-    @classmethod
-    def start_command_valid(cls, v: str | None) -> str | None:
-        return _start_command(v) if v is not None else v
-
-    @field_validator("health_path")
-    @classmethod
-    def health_path_valid(cls, v: str | None) -> str | None:
-        return _health_path(v) if v is not None else v
 
     @field_validator("main_file", "output_dir")
     @classmethod

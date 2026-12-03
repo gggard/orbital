@@ -13,57 +13,27 @@ export interface PythonTemplate {
   readonly hint: string;
 }
 
-export const PYTHON_TEMPLATES: readonly PythonTemplate[] = [
-  {
-    id: "gradio",
-    label: "Gradio",
-    command: "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py",
-    healthPath: "/",
-    hint: "app.py calls demo.launch()",
-  },
-  {
-    id: "dash",
-    label: "Dash",
-    command: "gunicorn app:server --bind 0.0.0.0:$PORT",
-    healthPath: "/",
-    hint: "app.py defines server = app.server; add gunicorn to your dependencies",
-  },
-  {
-    id: "panel",
-    label: "Panel",
-    command: "panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*",
-    healthPath: "/",
-    hint: "app.py marks its layout .servable()",
-  },
-  {
-    id: "shiny",
-    label: "Shiny for Python",
-    command: "shiny run app.py --host 0.0.0.0 --port $PORT",
-    healthPath: "/",
-    hint: "app.py defines app",
-  },
-  {
-    id: "fastapi",
-    label: "FastAPI",
-    command: "uvicorn main:app --host 0.0.0.0 --port $PORT",
-    healthPath: "/docs",
-    hint: "main.py defines app = FastAPI()",
-  },
-  {
-    id: "flask",
-    label: "Flask",
-    command: "gunicorn app:app --bind 0.0.0.0:$PORT",
-    healthPath: "/",
-    hint: "app.py defines app = Flask(__name__); add gunicorn to your dependencies",
-  },
-  {
-    id: "custom",
-    label: "Other (custom command)",
-    command: "",
-    healthPath: "/",
-    hint: "any command that serves HTTP on $PORT, on all interfaces (0.0.0.0)",
-  },
+// id, label, start command, health path, hint
+const TEMPLATE_ROWS: readonly (readonly [string, string, string, string, string])[] = [
+  ["gradio", "Gradio", "env GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=$PORT python app.py", "/",
+    "app.py calls demo.launch()"],
+  ["dash", "Dash", "gunicorn app:server --bind 0.0.0.0:$PORT", "/",
+    "app.py defines server = app.server; add gunicorn to your dependencies"],
+  ["panel", "Panel", "panel serve app.py --address 0.0.0.0 --port $PORT --allow-websocket-origin=*", "/",
+    "app.py marks its layout .servable()"],
+  ["shiny", "Shiny for Python", "shiny run app.py --host 0.0.0.0 --port $PORT", "/",
+    "app.py defines app"],
+  ["fastapi", "FastAPI", "uvicorn main:app --host 0.0.0.0 --port $PORT", "/docs",
+    "main.py defines app = FastAPI()"],
+  ["flask", "Flask", "gunicorn app:app --bind 0.0.0.0:$PORT", "/",
+    "app.py defines app = Flask(__name__); add gunicorn to your dependencies"],
+  ["custom", "Other (custom command)", "", "/",
+    "any command that serves HTTP on $PORT, on all interfaces (0.0.0.0)"],
 ];
+
+export const PYTHON_TEMPLATES: readonly PythonTemplate[] = TEMPLATE_ROWS.map(
+  ([id, label, command, healthPath, hint]) => ({ id, label, command, healthPath, hint }),
+);
 
 /** The template whose command this is, else the custom one. */
 export function templateFor(command: string): PythonTemplate {
