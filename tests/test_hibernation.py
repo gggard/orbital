@@ -319,6 +319,41 @@ def test_ensure_ingress_leaves_a_converged_ingress_alone(reconciler, monkeypatch
     assert _stored_ingress(cluster, reconciler, app) is before  # not replaced
 
 
+def test_ensure_ingress_follows_a_changed_apps_domain(reconciler, monkeypatch):
+    cluster = _fake_cluster(monkeypatch)
+    app = make_app(public=True, state=AppState.running)
+    moved = reconciler.settings.model_copy(update={"apps_domain": "old.example.com"})
+    cluster.create_namespaced_ingress(
+        reconciler.settings.apps_namespace, resources.ingress(app, moved)
+    )
+
+    reconciler._ensure_ingress(app)
+
+    rule = _stored_ingress(cluster, reconciler, app)["spec"]["rules"][0]
+    assert rule["host"] == f"{app.slug}.{reconciler.settings.apps_domain}"
+
+
+def test_ensure_ingress_follows_a_changed_path_prefix(reconciler, monkeypatch):
+    # path routing: the host stays, only the path changes
+    cluster = _fake_cluster(monkeypatch)
+    reconciler.settings = reconciler.settings.model_copy(update={"routing_mode": "path"})
+    app = make_app(public=True, state=AppState.running)
+    moved = reconciler.settings.model_copy(update={"apps_path_prefix": "/old"})
+    cluster.create_namespaced_ingress(
+        reconciler.settings.apps_namespace, resources.ingress(app, moved)
+    )
+
+    reconciler._ensure_ingress(app)
+
+    stored = _stored_ingress(cluster, reconciler, app)["spec"]["rules"][0]
+    desired = resources.ingress(app, reconciler.settings)["spec"]["rules"][0]
+    assert stored == desired
+    assert (
+        desired["http"]["paths"][0]["path"]
+        != resources.ingress(app, moved)["spec"]["rules"][0]["http"]["paths"][0]["path"]
+    )
+
+
 def test_maybe_hibernate_scales_to_zero_after_timeout(reconciler, monkeypatch):
     from orbital import db as db_mod
 
