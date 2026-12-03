@@ -1160,7 +1160,8 @@ builds started:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -2026,7 +2027,8 @@ builds started:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -3044,7 +3046,8 @@ scanned:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -4062,7 +4065,8 @@ scanned:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -5080,7 +5084,8 @@ scanned:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -6099,7 +6104,8 @@ scanned:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -9162,7 +9168,8 @@ awake:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -10186,7 +10193,8 @@ awake:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -11210,7 +11218,8 @@ build failed:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:
@@ -12411,7 +12420,8 @@ build failed:
           nginx.ingress.kubernetes.io/proxy-body-size: 200m
           nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
           nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-          nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>
+          nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc:8000/activity/<app-1>?ip=$remote_addr
+          nginx.ingress.kubernetes.io/mirror-request-body: 'off'
       spec:
         ingressClassName: nginx
         rules:

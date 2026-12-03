@@ -101,8 +101,8 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `GET /api/auth/callback` | public | OIDC redirect target |
 | `GET /api/auth/logout` | public | ends the session |
 | `GET /authz/{app_id}` | public | nginx auth_request for app *viewers*: checks the oauth2-proxy session against the app's `allowed_groups` |
-| `GET /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
-| `POST /activity/{app_id}` | public | nginx auth_request beacon, always 200 |
+| `GET /activity/{app_id}` | public | public apps' activity, mirrored by the ingress; always 200 |
+| `POST /activity/{app_id}` | public | public apps' activity, mirrored by the ingress; always 200 |
 | `POST /webhooks/apps/{app_id}/{token}` | public | git push webhook; authenticated by the secret token in the path, and by the git host's signature when the app has a webhook secret |
 
 <!-- END GENERATED ACCESS POLICY -->
@@ -412,9 +412,14 @@ extra authentication is required beyond the app's normal sharing mode.
   the default timeout (checked at startup).
 - Per app: developers can raise/lower the timeout — up to the platform
   maximum — or disable hibernation entirely from the app's Settings tab.
-- Mechanism: activity is recorded via the same nginx `auth_request` hook
-  already used for private-app authorization, generalized to a non-blocking
-  beacon for public apps — no ingress-log pipeline required. While sleeping,
+- Mechanism: a public app's Ingress mirrors each request to the control
+  plane (`/activity/<id>`, ingress-nginx's `mirror-target` annotation), which
+  records it; a private app's activity is recorded by its authorization
+  check (`auth_request`). No ingress-log pipeline required. nginx ignores
+  the mirror's answer and its failures, so a public app keeps serving while
+  the control plane is down, as during an upgrade on SQLite. The mirror
+  annotations are of ingress-nginx's `High` risk level, which its default
+  `annotations-risk-level` accepts. While sleeping,
   the app's Ingress is repointed at the control plane (via the in-namespace
   `sh-wake-proxy` `ExternalName` Service) which doubles as the wake proxy.
   Requires `hibernation.enabled` and a control plane Service reachable from

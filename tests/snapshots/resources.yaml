@@ -660,7 +660,8 @@ registry pull secret:
       nginx.ingress.kubernetes.io/proxy-body-size: 200m
       nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
       nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+      nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab?ip=$remote_addr
+      nginx.ingress.kubernetes.io/mirror-request-body: 'off'
   spec:
     ingressClassName: nginx
     rules:
@@ -687,7 +688,8 @@ registry pull secret:
       nginx.ingress.kubernetes.io/proxy-body-size: 200m
       nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
       nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+      nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab?ip=$remote_addr
+      nginx.ingress.kubernetes.io/mirror-request-body: 'off'
   spec:
     ingressClassName: nginx
     rules:
@@ -712,7 +714,8 @@ registry pull secret:
       app.orbital.io/app-id: 0123456789ab
     annotations:
       nginx.ingress.kubernetes.io/proxy-body-size: 200m
-      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab
+      nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital-platform.svc.cluster.local:8000/activity/0123456789ab?ip=$remote_addr
+      nginx.ingress.kubernetes.io/mirror-request-body: 'off'
   spec:
     ingressClassName: nginx
     rules:
@@ -767,7 +770,8 @@ registry pull secret:
       nginx.ingress.kubernetes.io/proxy-body-size: 200m
       nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
       nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
-      nginx.ingress.kubernetes.io/auth-url: http://orbital-control-plane.orbital.svc:8000/activity/0123456789ab
+      nginx.ingress.kubernetes.io/mirror-target: http://orbital-control-plane.orbital.svc:8000/activity/0123456789ab?ip=$remote_addr
+      nginx.ingress.kubernetes.io/mirror-request-body: 'off'
   spec:
     ingressClassName: nginx
     rules:

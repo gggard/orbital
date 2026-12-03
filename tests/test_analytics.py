@@ -185,6 +185,37 @@ def test_repeated_public_pings_dedupe_to_one_view(client):
     assert body["total_views"] == 1
 
 
+def test_mirrored_pings_count_viewers_by_the_address_in_the_query(client):
+    """The ingress's mirror sets no X-Forwarded-For: it passes the client's
+    address as ?ip= (k8s/resources.py). A client's own X-Forwarded-For then
+    doesn't make it another viewer."""
+    app_id = make_client_app(client, public=True)
+    client.get(f"/activity/{app_id}?ip=203.0.113.7")
+    client.get(f"/activity/{app_id}?ip=203.0.113.7", headers={"X-Forwarded-For": "198.51.100.1"})
+    client.get(f"/activity/{app_id}?ip=203.0.113.8")
+    client.get(f"/activity/{app_id}?ip=2001:DB8:0::1")
+    client.get(f"/activity/{app_id}?ip=2001:db8::1")  # the same address
+
+    as_user(client, ADMIN)
+    body = client.get(f"/api/v1/apps/{app_id}/analytics").json()
+    assert body["total_views"] == 3
+    assert body["unique_viewers_1d"] == 3
+
+
+def test_beacon_ignores_an_ip_that_is_not_an_address(client):
+    """Not an address: the viewer is keyed as before the mirror, by the
+    X-Forwarded-For an auth_request beacon carries."""
+    app_id = make_client_app(client, public=True)
+    headers = {"X-Forwarded-For": "198.51.100.1"}
+    client.get(f"/activity/{app_id}?ip=not-an-address", headers=headers)
+    client.get(f"/activity/{app_id}", headers=headers)
+    client.get(f"/activity/{app_id}?ip=", headers={"X-Forwarded-For": "198.51.100.2"})
+
+    as_user(client, ADMIN)
+    body = client.get(f"/api/v1/apps/{app_id}/analytics").json()
+    assert body["total_views"] == 2
+
+
 def test_private_authz_records_named_viewer(client, monkeypatch):
     from orbital.api import authz
 

@@ -4,8 +4,9 @@ Two entry points, both reachable only via the in-cluster wake-proxy Service
 (`k8s.resources.WAKE_SERVICE_NAME`) that a sleeping app's Ingress is
 repointed at — normal, awake traffic never reaches the control plane:
 
-  - `/activity/{app_id}`: a non-blocking `auth_request` beacon attached to
-    public apps' Ingress while running, purely to record activity.
+  - `/activity/{app_id}`: the beacon public apps' Ingress mirrors their
+    requests to while running, purely to record activity. nginx ignores its
+    response, so it never holds up or fails the app's own requests.
   - `hibernation_middleware`: catches every other request whose Host header
     (subdomain routing) or path (path routing) resolves to a sleeping app,
     requests a wake-up, and serves an auto-refreshing interstitial.
@@ -85,7 +86,8 @@ INTERSTITIAL = """<!doctype html>
 </html>"""
 
 
-# nginx auth_request beacon: empty-bodied status responses, documented as such
+# activity beacon, mirrored to by the ingress (POST: a mirrored form or upload,
+# whose body the ingress leaves out): empty-bodied status responses
 @router.get(
     "/activity/{app_id}",
     response_class=Response,
@@ -102,8 +104,11 @@ def activity_ping(app_id: str, request: Request, db: DbSession):
         activity.touch(app)
         # public apps only reach this beacon (private apps are counted in
         # authz below); no identity to record, just an anonymous view (FR-7.2)
-        analytics.record_view(db, app, viewer=None, viewer_key=analytics.client_key(request))
-    # always 200: this is a non-blocking auth_request beacon, never a gate
+        analytics.record_view(
+            db, app, viewer=None, viewer_key=analytics.mirrored_client_key(request)
+        )
+    # always 200: a beacon, never a gate (an Ingress written before the
+    # mirror still calls it as an auth_request, which this lets through)
     return Response(status_code=200)
 
 

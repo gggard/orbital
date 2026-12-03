@@ -213,8 +213,10 @@ helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 - Base-image jobs re-run on every upgrade (`baseImages.build=true`); running
   apps keep their current images until their next rebuild.
 - With SQLite (default), the control plane is single-replica and upgrades
-  cause a short API outage; running apps are unaffected. Use PostgreSQL for
-  zero-downtime control-plane restarts.
+  cause a short API outage. Running public apps keep serving; private apps
+  answer 500 until it's back (the control plane decides who may view them),
+  and sleeping apps wake once it's back. Use PostgreSQL for zero-downtime
+  control-plane restarts.
 
 ## 6. Values reference (excerpt)
 

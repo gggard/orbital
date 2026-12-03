@@ -63,16 +63,23 @@ def test_running_app_routes_to_own_service(settings):
     assert _backend(ing)["name"] == resources.name_for(app)
 
 
-def test_public_app_gets_activity_beacon(settings):
+MIRROR_REQUEST_BODY = "nginx.ingress.kubernetes.io/mirror-request-body"
+
+
+def test_public_app_gets_activity_mirror(settings):
     app = make_app(public=True, state=AppState.running)
     ann = resources.ingress(app, settings)["metadata"]["annotations"]
-    assert ann["nginx.ingress.kubernetes.io/auth-url"] == (
-        f"{settings.internal_base_url()}/activity/{app.id}"
+    assert ann[resources.MIRROR_TARGET] == (
+        f"{settings.internal_base_url()}/activity/{app.id}?ip=$remote_addr"
     )
+    assert ann[MIRROR_REQUEST_BODY] == "off"
+    # a mirror, never an auth_request: with one, nginx answers 500 for the
+    # app whenever the control plane is down (restarting for an upgrade)
+    assert resources.AUTH_URL not in ann
     assert "nginx.ingress.kubernetes.io/auth-signin" not in ann
 
 
-def test_public_app_activity_beacon_uses_authz_base_url_override():
+def test_public_app_activity_mirror_uses_authz_base_url_override():
     # dev setups where the control plane isn't an in-cluster Service (see
     # ORBITAL_AUTHZ_BASE_URL in docs/DEVELOPMENT.md) need this for public apps
     # too - not just the private-app /authz annotation.
@@ -84,21 +91,34 @@ def test_public_app_activity_beacon_uses_authz_base_url_override():
     )
     app = make_app(public=True, state=AppState.running)
     ann = resources.ingress(app, s)["metadata"]["annotations"]
-    assert ann["nginx.ingress.kubernetes.io/auth-url"] == (
-        f"http://192.168.58.1:8000/activity/{app.id}"
+    assert ann[resources.MIRROR_TARGET] == (
+        f"http://192.168.58.1:8000/activity/{app.id}?ip=$remote_addr"
     )
 
 
 def test_sleeping_app_has_no_activity_beacon(settings):
     app = make_app(public=True, state=AppState.sleeping)
     ann = resources.ingress(app, settings)["metadata"]["annotations"]
-    assert "nginx.ingress.kubernetes.io/auth-url" not in ann
+    assert not {resources.AUTH_URL, resources.MIRROR_TARGET, MIRROR_REQUEST_BODY} & set(ann)
 
 
 def test_per_app_hibernation_disabled_skips_beacon(settings):
     app = make_app(public=True, state=AppState.running, hibernate_enabled=False)
     ann = resources.ingress(app, settings)["metadata"]["annotations"]
-    assert "nginx.ingress.kubernetes.io/auth-url" not in ann
+    assert not {resources.AUTH_URL, resources.MIRROR_TARGET, MIRROR_REQUEST_BODY} & set(ann)
+
+
+def test_private_app_has_no_activity_mirror():
+    # its authz auth_request records activity (and must gate the request)
+    s = Settings(
+        apps_domain="apps.example.com",
+        auth_enabled=True,
+        control_plane_service_host="cp.orbital-platform.svc.cluster.local",
+        _env_file=None,
+    )
+    ann = resources.ingress(make_app(public=False), s)["metadata"]["annotations"]
+    assert resources.AUTH_URL in ann
+    assert not {resources.MIRROR_TARGET, MIRROR_REQUEST_BODY} & set(ann)
 
 
 def test_settings_reject_max_timeout_below_default_timeout():
@@ -235,6 +255,68 @@ def test_ensure_setup_skips_wake_endpoints_for_hostname(monkeypatch):
     core.create_namespaced_service.assert_called_once()  # wake_service itself is still applied
     core.create_namespaced_endpoints.assert_not_called()
     get_settings.cache_clear()
+
+
+def _fake_cluster(monkeypatch):
+    from fake_k8s import FakeCluster
+
+    from orbital.k8s import client as k8s_client
+
+    cluster = FakeCluster()
+    monkeypatch.setattr(k8s_client, "networking", lambda: cluster)
+    return cluster
+
+
+def _stored_ingress(cluster, reconciler, app) -> dict:
+    return cluster.objects[("ingress", reconciler.settings.apps_namespace, resources.name_for(app))]
+
+
+def test_ensure_ingress_moves_an_auth_url_beacon_to_the_mirror(reconciler, monkeypatch):
+    """An Ingress written before the mirror calls the beacon as an
+    auth_request: the upgraded reconciler rewrites it."""
+    cluster = _fake_cluster(monkeypatch)
+    app = make_app(public=True, state=AppState.running)
+    old = resources.ingress(app, reconciler.settings)
+    annotations = old["metadata"]["annotations"]
+    del annotations[resources.MIRROR_TARGET], annotations[MIRROR_REQUEST_BODY]
+    annotations[resources.AUTH_URL] = f"{reconciler.settings.internal_base_url()}/activity/{app.id}"
+    cluster.create_namespaced_ingress(reconciler.settings.apps_namespace, old)
+
+    reconciler._ensure_ingress(app)
+
+    stored = _stored_ingress(cluster, reconciler, app)["metadata"]["annotations"]
+    assert stored == resources.ingress(app, reconciler.settings)["metadata"]["annotations"]
+    assert resources.AUTH_URL not in stored
+
+
+def test_ensure_ingress_rewrites_a_changed_mirror_target(reconciler, monkeypatch):
+    cluster = _fake_cluster(monkeypatch)
+    app = make_app(public=True, state=AppState.running)
+    old = resources.ingress(app, reconciler.settings)
+    old["metadata"]["annotations"][resources.MIRROR_TARGET] = (
+        f"http://192.168.58.1:8000/activity/{app.id}?ip=$remote_addr"
+    )
+    cluster.create_namespaced_ingress(reconciler.settings.apps_namespace, old)
+
+    reconciler._ensure_ingress(app)
+
+    stored = _stored_ingress(cluster, reconciler, app)["metadata"]["annotations"]
+    assert stored[resources.MIRROR_TARGET] == (
+        f"{reconciler.settings.internal_base_url()}/activity/{app.id}?ip=$remote_addr"
+    )
+
+
+def test_ensure_ingress_leaves_a_converged_ingress_alone(reconciler, monkeypatch):
+    cluster = _fake_cluster(monkeypatch)
+    app = make_app(public=True, state=AppState.running)
+    cluster.create_namespaced_ingress(
+        reconciler.settings.apps_namespace, resources.ingress(app, reconciler.settings)
+    )
+    before = _stored_ingress(cluster, reconciler, app)
+
+    reconciler._ensure_ingress(app)
+
+    assert _stored_ingress(cluster, reconciler, app) is before  # not replaced
 
 
 def test_maybe_hibernate_scales_to_zero_after_timeout(reconciler, monkeypatch):
@@ -462,6 +544,16 @@ def test_activity_ping_touches_last_active_at(client):
 
 def test_activity_ping_unknown_app_still_200(client):
     assert client.get("/activity/nope").status_code == 200
+
+
+def test_mirrored_post_touches_last_active_at(client):
+    """A mirrored form or upload: the ingress sends the method and headers,
+    not the body (mirror-request-body: off)."""
+    app_id = make_client_app(client).json()["id"]
+    before = client.get(f"/api/v1/apps/{app_id}").json()["last_active_at"]
+    time.sleep(0.01)
+    assert client.post(f"/activity/{app_id}?ip=203.0.113.7", data={"a": "1"}).status_code == 200
+    assert client.get(f"/api/v1/apps/{app_id}").json()["last_active_at"] > before
 
 
 # -- wake interstitial middleware (Host-header based) -----------------------

@@ -186,8 +186,12 @@ POLICY: dict[tuple[str, str], Rule] = {
         "nginx auth_request for app *viewers*: checks the oauth2-proxy session "
         "against the app's `allowed_groups`",
     ),
-    ("GET", "/activity/{app_id}"): Rule(Access.PUBLIC, "nginx auth_request beacon, always 200"),
-    ("POST", "/activity/{app_id}"): Rule(Access.PUBLIC, "nginx auth_request beacon, always 200"),
+    ("GET", "/activity/{app_id}"): Rule(
+        Access.PUBLIC, "public apps' activity, mirrored by the ingress; always 200"
+    ),
+    ("POST", "/activity/{app_id}"): Rule(
+        Access.PUBLIC, "public apps' activity, mirrored by the ingress; always 200"
+    ),
     ("POST", "/webhooks/apps/{app_id}/{token}"): Rule(
         Access.PUBLIC,
         "git push webhook; authenticated by the secret token in the path, and by the "

@@ -98,19 +98,22 @@ fixing a `.env`/cluster that predates the fix.
   `--docker-opt='default-ulimit=nofile=<host ulimit -Hn>:<same>'` so the
   inner daemon's default matches what the host actually allows.
 
-- **Deployed apps return HTTP 500 through their ingress URL — any app, not
-  just hibernated ones.** The reconciler always points the ingress's
-  activity-tracking `auth-url` at the in-cluster
+- **Private apps return HTTP 500 through their ingress URL; public apps
+  serve but record no views and go to sleep while in use.** The reconciler
+  points the ingress's `auth-url` (private apps) and activity mirror
+  (public apps, `mirror-target`) at the in-cluster
   `orbital-control-plane.orbital-platform.svc.cluster.local` Service, which
   only exists in the production Helm-chart topology. In local dev the
   control plane runs on the *host* (`make run`), so that DNS name resolves to
-  nothing inside the cluster and nginx's `auth_request` 502s, turning every
-  app view into a 500. Fix: set `ORBITAL_CONTROL_PLANE_SERVICE_HOST` in
-  `.env` to the minikube docker-bridge gateway IP (one below the minikube
-  node IP, e.g. node `192.168.49.2` → gateway `192.168.49.1`) and restart the
-  control plane — the same technique `deploy/auth/setup-auth.sh` already uses
-  for the OIDC callback URL. `make setup-minikube` writes this for you now;
-  if apps 500 on an older `.env`, add the line and restart.
+  nothing inside the cluster: nginx's `auth_request` fails, turning every
+  private-app view into a 500, and the mirrored requests of public apps are
+  lost (nginx ignores those failures). Fix: set
+  `ORBITAL_CONTROL_PLANE_SERVICE_HOST` in `.env` to the minikube
+  docker-bridge gateway IP (one below the minikube node IP, e.g. node
+  `192.168.49.2` → gateway `192.168.49.1`) and restart the control plane —
+  the same technique `deploy/auth/setup-auth.sh` already uses for the OIDC
+  callback URL. `make setup-minikube` writes this for you now; if apps
+  misbehave this way on an older `.env`, add the line and restart.
 
 ## Authentication (public vs. private apps)
 

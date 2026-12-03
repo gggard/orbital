@@ -256,7 +256,7 @@ Per app, in the shared `streamlit-apps` namespace (one namespace for all apps �
 
 ### 5.6 Hibernation controller & wake proxy
 
-- The **hibernation controller** (part of the control plane or a sidecar process) reads per-app last-activity timestamps. Activity is measured at the ingress/auth-proxy layer (access-log shipping or a lightweight traffic-mirroring counter) and covers websocket traffic. Apps idle past their timeout are scaled to 0 and their ingress is repointed at the wake proxy; state → `Sleeping`.
+- The **hibernation controller** (part of the control plane or a sidecar process) reads per-app last-activity timestamps. Activity is measured at the ingress/auth-proxy layer (access-log shipping or a lightweight traffic-mirroring counter) and covers websocket traffic. Measuring it never makes a public app depend on the control plane: the ingress mirrors public apps' requests to it and ignores the mirror's answer and failures, so they keep serving while the control plane is down (e.g. restarting for an upgrade). Private apps' activity is recorded by their authorization check, which needs the control plane anyway. Apps idle past their timeout are scaled to 0 and their ingress is repointed at the wake proxy; state → `Sleeping`.
 - The **wake proxy** serves the interstitial page, asks the control plane to scale the app to 1, polls readiness, then the control plane repoints the ingress back at the app service. Requests arriving during wake-up get the interstitial (auto-refresh every 2 s).
 
 ---
