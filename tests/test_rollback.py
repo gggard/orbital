@@ -5,11 +5,15 @@ deploys (no rebuild), and that a pinned app stays where it was put."""
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime
+
 import pytest
 from fake_k8s import FakeCluster
 from test_reconciler_model import CURRENT, _replay, backend, model_env  # noqa: F401
 
 from orbital.k8s.digests import pinned
+from orbital.telemetry import REGISTRY
 
 FIRST, SECOND = "a" * 40, "a" * 39 + "b"
 
@@ -42,8 +46,14 @@ def _image_of(m, app):
     return None
 
 
+def _rollouts(outcome):
+    labels = {"kind": "rollback", "outcome": outcome}
+    return REGISTRY.get_sample_value("orbital_rollout_duration_seconds_count", labels) or 0
+
+
 def test_a_rollback_redeploys_an_earlier_image_without_rebuilding(backend):  # noqa: F811
     m = _replay()
+    measured = _rollouts("running")
     app, builds = _two_builds(m)
     first, second = builds
     assert [b["commit_sha"] for b in builds] == [FIRST, SECOND]
@@ -68,6 +78,28 @@ def test_a_rollback_redeploys_an_earlier_image_without_rebuilding(backend):  # n
     m.rollouts_become_ready()
     m.tick()
     assert m.api.get(f"/api/v1/apps/{app}").json()["state"] == "running"
+    assert _rollouts("running") == measured + 1
+    m.teardown()
+
+
+@pytest.fixture
+def los_angeles(monkeypatch):
+    monkeypatch.setenv("TZ", "America/Los_Angeles")  # local time is UTC-7 or -8 here
+    time.tzset()
+    yield
+    monkeypatch.delenv("TZ")
+    time.tzset()
+
+
+def test_a_rolled_back_app_was_active_just_now_whatever_the_timezone(model_env, los_angeles):  # noqa: F811
+    m = _replay()
+    app, (first, _) = _two_builds(m)
+    m.goes_idle(app)
+    m.tick()
+    m.api.post(f"/api/v1/apps/{app}/rollback", json={"build_id": first["id"]})
+    m.tick()
+    active = datetime.fromisoformat(m.api.get(f"/api/v1/apps/{app}").json()["last_active_at"])
+    assert abs((active.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds()) < 60
     m.teardown()
 
 
@@ -84,7 +116,7 @@ def test_a_pinned_app_ignores_pushes_and_the_poll_until_the_next_deploy(model_en
     hook = m.api.get(f"/api/v1/apps/{app}").json()["webhook_path"]
     r = m.api.post(hook, json={"ref": "refs/heads/main", "after": "c" * 40},
                    headers={"X-GitHub-Event": "push"})  # fmt: skip
-    assert r.status_code == 202 and "pinned to aaaaaaaaaaaa" in r.json()["status"], r.text
+    assert r.status_code == 202 and "pinned to aaaaaaaaaaaa;" in r.json()["status"], r.text
     # a generic sender too
     assert "pinned" in m.api.post(hook).json()["status"]
     # the poll doesn't look
@@ -196,6 +228,16 @@ def test_an_image_gone_from_the_registry_says_so(model_env):  # noqa: F811
     assert out["state"] == "deploy_failed"
     assert "registry" not in out["error"]
     m.cluster.pull_failing.clear()
+    # nor for an earlier build that crashes: its image was pulled
+    m.api.post(f"/api/v1/apps/{app}/rollback", json={"build_id": first["id"]})
+    m.pods_crash(app, crashing=True)
+    m.tick()
+    m.tick()
+    out = m.api.get(f"/api/v1/apps/{app}").json()
+    assert out["state"] == "deploy_failed"
+    assert out["error"].startswith("CrashLoopBackOff") and "registry" not in out["error"]
+    assert _rollouts("failed") >= 1
+    m.pods_crash(app, crashing=False)
     m.teardown()
 
 

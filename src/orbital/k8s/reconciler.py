@@ -416,7 +416,7 @@ class Reconciler:
             return
 
         if app.pending_action == PendingAction.rollback and app.state != AppState.building:
-            self._rollback(session, app)
+            self._rollback(app)
             return
 
         if app.state == AppState.building:
@@ -659,7 +659,7 @@ class Reconciler:
 
     # -- rollback (issue #355) -----------------------------------------------
 
-    def _rollback(self, session, app: App):
+    def _rollback(self, app: App):
         """Deploy current_image, the earlier build's image the API set,
         without rebuilding: the whole Deployment, as for new secrets (which
         it picks up too). From any state but building: a sleeping app wakes
@@ -687,7 +687,7 @@ class Reconciler:
             select(Build.id)
             .where(Build.app_id == app.id)
             .order_by(Build.created_at.desc())
-            .limit(1)
+            .limit(1)  # pragma: no mutate (scalar() takes the first row anyway)
         )
         if latest is None or latest == app.current_build_id:
             return ""

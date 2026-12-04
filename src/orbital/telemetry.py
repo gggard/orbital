@@ -61,8 +61,9 @@ BUILD_DURATION = Histogram(
 ROLLOUT_DURATION = Histogram(
     "orbital_rollout_duration_seconds",
     "Time until an app runs: after its build (kind=deploy), after a reboot or new "
-    "secrets (kind=restart), or after a visitor woke it (kind=wake, what that visitor "
-    "waits). outcome=failed when it ended in deploy_failed.",
+    "secrets (kind=restart), after a rollback to an earlier build (kind=rollback), or "
+    "after a visitor woke it (kind=wake, what that visitor waits). outcome=failed when "
+    "it ended in deploy_failed.",
     ["kind", "outcome"],
     buckets=_ROLLOUT_BUCKETS,
     registry=REGISTRY,
