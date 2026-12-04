@@ -790,6 +790,8 @@ webhook, build history, activity and persistent volume. Saving
 - makes the earlier builds no longer redeployable: they come from the old
   repository (the *Builds* tab marks them *other repository*).
 
+![Settings → Source with a new repository URL: what saving it does](images/user-app-move-repository.png)
+
 The webhook URL doesn't change: add it to the new repository, and remove it
 from the old one (or [rotate the webhook secret](#2-updating-your-app)):
 until then, a push to the old repository's branch still redeploys the app,

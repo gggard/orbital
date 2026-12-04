@@ -210,16 +210,17 @@ test.describe("app settings", () => {
   }) => {
     const app = await createAppViaApi(request, {
       slug: uniqueSlug("mv"),
-      repo_url: "https://github.com/acme/old",
+      repo_url: "https://github.com/streamlit/streamlit-example",
     });
     await page.goto(`/apps/${app.id}`);
     await expectRunning(page);
 
     await openTab(page, "Settings");
     const source = card(page, "Source");
-    await source.getByLabel("Repository").fill("https://gitlab.com/acme/new");
+    await source.getByLabel("Repository").fill("https://github.com/streamlit/streamlit-hello");
+    await source.getByLabel("Main file").fill("Hello.py");
     await expect(source.getByText(/earlier builds can no longer be redeployed/)).toBeVisible();
-    await expect(card(page, "Repository access")).toContainText("https://gitlab.com/acme/new");
+    await expect(card(page, "Repository access")).toContainText("https://github.com/streamlit/streamlit-hello");
     await source.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("settings saved — rebuild scheduled")).toBeVisible();
 

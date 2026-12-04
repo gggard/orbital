@@ -6,7 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { generateKeyPairSync } from "node:crypto";
-import { createAppViaApi, openTab, stateChip } from "../e2e/helpers";
+import { card, createAppViaApi, openTab, stateChip } from "../e2e/helpers";
 import { CONSOLE_URL } from "../playwright.screenshots.config";
 
 // Screenshots for docs/USER.md, the README and the landing page
@@ -212,15 +212,21 @@ test("documentation screenshots", async ({ page, playwright }) => {
       "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
   });
   await page.goto("/credentials");
-  await expect(page.getByRole("row").filter({ hasText: "acme-github" })).toContainText(
-    "sales-dashboard",
-  );
+  await expect(
+    page.getByRole("row").filter({ hasText: "acme-github" }),
+  ).toContainText("sales-dashboard");
   await page.waitForLoadState("networkidle");
   await shot(page, "user-git-credentials");
   await page.getByRole("button", { name: "New credential" }).click();
-  const newCredential = page.getByRole("dialog", { name: "New git credential" });
-  await newCredential.getByRole("textbox", { name: "Name", exact: true }).fill("ml-models");
-  await newCredential.getByRole("textbox", { name: "Host", exact: true }).fill("github.com");
+  const newCredential = page.getByRole("dialog", {
+    name: "New git credential",
+  });
+  await newCredential
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill("ml-models");
+  await newCredential
+    .getByRole("textbox", { name: "Host", exact: true })
+    .fill("github.com");
   await newCredential.getByLabel("Token").fill("github_pat_11ABCDEFG0example");
   await newCredential.getByLabel("The apps of groups").check();
   await newCredential.getByLabel("Token").blur();
@@ -241,16 +247,34 @@ test("documentation screenshots", async ({ page, playwright }) => {
     .toBe(2);
   await allRunning(request);
   await openApp(page, sales.id, "Builds");
-  const previous = page.getByRole("row").filter({ hasText: "succeeded" }).last();
+  const previous = page
+    .getByRole("row")
+    .filter({ hasText: "succeeded" })
+    .last();
   await previous.getByRole("button", { name: "Redeploy this build" }).click();
   await expect(page.getByRole("dialog")).toContainText("pinned to that commit");
   await shot(page, "user-app-rollback");
-  await page.getByRole("dialog").getByRole("button", { name: "Redeploy" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Redeploy" })
+    .click();
   await expect(previous).toContainText("current");
   await allRunning(request);
   await openApp(page, sales.id);
   await expect(page.getByTestId("older-build")).toBeVisible();
   await page.mouse.move(0, 0); // no tooltip in the picture
   await shot(page, "user-app-pinned");
+
+  // -- USER.md §2: moving to another repository (issue #384) ---------------------------
+  await openApp(page, sales.id, "Settings");
+  const source = card(page, "Source");
+  await source
+    .getByLabel("Repository")
+    .fill("https://gitlab.internal.example.com/finance/sales-dashboard");
+  await source.getByLabel("Repository").blur();
+  await expect(
+    source.getByText(/earlier builds can no longer be redeployed/),
+  ).toBeVisible();
+  await shot(source, "user-app-move-repository");
   await request.dispose();
 });
