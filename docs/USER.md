@@ -775,6 +775,30 @@ shown there.
 
 ![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
 
+### Cloning an app, and changing its type
+
+An app's **type** is fixed when it's created: a change would change
+everything at once (its settings, secrets, storage, probes and image).
+To change it, or to try a change without touching the running app (a
+staging copy, another branch or repository), **clone** the app: in the
+app's menu, *Clone* opens the *New app* dialog filled in from the app,
+with an empty slug and the type selectable.
+
+The clone gets the app's repository, branch, type settings, access,
+tags, hibernation and poll settings, its secrets (unless you untick
+*Copy secrets*), its storage size (a new, empty volume: data isn't
+copied) and its repository access (an app's own credential is copied as
+the clone's own). It starts with no builds, its own webhook URL and no
+webhook secret, and builds like any new app. To change an app's type,
+clone it with the new type, check the clone, then delete the original.
+A static site has no secrets and no storage: a static clone leaves them
+out.
+
+From the CLI: `orbital apps clone APP NEW_SLUG [--type TYPE] [--branch
+B] [...] [--wait]`, where each option replaces the app's value
+(`--no-secrets`, `--no-storage` and `--no-git-credential` leave those
+out). Cloning needs the right to manage the app.
+
 ### Rolling back
 
 When a release goes wrong, go back to an earlier build without rebuilding

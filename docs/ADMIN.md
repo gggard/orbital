@@ -79,6 +79,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `GET /api/v1/apps/{app_id}/scans` | visible |  |
 | `GET /api/v1/apps/{app_id}/scans/{scan_id}/vulnerabilities` | visible |  |
 | `PATCH /api/v1/apps/{app_id}` | managed | making an app public may be restricted to `publicSharingGroups`; only admins may transfer ownership away from their groups; a `git_credential_id` must be one you may use |
+| `POST /api/v1/apps/{app_id}/clone` | managed | managing the source (its secrets are copied) and the creator role; the clone follows the rules of `POST /apps` |
 | `DELETE /api/v1/apps/{app_id}` | managed |  |
 | `POST /api/v1/apps/{app_id}/deploy` | managed |  |
 | `POST /api/v1/apps/{app_id}/reboot` | managed |  |

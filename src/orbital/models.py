@@ -143,7 +143,7 @@ class App(Base):
     slug: Mapped[str] = mapped_column(String(63), unique=True, index=True)
     repo_url: Mapped[str] = mapped_column(String(500))
     branch: Mapped[str] = mapped_column(String(200), default="main")
-    # Immutable after creation - changing type requires delete+recreate.
+    # Immutable after creation: a clone can have another type (issue #385).
     app_type: Mapped[AppType] = mapped_column(Enum(AppType), default=AppType.streamlit)
     main_file: Mapped[str | None] = mapped_column(String(500), default=None)
     python_version: Mapped[str | None] = mapped_column(String(10), default=None)

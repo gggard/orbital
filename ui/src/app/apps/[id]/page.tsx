@@ -2,6 +2,7 @@
 
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BoltIcon from "@mui/icons-material/Bolt";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import LaunchIcon from "@mui/icons-material/Launch";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -24,6 +25,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import CopyField from "@/components/CopyField";
+import CreateAppDialog from "@/components/CreateAppDialog";
 import StateChip from "@/components/StateChip";
 import AnalyticsTab from "@/components/detail/AnalyticsTab";
 import BuildsTab from "@/components/detail/BuildsTab";
@@ -56,6 +58,7 @@ export default function AppDetail() {
   const { data: me } = useMe();
   const [tab, setTab] = useState(0);
   const [snack, setSnack] = useState("");
+  const [cloning, setCloning] = useState(false);
   const readOnly = me?.role === "viewer";
   const tabs = readOnly ? VIEWER_TABS : ALL_TABS;
 
@@ -166,6 +169,14 @@ export default function AppDetail() {
             >
               Rescan
             </Button>
+            <Tooltip
+              describeChild
+              title="A new app with this one's settings and secrets: how an app changes type"
+            >
+              <Button size="small" startIcon={<ContentCopyIcon />} onClick={() => setCloning(true)}>
+                Clone
+              </Button>
+            </Tooltip>
           </>
         )}
       </Stack>
@@ -222,6 +233,9 @@ export default function AppDetail() {
       {visibleTabs[tab] === "Settings" && (
         <SettingsTab app={app} onSaved={(m) => { setSnack(m); mutate(); }} />
       )}
+
+      {/* mounted per opening: the form starts from the app as it is then */}
+      {cloning && <CreateAppDialog open source={app} onClose={() => setCloning(false)} />}
 
       <Snackbar
         open={!!snack}

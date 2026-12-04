@@ -143,6 +143,11 @@ POLICY: dict[tuple[str, str], Rule] = {
         "only admins may transfer ownership away from their groups; "
         "a `git_credential_id` must be one you may use",
     ),
+    ("POST", f"{API}/apps/{{app_id}}/clone"): Rule(
+        Access.MANAGED,
+        "managing the source (its secrets are copied) and the creator role; the clone "
+        "follows the rules of `POST /apps`",
+    ),
     ("DELETE", f"{API}/apps/{{app_id}}"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/deploy"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/reboot"): Rule(Access.MANAGED),

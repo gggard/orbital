@@ -287,6 +287,38 @@ class AppCreate(_AppFieldChecks):
         return self
 
 
+class AppClone(BaseModel):
+    """A clone of an app (issue #385): the new app's slug, and any AppCreate
+    field to set instead of the source app's value. A field left out is the
+    source's; an explicit null is AppCreate's default (secrets_toml: none,
+    storage_size: no volume, git_credential_id: a public repository). The
+    result is validated like a new app (AppCreate)."""
+
+    slug: str = Field(min_length=1, max_length=63)
+    repo_url: str | None = None
+    branch: str | None = None
+    app_type: AppType | None = None
+    main_file: str | None = None
+    python_version: str | None = None
+    build_command: str | None = None
+    output_dir: str | None = None
+    start_command: str | None = None
+    health_path: str | None = None
+    public: bool | None = None
+    allowed_groups: list[str] | None = None
+    owner_groups: list[str] | None = None
+    tags: list[str] | None = None
+    secrets_toml: str | None = None
+    hibernate_enabled: bool | None = None
+    hibernate_after_seconds: int | None = Field(default=None, gt=0, strict=True)
+    poll_enabled: bool | None = None
+    poll_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_POLL_INTERVAL_SECONDS, strict=True
+    )
+    git_credential_id: str | None = Field(default=None, max_length=12)
+    storage_size: str | None = Field(default=None, max_length=10)
+
+
 class AppUpdate(_AppFieldChecks):
     branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None

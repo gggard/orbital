@@ -232,6 +232,33 @@ def test_persistent_storage(orbital):
     assert "only valid for streamlit and python apps" in static.error["message"]
 
 
+def test_clone_an_app_and_change_its_type(orbital):
+    """Issue #385: a clone builds like a new app (--wait), with the source's
+    settings and secrets; a static clone must leave the secrets out."""
+    source = orbital(
+        "apps", "create", "orig", "--repo", "https://github.com/x/y", "--tag", "team:a",
+        "--secrets-file", "-", "--wait", "--timeout", "60s", input='KEY = "v"\n',
+    )  # fmt: skip
+    assert source.code == 0, source.stderr
+    copy = orbital("apps", "clone", "orig", "orig-copy", "--branch", "dev",
+                   "--wait", "--timeout", "60s")  # fmt: skip
+    assert copy.code == 0, copy.stderr
+    assert "cloned orig to orig-copy" in copy.stderr
+    assert (copy.json["state"], copy.json["branch"], copy.json["tags"]) == (
+        "running", "dev", ["team:a"])  # fmt: skip
+    assert copy.json["current_build_id"] != source.json["current_build_id"]
+    assert orbital("secrets", "get", "orig-copy").stdout == 'KEY = "v"\n'
+
+    refused = orbital("apps", "clone", "orig", "orig-site", "--type", "static")
+    assert refused.code == 6
+    assert "secrets_toml to null" in refused.error["message"]
+    site = orbital("apps", "clone", "orig", "orig-site", "--type", "static", "--no-secrets",
+                   "--wait", "--timeout", "60s")  # fmt: skip
+    assert site.code == 0, site.stderr
+    assert (site.json["app_type"], site.json["main_file"]) == ("static", None)
+    assert orbital("apps", "clone", "orig", "orig-site").code == 5  # slug taken
+
+
 def test_agent_conventions(orbital, tmp_path):
     # unknown app: exit 4 and a JSON error, nothing on stdout
     missing = orbital("status", "nope")

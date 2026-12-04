@@ -1,10 +1,13 @@
 import secrets as pysecrets
 import tomllib
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import PlainTextResponse, StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,6 +21,7 @@ from ..models import (
     AppType,
     Build,
     BuildPhase,
+    GitCredential,
     GitCredentialScope,
     PendingAction,
     ScanResult,
@@ -26,6 +30,7 @@ from ..models import (
 from ..schemas import (
     TYPE_FIELDS,
     AnalyticsOut,
+    AppClone,
     AppCreate,
     AppOut,
     AppUpdate,
@@ -184,13 +189,16 @@ def _validate_storage_size(size: str, settings: Settings) -> None:
         )
 
 
-@router.post("/apps", response_model=AppOut, status_code=201)
-def create_app(
+def _new_app(
     payload: AppCreate,
-    db: DbSession,
-    settings: Annotated[Settings, Depends(get_settings)],
-    user: Annotated[User, Depends(get_current_user)],
-):
+    db: Session,
+    settings: Settings,
+    user: User,
+    credential: Callable[[], GitCredential | None],
+) -> App:
+    """An app created from `payload` (POST /apps, or a clone), once the
+    request passes the creation checks. `credential` gives the app's git
+    credential (checked and its access tested), after the other checks."""
     require_creator(user)
     if payload.public:
         require_publish(user, settings)
@@ -216,10 +224,7 @@ def create_app(
     _validate_hibernate_timeout(payload.hibernate_after_seconds, settings)
     if payload.storage_size is not None:
         _validate_storage_size(payload.storage_size, settings)
-    cred = None
-    if payload.git_credential_id is not None:
-        cred = attachable_credential(db, payload.git_credential_id, user, payload.repo_url)
-        check_access(cred, payload.repo_url, payload.branch, settings)
+    cred = credential()
     app = App(
         slug=payload.slug,
         repo_url=payload.repo_url,
@@ -248,7 +253,185 @@ def create_app(
     )
     db.add(app)
     db.flush()
+    return app
+
+
+def _requested_credential(
+    db: Session, credential_id: str | None, payload: AppCreate, user: User, settings: Settings
+) -> GitCredential | None:
+    """The credential a new app asks for, if the user may attach it and it
+    fits the app's repository; its access to the branch is tested."""
+    if credential_id is None:
+        return None
+    cred = attachable_credential(db, credential_id, user, payload.repo_url)
+    check_access(cred, payload.repo_url, payload.branch, settings)
+    return cred
+
+
+@router.post("/apps", response_model=AppOut, status_code=201)
+def create_app(
+    payload: AppCreate,
+    db: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    app = _new_app(
+        payload,
+        db,
+        settings,
+        user,
+        lambda: _requested_credential(db, payload.git_credential_id, payload, user, settings),
+    )
     activity.record(db, app.slug, "created", "info", user.email)
+    return to_app_out(app, settings)
+
+
+# -- clone (issue #385) -----------------------------------------------------------------
+
+# the source's settings a clone starts from (the rest are new: builds,
+# pinned_commit, the webhook token and secret, the volume's data...)
+_CLONED_FIELDS = (
+    "repo_url",
+    "branch",
+    "app_type",
+    "main_file",
+    "python_version",
+    "build_command",
+    "output_dir",
+    "start_command",
+    "health_path",
+    "public",
+    "allowed_groups",
+    "owner_groups",
+    "tags",
+    "hibernate_enabled",
+    "hibernate_after_seconds",
+    "poll_enabled",
+    "poll_interval_seconds",
+    "storage_size",
+)
+# what holds the app's data rather than its build settings, the types that
+# have it, and what it is: a clone to another type must drop it explicitly
+_DATA_FIELDS: dict[str, tuple[tuple[AppType, ...], str]] = {
+    "secrets_toml": ((AppType.streamlit, AppType.python), "secrets"),
+    "storage_size": (TYPE_FIELDS["storage_size"], "persistent storage"),
+}
+_CREDENTIAL_HINT = "set git_credential_id to another credential, or to null for none"
+
+
+def _clone_payload(source: App, payload: AppClone, settings: Settings) -> AppCreate:
+    """The new app: the source's settings, with the clone's overrides, as an
+    AppCreate (validated like a new app). A type change drops the source's
+    build settings the new type doesn't take; its secrets and storage only
+    go when the clone says so (null), since they hold the app's data."""
+    fields: dict[str, Any] = {f: getattr(source, f) for f in _CLONED_FIELDS}
+    for field in ("allowed_groups", "owner_groups", "tags"):  # (nullable JSON columns)
+        fields[field] = list(getattr(source, field) or [])
+    if source.secrets_toml:
+        fields["secrets_toml"] = crypto.decrypt(source.secrets_toml, settings)
+    overrides = payload.model_dump(exclude_unset=True, exclude={"slug", "git_credential_id"})
+    app_type = overrides.get("app_type") or source.app_type
+    if app_type != source.app_type:
+        for field, types in TYPE_FIELDS.items():
+            if app_type not in types and field not in _DATA_FIELDS:
+                fields.pop(field)
+    for field, (types, what) in _DATA_FIELDS.items():
+        if fields.get(field) and field not in overrides and app_type not in types:
+            raise HTTPException(
+                422,
+                f"{source.slug} has {what}, which {app_type.value} apps can't have: "
+                f"set {field} to null to clone it without",
+            )
+    try:
+        return AppCreate.model_validate({**fields, **overrides, "slug": payload.slug})
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_url=False)) from e
+
+
+def _free_credential_name(db: Session, base: str) -> str:
+    """A credential name no credential has: `base`, or `base-2`, `base-3`..."""
+    name, n = base, 1
+    while db.scalar(select(GitCredential.id).where(GitCredential.name == name)):
+        n += 1
+        suffix = f"-{n}"
+        name = base[: 63 - len(suffix)] + suffix
+    return name
+
+
+def _cloned_credential(
+    db: Session, source: App, payload: AppCreate, user: User, settings: Settings
+) -> GitCredential | None:
+    """The clone's git credential, when the clone doesn't name one: the
+    source's, if the user may attach it and it fits the clone's repository;
+    an app's own credential (scope "app") is copied as the clone's own."""
+    src = source.git_credential
+    if src is None:
+        return None
+    if src.scope == GitCredentialScope.app:
+        try:
+            gitcred.check_repo(src.kind, src.host, payload.repo_url)
+        except gitcred.CredentialError as e:
+            raise HTTPException(
+                422, f"{source.slug}'s git credential {src.name!r}: {e}; {_CREDENTIAL_HINT}"
+            ) from e
+        cred = GitCredential(
+            name=_free_credential_name(db, payload.slug),
+            kind=src.kind,
+            scope=GitCredentialScope.app,
+            host=src.host,
+            username=src.username,
+            secret=src.secret,  # encrypted, as it is
+            known_hosts=src.known_hosts,
+            owner_groups=[],
+            created_by=user.email,
+        )
+    else:
+        try:
+            cred = attachable_credential(db, src.id, user, payload.repo_url)
+        except HTTPException as e:
+            raise HTTPException(422, f"{source.slug}'s {e.detail}; {_CREDENTIAL_HINT}") from e
+    check_access(cred, payload.repo_url, payload.branch, settings)
+    db.add(cred)
+    return cred
+
+
+@router.post(
+    "/apps/{app_id}/clone",
+    response_model=AppOut,
+    status_code=201,
+    responses={
+        409: {"description": "the slug is already in use"},
+        422: {
+            "description": "the clone isn't a valid app (e.g. a static clone of an app with "
+            "secrets or storage), or the source's git credential doesn't fit it"
+        },
+    },
+)
+def clone_app(
+    app_id: str,
+    payload: AppClone,
+    db: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Create an app from another one's settings (issue #385): its
+    repository, branch, type and type-specific fields, access, tags,
+    hibernation and poll settings, secrets, storage size (an empty volume)
+    and git credential, each overridden by the field of the same name. Not
+    its builds, pinned commit, webhook token and secret, nor its activity.
+    The clone builds like any new app. This is how an app changes type:
+    clone it with another `app_type`, then delete the original."""
+    source = _managed(db, app_id, user)
+    create = _clone_payload(source, payload, settings)
+
+    def credential() -> GitCredential | None:
+        if "git_credential_id" in payload.model_fields_set:
+            return _requested_credential(db, payload.git_credential_id, create, user, settings)
+        return _cloned_credential(db, source, create, user, settings)
+
+    app = _new_app(create, db, settings, user, credential)
+    activity.record(db, app.slug, f"cloned from {source.slug}", "info", user.email)
+    activity.record(db, source.slug, f"cloned to {app.slug}", "info", user.email)
     return to_app_out(app, settings)
 
 
