@@ -193,6 +193,7 @@ class ReconcilerMachine(RuleBasedStateMachine):
         {"tags": ["x"]}, {"public": False}, {"hibernate_enabled": False},
         {"branch": "main"}, {"branch": "release"}, {"branch": "broken"},
         {"storage_size": "1Gi"}, {"storage_size": "2Gi"},
+        {"repo_url": "https://github.com/x/y"}, {"repo_url": "https://github.com/x/moved"},
     ]))  # fmt: skip
     def update(self, app, change):
         # 409: the app is being deleted; 422: a static app's storage, or a

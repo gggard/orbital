@@ -12,6 +12,7 @@ e2e/README.md.
                           the app's Host header, so no DNS is needed. Default:
                           the app's own URL.
     ORBITAL_E2E_STREAMLIT_REPO / _BRANCH / _MAIN_FILE
+    ORBITAL_E2E_MOVED_REPO / _BRANCH / _MAIN_FILE (the repository an app moves to)
     ORBITAL_E2E_STATIC_REPO / _BRANCH / _OUTPUT_DIR / _MARKER (text the page must contain)
     ORBITAL_E2E_SCANS=1   also run a vulnerability scan (needs trivy in-cluster)
 
@@ -22,6 +23,7 @@ deploys a known old commit of it.
 from __future__ import annotations
 
 import os
+import subprocess
 import threading
 import time
 import uuid
@@ -42,6 +44,12 @@ STREAMLIT_REPO = os.environ.get(
 )
 STREAMLIT_BRANCH = os.environ.get("ORBITAL_E2E_STREAMLIT_BRANCH", "master")
 STREAMLIT_MAIN = os.environ.get("ORBITAL_E2E_STREAMLIT_MAIN_FILE", "streamlit_app.py")
+# the repository the app moves to (issue #384): another official example
+MOVED_REPO = os.environ.get(
+    "ORBITAL_E2E_MOVED_REPO", "https://github.com/streamlit/streamlit-hello"
+)
+MOVED_BRANCH = os.environ.get("ORBITAL_E2E_MOVED_BRANCH", "main")
+MOVED_MAIN = os.environ.get("ORBITAL_E2E_MOVED_MAIN_FILE", "Hello.py")
 # Orbital's own repo doubles as a static site: e2e/fixtures/static-site. (Not
 # docs/: the repo's .dockerignore excludes it, and builds honour that file.)
 STATIC_REPO = os.environ.get("ORBITAL_E2E_STATIC_REPO", "https://github.com/gggard/orbital")
@@ -315,6 +323,55 @@ def test_rollback_serves_the_earlier_build_and_pins_the_app(orbital, slug):
     assert head.code == 0, head.stderr[-4000:]
     assert head.json["pinned_commit"] is None
     assert orbital("builds", "list", slug).json[0]["commit_sha"] == builds[-1]["commit_sha"]
+
+
+def _branch_head(repo: str, branch: str) -> str:
+    """The commit a branch of a public repository is at (the CI runner's git:
+    the test environment has the CLI, not the control plane)."""
+    out = subprocess.run(["git", "ls-remote", "--", repo, f"refs/heads/{branch}"],
+                         capture_output=True, text=True, timeout=60, check=True)  # fmt: skip
+    return out.stdout.split()[0]
+
+
+def test_a_streamlit_app_moves_to_another_repository(orbital, slug):
+    """Issue #384, on a real cluster, between two official Streamlit examples:
+    the app moves to another repository (with its branch and main file, in
+    one update), is rebuilt from it by the build pod's fetch step and serves
+    the new build; the first build can no longer be redeployed."""
+    created = orbital("apps", "create", slug, "--repo", STREAMLIT_REPO,
+                      "--branch", STREAMLIT_BRANCH, "--main-file", STREAMLIT_MAIN,
+                      "--no-hibernate", "--wait", "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert created.code == 0, created.stderr[-4000:]
+    url, first = created.json["url"], created.json["current_build_id"]
+    eventually(lambda: fetch(url, "/_stcore/health").text.strip() == "ok")
+
+    moved = orbital("apps", "update", slug, "--repo", MOVED_REPO, "--branch", MOVED_BRANCH,
+                    "--main-file", MOVED_MAIN, "--wait", "--follow",
+                    "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert moved.code == 0, moved.stderr[-4000:]
+    assert "rebuild scheduled" in moved.stderr
+    # the build pod cloned the new repository, at its branch head
+    head = _branch_head(MOVED_REPO, MOVED_BRANCH)
+    assert f"[fetch] cloning {MOVED_REPO} (branch {MOVED_BRANCH})" in moved.stderr
+    assert f"[fetch] at commit {head}" in moved.stderr
+    app = moved.json
+    assert (app["state"], app["repo_url"], app["main_file"]) == ("running", MOVED_REPO, MOVED_MAIN)
+    assert app["current_build_id"] != first and app["pinned_commit"] is None
+
+    builds = orbital("builds", "list", slug).json  # newest first
+    assert [b["id"] for b in builds][1:] == [first]
+    assert [(b["repo_url"], b["redeployable"]) for b in builds] == [
+        (MOVED_REPO, True),
+        (STREAMLIT_REPO, False),
+    ]
+    assert builds[0]["commit_sha"] == head
+    # served: the new build's pod, through the ingress
+    eventually(lambda: fetch(url, "/_stcore/health").text.strip() == "ok")
+    status = orbital("status", slug).json
+    assert status["current_build_id"] == builds[0]["id"], status
+
+    refused = orbital("rollback", slug, first)
+    assert refused.code == 5 and "another repository" in refused.error["message"], refused.stderr
 
 
 def test_broken_build_fails_with_exit_8(orbital, slug):

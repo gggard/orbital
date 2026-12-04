@@ -80,6 +80,7 @@ export function makeBuild(overrides: Partial<BuildOut> = {}): BuildOut {
     error: null,
     created_at: "2026-11-01T10:00:00Z",
     finished_at: "2026-11-01T10:05:00Z",
+    repo_url: "https://example.com/repo.git", // makeApp's
     redeployable: false,
     ...overrides,
   };

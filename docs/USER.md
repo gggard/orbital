@@ -773,6 +773,30 @@ shown there.
   the app. Changing *Repository access* doesn't: redeploy to build with the
   new credential.
 
+### Moving to another repository
+
+When the repository is renamed, transferred, mirrored or moved to another
+host, change **Repository** in Settings → *Source* (or `orbital apps update
+APP --repo URL`, or `repo_url` in `orbital.toml`): the app keeps its URL,
+webhook, build history, activity and persistent volume. Saving
+
+- rebuilds the app from the branch head of the new repository (change the
+  branch in the same save if it differs), and unpins a
+  [pinned](#rolling-back) app;
+- checks *Repository access* against the new URL: the credential must be
+  for the new host (a token over `https://`, a deploy key over SSH) and read
+  the branch. Choose another credential, or none for a public repository,
+  before saving: it's saved with the repository;
+- makes the earlier builds no longer redeployable: they come from the old
+  repository (the *Builds* tab marks them *other repository*).
+
+![Settings → Source with a new repository URL: what saving it does](images/user-app-move-repository.png)
+
+The webhook URL doesn't change: add it to the new repository, and remove it
+from the old one (or [rotate the webhook secret](#2-updating-your-app)):
+until then, a push to the old repository's branch still redeploys the app,
+from the new repository.
+
 ![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
 
 ### Cloning an app, and changing its type
@@ -810,7 +834,8 @@ build, a crash-looping app, or a sleeping one, which wakes up.
 ![Redeploying an earlier build from the Builds tab](images/user-app-rollback.png)
 
 The app's latest five succeeded builds can be redeployed (your admin may
-keep more or fewer). If the registry no longer has a build's image, the
+keep more or fewer), except those of a repository the app has
+[moved from](#moving-to-another-repository). If the registry no longer has a build's image, the
 rollback ends in *deploy failed* and says so; redeploy to build afresh.
 
 After a rollback the app is **pinned** to that build's commit, so that the
@@ -821,7 +846,7 @@ next push doesn't undo the rollback:
 - a settings change that rebuilds the app (main file, Python version,
   start command...) builds the pinned commit, not the branch head;
 - **Redeploy** (or `orbital deploy`) unpins it and builds the head of the
-  branch again, as does changing the branch.
+  branch again, as does changing the branch or the repository.
 
 The page says when the app is pinned, and the overview's *Current build*
 card says when it runs an older build than the latest.

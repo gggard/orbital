@@ -87,7 +87,10 @@ class SimulatedReconciler(threading.Thread):
                     session.delete(app)
                 elif app.pending_action == PendingAction.deploy and app.state != AppState.building:
                     build = Build(
-                        app_id=app.id, commit_sha=self._commit(app), phase=BuildPhase.running
+                        app_id=app.id,
+                        commit_sha=self._commit(app),
+                        phase=BuildPhase.running,
+                        repo_url=app.repo_url,
                     )
                     session.add(build)
                     session.flush()

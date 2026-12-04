@@ -106,7 +106,7 @@ def test_rollback_and_deploy_a_commit(cli, server):
     """The request bodies the server takes (issue #355); the reconciler's
     side is tests/test_rollback.py."""
     from orbital import db
-    from orbital.models import App, AppState, Build, BuildPhase
+    from orbital.models import App, AppState, Build, BuildPhase, PendingAction
 
     cli("apps", "create", "demo", "--repo", "https://github.com/x/y")
     app_id = json.loads(cli("apps", "get", "demo").stdout)["id"]
@@ -120,7 +120,8 @@ def test_rollback_and_deploy_a_commit(cli, server):
     with db.session_scope() as s:
         for n, sha in enumerate(("a" * 40, "b" * 40)):
             build = Build(app_id=app_id, commit_sha=sha, phase=BuildPhase.succeeded,
-                          image=f"registry.local/app@sha256:{n:064}")  # fmt: skip
+                          image=f"registry.local/app@sha256:{n:064}",
+                          repo_url="https://github.com/x/y")  # fmt: skip
             s.add(build)
             s.flush()
         app = s.get(App, app_id)
@@ -133,6 +134,19 @@ def test_rollback_and_deploy_a_commit(cli, server):
     assert (app["pending_action"], app["pinned_commit"]) == ("rollback", "a" * 40)
     assert app["current_build_id"] == builds[-1]["id"]  # (newest first)
     assert cli("rollback", "demo", "nope").exit_code == 4
+
+    # another repository (issue #384): unpinned, and the builds of the
+    # first one can no longer be redeployed
+    with db.session_scope() as s:
+        s.get(App, app_id).pending_action = PendingAction.none
+    r = cli("apps", "update", "demo", "--repo", "https://github.com/x/moved")
+    assert r.exit_code == 0 and "rebuild scheduled" in r.stderr, r.output
+    app = json.loads(r.stdout)
+    assert (app["repo_url"], app["pinned_commit"]) == ("https://github.com/x/moved", None)
+    builds = json.loads(cli("builds", "list", "demo").stdout)
+    assert [b["redeployable"] for b in builds] == [False, False]
+    r = cli("rollback", "demo", builds[-1]["id"])
+    assert r.exit_code != 0 and "built from another repository" in r.stderr, r.output
 
 
 def test_clone_and_change_the_type(cli, server):

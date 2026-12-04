@@ -336,10 +336,14 @@ enabled = false
 
 The fields match the API's `AppCreate` body, except `git_credential`,
 which names a [credential](#private-repositories) rather than giving its
-id; see [API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
+id; see [API.md](API.md#deploying-an-app) for the rules. `slug` and
 `app_type` cannot change after creation. `apply` stops with an error if
 they differ from the live app (to change the type, `orbital apps clone`
-the app with `--type`, then delete the original). `storage_size` can only grow; removing it
+the app with `--type`, then delete the original). A new `repo_url` moves
+the app to that repository ([API.md](API.md#changing-the-repository)): it
+rebuilds and unpins the app, and its credential is tested against the new
+URL (change `git_credential` in the same manifest if it doesn't fit).
+`storage_size` can only grow; removing it
 from the manifest leaves the volume as it is. A new `start_command`
 rebuilds the app; a new `health_path` only restarts it.
 
@@ -390,7 +394,7 @@ Global options, accepted by every command:
 | `orbital apps get APP` | Show one app (alias: `orbital status APP`) |
 | `orbital apps create SLUG --repo URL [options] [--wait] [--follow]` | Create an app and start its first build |
 | `orbital apps clone APP NEW_SLUG [options] [--wait] [--follow]` | Create an app from APP's settings, secrets and git credential, and start its first build; each option replaces APP's value. `--type` changes the type: clone, then delete the original. `--no-secrets`, `--no-storage` and `--no-git-credential` leave those out (a static clone needs the first two if APP has secrets or storage) |
-| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
+| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (repository with `--repo`, branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. A new `--repo` unpins the app, makes its earlier builds no longer redeployable and tests its credential again (pass `--git-credential NAME` or `--no-git-credential` with it if the credential doesn't fit). Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
 | `orbital apps delete APP [--yes] [--wait]` | Delete the app and all its resources, including its persistent volume and the data on it (the confirmation says so) |
 | `orbital apps open APP` | Open the app's URL in a browser (prints it when non-interactive) |
 

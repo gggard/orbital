@@ -204,9 +204,35 @@ curl -sX POST "$BASE/apps" -H 'Content-Type: application/json' \
 
 `PATCH /apps/{id}` with another `git_credential_id` switches it (tested the
 same way); an explicit `"git_credential_id": null` detaches it. Neither
-rebuilds: the next deploy uses it. `DELETE /git-credentials/{id}` answers
+rebuilds: the next deploy uses it. A new `repo_url` (below) tests the
+credential again. `DELETE /git-credentials/{id}` answers
 409 while an app uses it. A credential is only sent to its own `host`, and
 tokens only over `https://` URLs.
+
+### Changing the repository
+
+`PATCH /apps/{id}` with another `repo_url` (validated as on create) moves
+the app to that repository, keeping its id, URL, webhook, builds and volume.
+It unpins the app (`pinned_commit: null`) and rebuilds it
+(`pending_action: deploy`; during a build, the next build starts when it
+ends), and is recorded in the activity log (`repository: <url>`).
+
+The app's credential is tested against the new URL, with the new `branch`
+if the same request changes it: its host and transport must fit
+(`check_repo`) and it must read the branch. If it doesn't, the request
+answers `422` and changes nothing, unless it also replaces the credential
+(`git_credential_id`) or detaches it (`"git_credential_id": null`):
+
+```bash
+curl -sX PATCH "$BASE/apps/$APP_ID" -H 'Content-Type: application/json' \
+  -d '{"repo_url": "https://gitlab.com/acme/sales", "git_credential_id": null}'
+```
+
+Each build records the repository it fetched (`repo_url` in
+`GET /apps/{id}/builds`); only builds of the app's current repository are
+`redeployable`. The webhook path and secret don't change: a push to the old
+repository's tracked branch still redeploys the app (from the new
+repository) until its webhook is removed or the secret rotated.
 
 ### Persistent storage
 
@@ -272,7 +298,7 @@ app's earlier builds without rebuilding: its image, by digest. It answers
 |---|---|
 | `202` | the build is one of the app's latest succeeded builds: those with `redeployable: true` in `GET /apps/{id}/builds` (5 by default, `ORBITAL_ROLLBACK_BUILDS`) |
 | `404` | the build isn't one of the app's |
-| `409` | a build is in progress, the app is being deleted, or the build isn't redeployable (failed, or older than the latest few) |
+| `409` | a build is in progress, the app is being deleted, or the build isn't redeployable (failed, older than the latest few, or [of another repository](#changing-the-repository)) |
 
 If the registry no longer has the image, the rollout ends in
 `deploy_failed` with an `ImagePullBackOff`/`ErrImagePull` error that says
@@ -282,7 +308,7 @@ A rollback, and a deploy with a `commit`, **pin** the app: `pinned_commit`
 holds the commit. While it's set, push webhooks answer `ignored (the app
 is pinned to <sha>; deploy it to unpin it)`, the git poll skips the app, and
 a settings change that rebuilds it builds the pinned commit. A deploy
-without a `commit`, or a new `branch`, unpins it.
+without a `commit`, a new `branch` or a new `repo_url` unpins it.
 
 ```bash
 # the builds that can be redeployed

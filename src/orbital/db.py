@@ -84,6 +84,7 @@ def migrate(engine, *, key: str | None) -> None:
     from . import models
 
     _migrate_apps_table(engine, models)
+    _migrate_builds_table(engine)
     _migrate_enum_values(engine, models)
     if key:
         encrypt_legacy_secrets(engine, key)
@@ -190,6 +191,27 @@ def _migrate_apps_table(engine, models) -> None:
             conn.execute(text(f"ALTER TABLE apps ADD COLUMN {name} {ddl}"))
         for name in still_not_null:
             conn.execute(text(f"ALTER TABLE apps ALTER COLUMN {name} DROP NOT NULL"))
+
+
+def _migrate_builds_table(engine) -> None:
+    """builds.repo_url (issue #384), the repository a build fetched. Before
+    it, an app's repository couldn't change: an earlier build fetched the
+    app's repository, which fills the column in. Nullable, so a plain ADD
+    COLUMN on both databases."""
+    inspector = inspect(engine)
+    if "builds" not in inspector.get_table_names():
+        return
+    if "repo_url" in {col["name"] for col in inspector.get_columns("builds")}:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE builds ADD COLUMN repo_url VARCHAR(500)"))
+        conn.execute(
+            text(
+                "UPDATE builds SET repo_url = "
+                "(SELECT apps.repo_url FROM apps WHERE apps.id = builds.app_id) "
+                "WHERE repo_url IS NULL"
+            )
+        )
 
 
 def _migrate_enum_values(engine, models) -> None:

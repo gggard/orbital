@@ -28,6 +28,11 @@ function duration(start: string, end: string | null): string {
   return s < 90 ? `${Math.round(s)}s` : `${Math.round(s / 60)}m ${Math.round(s % 60)}s`;
 }
 
+/** A build of another repository than the app's (issue #384): it can't be redeployed. */
+export function otherRepository(app: AppOut, build: BuildOut): boolean {
+  return build.repo_url !== null && build.repo_url !== app.repo_url;
+}
+
 /** Why the app can't be rolled back right now, or null if it can. */
 export function rollbackBlocked(app: AppOut): string | null {
   if (app.state === "building") return "a build is in progress";
@@ -99,6 +104,12 @@ export default function BuildsTab({
                   </TableCell>
                   <TableCell sx={{ fontFamily: mono, fontSize: "0.75rem" }}>
                     {b.commit_sha?.slice(0, 10) ?? "—"}
+                    {otherRepository(app, b) && (
+                      <Tooltip title={`built from ${b.repo_url}: can't be redeployed`}>
+                        <Chip size="small" label="other repository" variant="outlined"
+                          sx={{ ml: 1, fontFamily: "inherit" }} />
+                      </Tooltip>
+                    )}
                   </TableCell>
                   <TableCell>
                     <StateChip state={b.phase} />

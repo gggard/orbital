@@ -184,6 +184,8 @@ def test_seeded_data_survives_and_is_served(restored, client):
         assert [b["id"] for b in builds] == expected["builds"][slug]
         for build in builds:  # timestamps come back RFC 3339 with an offset
             assert datetime.fromisoformat(build["created_at"]).utcoffset() == timedelta(0)
+            # filled in (issue #384): a repository couldn't change before
+            assert build["repo_url"] == app["repo_url"], slug
 
     scan = expected["scan"]
     app_id = expected["apps"][scan["app"]]["id"]

@@ -141,6 +141,7 @@ class App(Base):
 
     id: Mapped[str] = mapped_column(String(12), primary_key=True, default=_uuid)
     slug: Mapped[str] = mapped_column(String(63), unique=True, index=True)
+    # changeable (issue #384): a change unpins and rebuilds the app
     repo_url: Mapped[str] = mapped_column(String(500))
     branch: Mapped[str] = mapped_column(String(200), default="main")
     # Immutable after creation: a clone can have another type (issue #385).
@@ -272,6 +273,9 @@ class Build(Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    # the repository the build fetched (issue #384: an app's repository can
+    # change): only a build of the app's current repository can be redeployed
+    repo_url: Mapped[str | None] = mapped_column(String(500), default=None)
 
     app: Mapped[App] = relationship(back_populates="builds")
 

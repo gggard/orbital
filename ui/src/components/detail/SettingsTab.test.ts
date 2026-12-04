@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   computeAccessDirty,
   computeDirty,
+  computeRebuild,
+  computeRepoChanged,
+  repoUrlError,
   computeHibernateDirty,
   computePollDirty,
   intervalHelperText,
@@ -86,6 +89,29 @@ describe("computeDirty", () => {
   it("is true when the streamlit python version changed", () => {
     const a = app({ branch: "main", main_file: "app.py", python_version: "3.12" });
     expect(computeDirty(a, false, { ...fields, python: "3.13" })).toBe(true);
+  });
+});
+
+describe("repository changes (issue #384)", () => {
+  const fields = { branch: "main", mainFile: "app.py", python: "3.12", buildCommand: "", outputDir: "dist" };
+
+  it("are a rebuild for every app type, and ignore surrounding spaces", () => {
+    const moved = { ...fields, repoUrl: "https://example.com/moved.git" };
+    for (const t of ["streamlit", "static", "python"] as const) {
+      const a = app({ app_type: t });
+      expect(computeRepoChanged(a, moved)).toBe(true);
+      expect(computeDirty(a, t === "static", moved)).toBe(true);
+      expect(computeRebuild(a, moved)).toBe(true);
+    }
+    expect(computeRepoChanged(app({}), { ...fields, repoUrl: " https://example.com/repo.git " })).toBe(false);
+    expect(computeRepoChanged(app({}), fields)).toBe(false);
+  });
+
+  it("checks the URL's shape", () => {
+    expect(repoUrlError("")).toBe("enter the repository URL");
+    expect(repoUrlError("ftp://x/y")).toMatch(/remote git URL/);
+    expect(repoUrlError("git@github.com:org/x.git")).toBe("");
+    expect(repoUrlError("https://github.com/org/x")).toBe("");
   });
 });
 

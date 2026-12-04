@@ -73,6 +73,49 @@ def test_ci_pipeline_from_first_deploy_to_delete(orbital, tmp_path):
     assert orbital("apps", "list", "-o", "name").stdout == ""
 
 
+# official Streamlit examples (the simulated platform doesn't clone them)
+EXAMPLE = "https://github.com/streamlit/streamlit-example"
+HELLO = "https://github.com/streamlit/streamlit-hello"
+
+
+def test_an_app_moves_to_another_repository(orbital, tmp_path):
+    """Issue #384, between two official Streamlit examples: `orbital apply`
+    with another repo_url, then `apps update --repo` (the same one over SSH):
+    each rebuilds the app; only the current repository's builds can be
+    redeployed."""
+    created = orbital("apps", "create", "mover", "--repo", EXAMPLE,
+                      "--wait", "--timeout", "60s")  # fmt: skip
+    assert created.code == 0, created.stderr
+    first = created.json["current_build_id"]
+
+    manifest = tmp_path / "orbital.toml"
+    manifest.write_text(f'slug = "mover"\nrepo_url = "{HELLO}"\nmain_file = "Hello.py"\n')
+    planned = orbital("apply", "-f", str(manifest), "--dry-run")
+    assert planned.code == 0, planned.stderr
+    assert planned.json["changes"] == {
+        "repo_url": {"from": EXAMPLE, "to": HELLO},
+        "main_file": {"from": "streamlit_app.py", "to": "Hello.py"},
+    }
+    applied = orbital("apply", "-f", str(manifest), "--wait", "--timeout", "60s")
+    assert applied.code == 0, applied.stderr
+    assert applied.json["repo_url"] == HELLO
+    assert applied.json["current_build_id"] != first and applied.json["state"] == "running"
+    builds = orbital("builds", "list", "mover").json  # newest first
+    assert [(b["repo_url"], b["redeployable"]) for b in builds] == [
+        (HELLO, True),
+        (EXAMPLE, False),
+    ]
+    refused = orbital("rollback", "mover", first)
+    assert refused.code == 5 and "another repository" in refused.error["message"]
+
+    ssh = "git@github.com:streamlit/streamlit-hello.git"
+    moved = orbital("apps", "update", "mover", "--repo", ssh, "--wait", "--timeout", "60s")
+    assert moved.code == 0, moved.stderr
+    assert moved.json["repo_url"] == ssh
+    assert len(orbital("builds", "list", "mover").json) == 3
+    assert orbital("apps", "delete", "mover", "--yes", "--wait").code == 0
+
+
 def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform, tmp_path):
     """Issue #355: back to the previous build without rebuilding, pinned
     there while pushes keep coming; a deploy of a given commit; the next

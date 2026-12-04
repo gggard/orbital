@@ -569,17 +569,40 @@ def _apply_lifecycle_settings(app: App, payload: AppUpdate, settings: Settings) 
         app.poll_interval_seconds = payload.poll_interval_seconds
 
 
+def _apply_repo_url(db: Session, app: App, payload: AppUpdate, user: User) -> bool:
+    """Another repository (issue #384): like a branch change, it unpins the
+    app (a pinned commit is the old repository's) and rebuilds it. Earlier
+    builds can no longer be redeployed (redeployable_builds). The credential
+    is checked against it by _apply_git_credential. Returns whether it
+    changed."""
+    if payload.repo_url is None or payload.repo_url == app.repo_url:
+        return False
+    app.repo_url = payload.repo_url
+    app.pinned_commit = None
+    # (a password in the URL isn't recorded: credentials go in git credentials)
+    activity.record(
+        db, app.slug, f"repository: {gitcred.redact(app.repo_url)}", "info", user.email
+    )
+    return True
+
+
 def _apply_git_credential(
-    db: Session, app: App, payload: AppUpdate, user: User, settings: Settings
+    db: Session, app: App, payload: AppUpdate, user: User, settings: Settings, *, moved: bool
 ) -> None:
     """Attach, replace or (explicit null) detach the app's credential. A new
     one's access is tested first. An app's own credential (scope "app") goes
-    with it. No rebuild: the image doesn't change - redeploy to build with it."""
-    if "git_credential_id" not in payload.model_fields_set:
+    with it. No rebuild: the image doesn't change - redeploy to build with it.
+    moved: the repository changed in the same request, and a credential that
+    stays is tested again against it (issue #384)."""
+    changing = (
+        "git_credential_id" in payload.model_fields_set
+        and payload.git_credential_id != app.git_credential_id
+    )
+    if not changing:
+        if moved and app.git_credential is not None:
+            _recheck_credential(app.git_credential, app, settings)
         return
     old = app.git_credential
-    if payload.git_credential_id == app.git_credential_id:
-        return
     cred = None
     if payload.git_credential_id is not None:
         cred = attachable_credential(db, payload.git_credential_id, user, app.repo_url)
@@ -595,6 +618,22 @@ def _apply_git_credential(
         "info",
         user.email,
     )
+
+
+def _recheck_credential(cred: GitCredential, app: App, settings: Settings) -> None:
+    """The app's credential, kept for its new repository: it must fit the
+    new host (and, for a token restricted to one, the new repository), and
+    reach the branch. Refused here rather than at the next build, with
+    what to do about it."""
+    try:
+        gitcred.check_repo(cred.kind, cred.host, app.repo_url)
+    except gitcred.CredentialError as e:
+        raise HTTPException(
+            422,
+            f"git credential {cred.name!r} doesn't fit the new repository: {e}; "
+            "replace it (git_credential_id) or detach it (null) in the same request",
+        ) from e
+    check_access(cred, app.repo_url, app.branch, settings)
 
 
 def _apply_storage(db: Session, app: App, payload: AppUpdate, user: User, settings: Settings):
@@ -630,12 +669,16 @@ def update_app(
 ):
     app = _changeable(db, app_id, user)
     needs_rebuild = _apply_rebuild_fields(app, payload, settings)
+    moved = _apply_repo_url(db, app, payload, user)
     _apply_access_control(app, payload, user, settings)
     _apply_lifecycle_settings(app, payload, settings)
-    _apply_git_credential(db, app, payload, user, settings)
+    # after the repository and branch: a credential is tested against them
+    _apply_git_credential(db, app, payload, user, settings, moved=moved)
     _apply_storage(db, app, payload, user, settings)
     _apply_health_path(db, app, payload, user)
-    if needs_rebuild and app.state != AppState.building:
+    if needs_rebuild or moved:
+        # also during a build: the reconciler starts the next one when it
+        # ends (as for a push), instead of the change waiting for a deploy
         app.pending_action = PendingAction.deploy
     return to_app_out(app, settings)
 
@@ -682,11 +725,14 @@ def deploy_app(
 
 
 def redeployable_builds(app: App, settings: Settings) -> set[str]:
-    """The ids of the builds a rollback may redeploy: the app's latest
+    """The ids of the builds a rollback may redeploy: of the app's latest
     `rollback_builds` succeeded builds (SPEC FR-1.5), whose images the
-    registry is expected to keep (docs/ADMIN.md, "Registry hygiene")."""
-    succeeded = [b.id for b in app.builds if b.phase == BuildPhase.succeeded and b.image]
-    return set(succeeded[-settings.rollback_builds :])
+    registry is expected to keep (docs/ADMIN.md, "Registry hygiene"), those
+    of the app's current repository (issue #384). A rollback pins the app to
+    the build's commit, and the next rebuild builds it: from another
+    repository, the commit may not be there."""
+    succeeded = [b for b in app.builds if b.phase == BuildPhase.succeeded and b.image]
+    return {b.id for b in succeeded[-settings.rollback_builds :] if b.repo_url == app.repo_url}
 
 
 @router.post(
@@ -696,7 +742,7 @@ def redeployable_builds(app: App, settings: Settings) -> set[str]:
         404: {"description": "unknown app, or the build isn't one of the app's"},
         409: {
             "description": "a build is in progress, the app is being deleted, or the build "
-            "isn't one of the app's latest succeeded builds"
+            "isn't one of the app's latest succeeded builds of its current repository"
         },
     },
 )
@@ -717,6 +763,12 @@ def rollback_app(
     build = db.get(Build, payload.build_id)
     if build is None or build.app_id != app.id:
         raise HTTPException(404, "build not found")
+    if build.repo_url != app.repo_url:
+        raise HTTPException(
+            409,
+            f"build {build.id} can't be redeployed: it was built from another "
+            f"repository ({build.repo_url})",
+        )
     if build.id not in redeployable_builds(app, settings):
         raise HTTPException(
             409,

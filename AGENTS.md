@@ -89,7 +89,12 @@ And by habit:
   given commit): every path that would redeploy on its own (webhooks, the
   git poll, `orbital apply`) must leave a pinned app alone, and every build
   of it builds the pinned commit. Only a deploy without a commit, or a
-  branch change, unpins it.
+  branch or repository change, unpins it.
+- **An app's repository can change** (`repo_url` in PATCH, issue #384):
+  each build records the URL it fetched (`Build.repo_url`), and only builds
+  of the app's current repository are redeployable (`redeployable_builds`).
+  Anything new that reads `App.repo_url` reads it live; don't copy it
+  elsewhere without handling a change.
 - **Deleting rows:** SQLite doesn't enforce foreign keys, but PostgreSQL
   does. Test delete paths on PostgreSQL too.
 - **Git credentials never reach a URL, a command line or a log**

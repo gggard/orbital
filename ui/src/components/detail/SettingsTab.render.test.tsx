@@ -440,3 +440,91 @@ describe("SettingsTab repository access", () => {
     expect(deleteGitCredential).toHaveBeenCalledWith("new-cred");
   });
 });
+
+describe("SettingsTab repository (issue #384)", () => {
+  const repo = () => screen.getByLabelText("Repository");
+  const access = () => screen.getByRole("combobox", { name: /repository access/i });
+  const pick = (label: RegExp | string) => {
+    fireEvent.mouseDown(access());
+    fireEvent.click(within(screen.getByRole("listbox")).getByText(label));
+  };
+
+  it("saves another repository with the source, a rebuild, and says what it means", async () => {
+    const onSaved = vi.fn();
+    patchApp.mockResolvedValue(makeApp({ repo_url: "https://gitlab.com/org/moved" }));
+    render(<SettingsTab app={makeApp()} onSaved={onSaved} />);
+    expect(repo()).toHaveValue("https://example.com/repo.git");
+    fireEvent.change(repo(), { target: { value: " https://gitlab.com/org/moved " } });
+    expect(screen.getByText(/earlier builds can no longer be redeployed/)).toBeInTheDocument();
+    expect(screen.getByText(/saving triggers a rebuild/i)).toBeInTheDocument();
+    expect(screen.getByText("saved with the new repository (Source, above)")).toBeInTheDocument();
+    expect(saveButton(2)).toBeDisabled(); // repository access: saved with it
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith("settings saved — rebuild scheduled"));
+    // no credential before or after: none sent
+    expect(patchApp).toHaveBeenCalledWith("a1", {
+      branch: "main",
+      main_file: "app.py",
+      python_version: "3.12",
+      repo_url: "https://gitlab.com/org/moved",
+    });
+  });
+
+  it("refuses what isn't a repository URL", () => {
+    render(<SettingsTab app={makeApp()} onSaved={vi.fn()} />);
+    fireEvent.change(repo(), { target: { value: "not a url" } });
+    expect(screen.getByText(/a remote git URL/)).toBeInTheDocument();
+    expect(saveButton(1)).toBeDisabled();
+  });
+
+  it("offers the new host's credentials, and sends the one chosen with the URL", async () => {
+    credentials = [
+      makeCredential({ id: "gh" }),
+      makeCredential({ id: "gl", name: "team-gitlab", host: "gitlab.com" }),
+    ];
+    patchApp.mockResolvedValue(makeApp({ git_credential_id: "gl" }));
+    render(<SettingsTab app={makeApp({ repo_url: "https://github.com/org/x", git_credential_id: "gh" })}
+      onSaved={vi.fn()} />);
+    fireEvent.change(repo(), { target: { value: "https://gitlab.com/org/x" } });
+    fireEvent.mouseDown(access());
+    const options = within(screen.getByRole("listbox"));
+    expect(options.getByText(/^team-gitlab/)).toBeInTheDocument();
+    expect(options.getByText(/^team-github/)).toBeInTheDocument(); // the current one stays listed
+    fireEvent.click(options.getByText(/^team-gitlab/));
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() =>
+      expect(patchApp).toHaveBeenCalledWith("a1", expect.objectContaining({
+        repo_url: "https://gitlab.com/org/x",
+        git_credential_id: "gl",
+      })),
+    );
+  });
+
+  it("detaches the credential with the new URL, or keeps it for the server to check", async () => {
+    credentials = [makeCredential({ id: "gh" })];
+    const app = makeApp({ repo_url: "https://github.com/org/x", git_credential_id: "gh" });
+    const { unmount } = render(<SettingsTab app={app} onSaved={vi.fn()} />);
+    fireEvent.change(repo(), { target: { value: "https://github.com/org/moved" } });
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() => expect(patchApp).toHaveBeenCalled());
+    expect(patchApp.mock.calls[0][1]).not.toHaveProperty("git_credential_id");
+    unmount();
+
+    patchApp.mockReset().mockResolvedValue(makeApp());
+    render(<SettingsTab app={app} onSaved={vi.fn()} />);
+    fireEvent.change(repo(), { target: { value: "https://gitlab.com/org/public" } });
+    pick("None — public repository");
+    fireEvent.click(saveButton(1));
+    await vi.waitFor(() =>
+      expect(patchApp).toHaveBeenCalledWith("a1", expect.objectContaining({ git_credential_id: null })),
+    );
+  });
+
+  it("shows the server's refusal of a credential that doesn't fit", async () => {
+    patchApp.mockRejectedValue(new Error("git credential 'team-github' doesn't fit the new repository"));
+    render(<SettingsTab app={makeApp({ git_credential_id: "c1" })} onSaved={vi.fn()} />);
+    fireEvent.change(repo(), { target: { value: "git@github.com:org/x.git" } });
+    fireEvent.click(saveButton(1));
+    expect(await screen.findByText(/doesn't fit the new repository/)).toBeInTheDocument();
+  });
+});

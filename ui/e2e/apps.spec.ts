@@ -204,6 +204,37 @@ test.describe("persistent storage", () => {
 });
 
 test.describe("app settings", () => {
+  test("moves to another repository: a rebuild, and earlier builds aren't redeployable", async ({
+    page,
+    request,
+  }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("mv"),
+      repo_url: "https://github.com/streamlit/streamlit-example",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+
+    await openTab(page, "Settings");
+    const source = card(page, "Source");
+    await source.getByLabel("Repository").fill("https://github.com/streamlit/streamlit-hello");
+    await source.getByLabel("Main file").fill("Hello.py");
+    await expect(source.getByText(/earlier builds can no longer be redeployed/)).toBeVisible();
+    await expect(card(page, "Repository access")).toContainText("https://github.com/streamlit/streamlit-hello");
+    await source.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("settings saved — rebuild scheduled")).toBeVisible();
+
+    await expect
+      .poll(async () => (await (await request.get(`/api/v1/apps/${app.id}/builds`)).json()).length)
+      .toBe(2);
+    await page.reload();
+    await expectRunning(page);
+    await openTab(page, "Builds");
+    const old = page.getByRole("row").filter({ hasText: "other repository" });
+    await expect(old).toHaveCount(1);
+    await expect(old.getByRole("button", { name: "Redeploy this build" })).toHaveCount(0);
+  });
+
   test("settings persist across a reload", async ({ page, request }) => {
     const app = await createAppViaApi(request, {
       slug: uniqueSlug("cfg"),

@@ -172,7 +172,7 @@ def test_plan_skips_redeploy_while_building():
 
 
 def test_plan_rejects_immutable_change():
-    spec = manifest.parse('slug = "demo"\nrepo_url = "https://github.com/other/repo"')
+    spec = manifest.parse('slug = "demo"\nrepo_url = "https://github.com/x/y"\napp_type = "static"')
     with pytest.raises(CliError) as e:
         manifest.plan(spec, make_app(), redeploy=True)
     assert e.value.code == ExitCode.USAGE
@@ -236,5 +236,8 @@ def test_a_pinned_app_is_not_redeployed_by_apply():
     assert plan.reason == "rebuild of the pinned commit abababababab (settings changed)"
     plan = manifest.plan({**spec, "branch": "release"}, app, redeploy=True)
     assert plan.reason == "rebuild (settings changed; branch release)"
+    # another repository unpins it too (issue #384)
+    plan = manifest.plan({**spec, "repo_url": "https://github.com/x/z"}, app, redeploy=True)
+    assert plan.rebuild_by_patch and plan.reason == "rebuild (settings changed; branch main)"
     plan = manifest.plan({**spec, "storage_size": "1Gi"}, app, redeploy=True)
     assert plan.reason.endswith("unpins it); the app restarts with its new storage")
