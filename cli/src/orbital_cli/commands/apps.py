@@ -173,6 +173,7 @@ STORAGE_SIZE = typer.Option(
     help="Persistent volume at $ORBITAL_DATA_DIR (/data), e.g. 1Gi (streamlit, python; "
     "if the platform offers it). It can grow, never shrink; deleting the app deletes it",
 )
+FOLLOW = typer.Option(False, "--follow", help="Stream build logs while waiting")
 GIT_CREDENTIAL = typer.Option(
     None,
     "--git-credential",
@@ -236,7 +237,7 @@ def create_app(
         allow_dash=True,
     ),
     wait: bool = wait_option("the first deploy"),
-    follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
+    follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
     """Create an app and start its first build."""
@@ -320,7 +321,7 @@ def clone_app(
     ),
     no_secrets: bool = typer.Option(False, "--no-secrets", help="Don't copy the source's secrets"),
     wait: bool = wait_option("the first deploy"),
-    follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
+    follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
     """Create an app from another one's settings, and start its first build.
@@ -426,7 +427,7 @@ def update_app(
         False, "--no-git-credential", help="Detach the credential (a public repository)"
     ),
     wait: bool = wait_option("the rebuild or restart, if one is needed,"),
-    follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
+    follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
     """Change an app's settings. Changing the branch, main file, Python

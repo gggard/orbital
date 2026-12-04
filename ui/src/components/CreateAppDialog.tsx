@@ -36,6 +36,51 @@ import { mono } from "@/theme";
 const SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const PYTHON_VERSIONS = ["3.12"];
 
+// The form's initial values: a new app's defaults, or a clone's source's settings.
+function initialForm(source?: AppOut) {
+  const blank = {
+    repoUrl: "",
+    branch: "main",
+    appType: "streamlit" as AppType,
+    mainFile: "streamlit_app.py",
+    python: PYTHON_VERSIONS[0],
+    pythonVersions: PYTHON_VERSIONS,
+    buildCommand: "",
+    outputDir: ".",
+    startCommand: PYTHON_TEMPLATES[0].command,
+    healthPath: PYTHON_TEMPLATES[0].healthPath,
+    isPublic: true,
+    groups: [] as string[],
+    tags: [] as string[],
+    storage: "",
+    access: { mode: "none" } as RepositoryAccessChoice,
+  };
+  if (!source) return blank;
+  const python = source.python_version ?? blank.python;
+  return {
+    repoUrl: source.repo_url,
+    branch: source.branch,
+    appType: source.app_type,
+    mainFile: source.main_file ?? blank.mainFile,
+    python,
+    // the source's version stays selectable, even if no longer offered here
+    pythonVersions: PYTHON_VERSIONS.includes(python)
+      ? PYTHON_VERSIONS
+      : [python, ...PYTHON_VERSIONS],
+    buildCommand: source.build_command ?? "",
+    outputDir: source.output_dir,
+    startCommand: source.start_command ?? blank.startCommand,
+    healthPath: source.health_path ?? blank.healthPath,
+    isPublic: source.public,
+    groups: source.allowed_groups,
+    tags: source.tags,
+    storage: source.storage_size ?? "",
+    access: (source.git_credential_id
+      ? { mode: "source" }
+      : blank.access) as RepositoryAccessChoice,
+  };
+}
+
 // The New app dialog; with `source`, a clone of that app (issue #385): the
 // form starts from its settings (the slug empty, the type selectable), and
 // what the form doesn't show (owner groups, hibernation, polling, secrets)
@@ -52,35 +97,27 @@ export default function CreateAppDialog({
   const router = useRouter();
   const { data: me } = useMe();
   const mayPublish = me?.can_publish ?? true;
-  const pythonVersions =
-    source?.python_version && !PYTHON_VERSIONS.includes(source.python_version)
-      ? [source.python_version, ...PYTHON_VERSIONS]
-      : PYTHON_VERSIONS;
+  const initial = initialForm(source);
+  const pythonVersions = initial.pythonVersions;
   const [slug, setSlug] = useState("");
-  const [repoUrl, setRepoUrl] = useState(source?.repo_url ?? "");
-  const [branch, setBranch] = useState(source?.branch ?? "main");
-  const [appType, setAppType] = useState<AppType>(source?.app_type ?? "streamlit");
-  const [mainFile, setMainFile] = useState(source?.main_file ?? "streamlit_app.py");
-  const [python, setPython] = useState(source?.python_version ?? PYTHON_VERSIONS[0]);
-  const [buildCommand, setBuildCommand] = useState(source?.build_command ?? "");
-  const [outputDir, setOutputDir] = useState(source?.output_dir ?? ".");
+  const [repoUrl, setRepoUrl] = useState(initial.repoUrl);
+  const [branch, setBranch] = useState(initial.branch);
+  const [appType, setAppType] = useState<AppType>(initial.appType);
+  const [mainFile, setMainFile] = useState(initial.mainFile);
+  const [python, setPython] = useState(initial.python);
+  const [buildCommand, setBuildCommand] = useState(initial.buildCommand);
+  const [outputDir, setOutputDir] = useState(initial.outputDir);
   // python apps (issue #361): a framework template fills in the command
-  const [startCommand, setStartCommand] = useState(
-    source?.start_command ?? PYTHON_TEMPLATES[0].command,
-  );
-  const [healthPath, setHealthPath] = useState(
-    source?.health_path ?? PYTHON_TEMPLATES[0].healthPath,
-  );
-  const [isPublic, setIsPublic] = useState(source?.public ?? true);
-  const [groups, setGroups] = useState<string[]>(source?.allowed_groups ?? []);
-  const [tags, setTags] = useState<string[]>(source?.tags ?? []);
+  const [startCommand, setStartCommand] = useState(initial.startCommand);
+  const [healthPath, setHealthPath] = useState(initial.healthPath);
+  const [isPublic, setIsPublic] = useState(initial.isPublic);
+  const [groups, setGroups] = useState<string[]>(initial.groups);
+  const [tags, setTags] = useState<string[]>(initial.tags);
   const [secrets, setSecrets] = useState("");
   // a clone copies the source's secrets, which the console doesn't show
   const [copySecrets, setCopySecrets] = useState(true);
-  const [storage, setStorage] = useState(source?.storage_size ?? "");
-  const [access, setAccess] = useState<RepositoryAccessChoice>(
-    source?.git_credential_id ? { mode: "source" } : { mode: "none" },
-  );
+  const [storage, setStorage] = useState(initial.storage);
+  const [access, setAccess] = useState<RepositoryAccessChoice>(initial.access);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 

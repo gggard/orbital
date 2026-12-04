@@ -319,17 +319,10 @@ _DATA_FIELDS: dict[str, tuple[tuple[AppType, ...], str]] = {
 _CREDENTIAL_HINT = "set git_credential_id to another credential, or to null for none"
 
 
-def _clone_payload(source: App, payload: AppClone, settings: Settings) -> AppCreate:
-    """The new app: the source's settings, with the clone's overrides, as an
-    AppCreate (validated like a new app). A type change drops the source's
-    build settings the new type doesn't take; its secrets and storage only
-    go when the clone says so (null), since they hold the app's data."""
-    fields: dict[str, Any] = {f: getattr(source, f) for f in _CLONED_FIELDS}
-    for field in ("allowed_groups", "owner_groups", "tags"):  # (nullable JSON columns)
-        fields[field] = list(getattr(source, field) or [])
-    if source.secrets_toml:
-        fields["secrets_toml"] = crypto.decrypt(source.secrets_toml, settings)
-    overrides = payload.model_dump(exclude_unset=True, exclude={"slug", "git_credential_id"})
+def _change_type(source: App, fields: dict[str, Any], overrides: dict[str, Any]) -> None:
+    """Drop from a clone's `fields` the source's build settings its new type
+    doesn't take; refuse to drop its data (secrets, storage) unless the
+    clone's `overrides` say so."""
     app_type = overrides.get("app_type") or source.app_type
     if app_type != source.app_type:
         for field, types in TYPE_FIELDS.items():
@@ -342,6 +335,20 @@ def _clone_payload(source: App, payload: AppClone, settings: Settings) -> AppCre
                 f"{source.slug} has {what}, which {app_type.value} apps can't have: "
                 f"set {field} to null to clone it without",
             )
+
+
+def _clone_payload(source: App, payload: AppClone, settings: Settings) -> AppCreate:
+    """The new app: the source's settings, with the clone's overrides, as an
+    AppCreate (validated like a new app). A type change drops the source's
+    build settings the new type doesn't take; its secrets and storage only
+    go when the clone says so (null), since they hold the app's data."""
+    fields: dict[str, Any] = {f: getattr(source, f) for f in _CLONED_FIELDS}
+    for field in ("allowed_groups", "owner_groups", "tags"):  # (nullable JSON columns)
+        fields[field] = list(getattr(source, field) or [])
+    if source.secrets_toml:
+        fields["secrets_toml"] = crypto.decrypt(source.secrets_toml, settings)
+    overrides = payload.model_dump(exclude_unset=True, exclude={"slug", "git_credential_id"})
+    _change_type(source, fields, overrides)
     try:
         return AppCreate.model_validate({**fields, **overrides, "slug": payload.slug})
     except ValidationError as e:
