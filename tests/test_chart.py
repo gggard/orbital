@@ -95,6 +95,15 @@ VALUE_SETS = {
         "--set", "controlPlane.replicas=2",
     ],
     "path-routing": ["--set", "apps.routing=path"],
+    "trusted-ca": [
+        "--set-file", f"trustedCA.certificates={ROOT / 'tests' / 'fixtures' / 'trusted-ca.crt'}",
+        "--set", "trustedCA.apps=true",
+    ],
+    "trusted-ca-existing-configmap": [
+        "--set", "trustedCA.existingConfigMap=corp-ca", "--set", "trustedCA.key=bundle.pem",
+        # base-image hooks read it with a lookup, which `helm template` can't do
+        "--set", "baseImages.build=false", "--set", "baseImages.buildStatic=false",
+    ],
     "app-storage": [
         "--set", "apps.storage.enabled=true",
         "--set", "apps.storage.storageClass=fast-ssd",
@@ -460,9 +469,7 @@ def _produced_metrics() -> set[str]:
 def test_monitoring_is_off_by_default():
     kinds = {d["kind"] for d in manifests()}
     assert not kinds & {"ServiceMonitor", "PrometheusRule"}
-    assert not any(
-        d["metadata"]["name"].endswith("grafana-dashboard") for d in manifests()
-    )
+    assert not any(d["metadata"]["name"].endswith("grafana-dashboard") for d in manifests())
 
 
 def test_service_monitors_select_the_control_plane_and_the_gateway():
@@ -533,3 +540,144 @@ def test_alert_rules_are_valid_promql(tmp_path):
     result = subprocess.run([promtool, "check", "rules", str(path)],
                             capture_output=True, text=True)  # fmt: skip
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# -- trusted CA certificates (issue #386) ---------------------------------------
+
+TRUSTED_CA = ROOT / "tests" / "fixtures" / "trusted-ca.crt"
+
+
+def _control_plane_pod(docs: list[dict]) -> dict:
+    return next(d for d in docs if _name(d) == "Deployment/orbital-control-plane")["spec"][
+        "template"
+    ]
+
+
+def _scans_configmap_rules(docs: list[dict]) -> list[dict]:
+    role = next(d for d in docs if _name(d) == "Role/orbital-scans")
+    return [r for r in role["rules"] if "configmaps" in r["resources"]]
+
+
+def test_no_trusted_ca_by_default():
+    docs = manifests()
+    assert "ConfigMap/orbital-trusted-ca" not in {_name(d) for d in docs}
+    pod = _control_plane_pod(docs)
+    assert "ORBITAL_TRUSTED_CA_FILE" not in _control_plane_env(docs)
+    assert "annotations" not in pod["metadata"]
+    assert all(v["name"] != "trusted-ca" for v in pod["spec"].get("volumes", []))
+    assert _scans_configmap_rules(docs) == []
+    # nothing mounts or passes a bundle (the Python base image's Dockerfile
+    # always has the secret mount: without the secret it mounts nothing)
+    for doc in docs:
+        assert "trusted-ca" not in json.dumps(doc), _name(doc)
+        assert "--secret" not in json.dumps(doc), _name(doc)
+
+
+def test_trusted_ca_certificates_reach_the_control_plane(monkeypatch, tmp_path):
+    pem = TRUSTED_CA.read_text()
+    docs = manifests("--set-file", f"trustedCA.certificates={TRUSTED_CA}")
+    cm = next(d for d in docs if _name(d) == "ConfigMap/orbital-trusted-ca")
+    assert cm["metadata"]["namespace"] == "orbital-platform"
+    assert cm["data"] == {"ca.crt": pem}
+    pod = _control_plane_pod(docs)
+    assert {"name": "trusted-ca", "configMap": {"name": "orbital-trusted-ca"}} in pod["spec"][
+        "volumes"
+    ]
+    mounts = pod["spec"]["containers"][0]["volumeMounts"]
+    assert {
+        "name": "trusted-ca",
+        "mountPath": "/etc/orbital/trusted-ca",
+        "readOnly": True,
+    } in mounts
+    # a change restarts the control plane
+    checksum = pod["metadata"]["annotations"]["checksum/trusted-ca"]
+    other = _control_plane_pod(manifests("--set", "trustedCA.certificates=x"))
+    assert other["metadata"]["annotations"]["checksum/trusted-ca"] != checksum
+    env = _control_plane_env(docs)
+    assert env["ORBITAL_TRUSTED_CA_FILE"] == "/etc/orbital/trusted-ca/ca.crt"
+    assert env["ORBITAL_TRUSTED_CA_APPS"] == "false"
+    # the settings read what the chart mounts
+    (tmp_path / "ca.crt").write_text(cm["data"]["ca.crt"])
+    monkeypatch.setenv("ORBITAL_TRUSTED_CA_FILE", str(tmp_path / "ca.crt"))
+    assert Settings().trusted_ca == pem
+    # and may write the scan pods' bundle
+    assert _scans_configmap_rules(docs) == [
+        {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create"]},
+        {
+            "apiGroups": [""], "resources": ["configmaps"],
+            "resourceNames": ["orbital-trusted-ca"], "verbs": ["update"],
+        },
+    ]  # fmt: skip
+
+
+def test_apps_trust_them_when_the_admin_says_so():
+    env = _control_plane_env(
+        manifests(
+            "--set-file", f"trustedCA.certificates={TRUSTED_CA}", "--set", "trustedCA.apps=true"
+        )
+    )
+    assert env["ORBITAL_TRUSTED_CA_APPS"] == "true"
+
+
+def test_trusted_ca_from_an_existing_configmap():
+    docs = manifests(*VALUE_SETS["trusted-ca-existing-configmap"])
+    assert "ConfigMap/orbital-trusted-ca" not in {_name(d) for d in docs}
+    pod = _control_plane_pod(docs)
+    assert {"name": "trusted-ca", "configMap": {"name": "corp-ca"}} in pod["spec"]["volumes"]
+    assert _control_plane_env(docs)["ORBITAL_TRUSTED_CA_FILE"] == (
+        "/etc/orbital/trusted-ca/bundle.pem"
+    )
+    # the chart can't see a change to it: restarting is the admin's (docs/ADMIN.md)
+    assert "annotations" not in pod["metadata"]
+
+
+def test_registry_tls_lets_the_control_plane_write_the_scans_bundle():
+    docs = manifests(*VALUE_SETS["internal-registry-tls"])
+    assert len(_scans_configmap_rules(docs)) == 2
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ["--set", "trustedCA.certificates=x", "--set", "trustedCA.existingConfigMap=corp-ca"],
+            "trustedCA: set certificates or existingConfigMap, not both",
+        ),
+        (
+            ["--set", "trustedCA.existingConfigMap=corp-ca"],
+            "trustedCA.existingConfigMap: ConfigMap orbital-platform/corp-ca with key ca.crt "
+            "not found",
+        ),
+    ],
+    ids=["both", "existing-configmap-with-base-image-builds"],
+)
+def test_trusted_ca_values_are_checked_when_rendering(args, message):
+    result = render(*args)
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_base_image_builds_trust_them():
+    """The post-install base-image builds: buildkitd's pulls (both), and pip
+    through a BuildKit secret (Python), never stored in the image."""
+    pem = TRUSTED_CA.read_text()
+    docs = manifests("--set-file", f"trustedCA.certificates={TRUSTED_CA}")
+    for name in ("orbital-base-image-build", "orbital-static-base-image-build"):
+        cm = next(d for d in docs if _name(d) == f"ConfigMap/{name}")
+        assert cm["data"]["trusted-ca.crt"] == pem
+    jobs = [d for d in docs if d["kind"] == "Job" and "-base-" in d["metadata"]["name"]]
+    assert len(jobs) == 2
+    for job in jobs:
+        container = pod_spec_of(job)["containers"][0]
+        script = container["command"][2]
+        assert "export SSL_CERT_FILE=/tmp/ca-bundle.crt" in script
+        assert {
+            "name": "buildkitd-config",
+            "mountPath": "/etc/orbital/trusted-ca.crt",
+            "subPath": "trusted-ca.crt",
+        } in container["volumeMounts"]
+        python = "static" not in job["metadata"]["name"]
+        assert ("--secret id=orbital-ca,src=/tmp/ca-bundle.crt" in script) == python
+    dockerfile = (CHART / "files" / "base-image.Dockerfile").read_text()
+    assert "--mount=type=secret,id=orbital-ca" in dockerfile
+    assert "COPY" not in dockerfile

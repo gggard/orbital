@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, PrivateAttr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     # generated/BYO Secret's ca.crt key - see docs/ADMIN.md#registry-tls).
     registry_tls_enabled: bool = False
     registry_ca_cert: str = ""
+    # Trusted CA certificates (issue #386, orbital.tls): a PEM file of extra
+    # CAs (the chart's trustedCA ConfigMap), trusted in addition to the
+    # public roots by the control plane's HTTPS and git calls, build pods
+    # (git clone, BuildKit, the Dockerfile's RUN steps) and scans; by app
+    # pods too when trusted_ca_apps is set. Empty: public roots only.
+    trusted_ca_file: str = ""
+    trusted_ca_apps: bool = False
+    _trusted_ca_pem: str = PrivateAttr(default="")
     # Scoped registry credentials (issue #334, orbital.registry_auth): the
     # key that signs them, shared with the chart's registry gateway. Set,
     # builds push and pull only their own app's repository, and nodes and
@@ -318,6 +326,22 @@ class Settings(BaseSettings):
                 f"ORBITAL_HIBERNATION_TIMEOUT_SECONDS ({self.hibernation_timeout_seconds})"
             )
         return self
+
+    @model_validator(mode="after")
+    def _load_trusted_ca(self) -> "Settings":
+        from .tls import TrustedCAError, load_pem
+
+        if self.trusted_ca_file:
+            try:
+                self._trusted_ca_pem = load_pem(self.trusted_ca_file)
+            except TrustedCAError as e:
+                raise ValueError(f"ORBITAL_TRUSTED_CA_FILE: {e}") from e
+        return self
+
+    @property
+    def trusted_ca(self) -> str:
+        """The extra CA certificates' PEM text (trusted_ca_file), "" without."""
+        return self._trusted_ca_pem
 
     @model_validator(mode="after")
     def _validate_storage_max_size(self) -> "Settings":

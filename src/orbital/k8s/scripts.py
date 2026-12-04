@@ -82,6 +82,17 @@ SRC_DIR="${SRC_DIR:-/workspace/src}"
 APP_TYPE="${APP_TYPE:-streamlit}"
 cd "$SRC_DIR"
 
+# Trusted CA certificates (issue #386): the RUN steps that download (npm,
+# uv, apt) mount the platform's trust bundle - the public roots and the
+# admin's CAs - as a BuildKit secret (BUILD_SH), so it never ends up in
+# the image.
+RUN_DL="RUN"
+CA_MOUNT=""
+if [ -n "${TRUSTED_CA:-}" ]; then
+  CA_MOUNT="--mount=type=secret,id=orbital-ca,target=/run/orbital-ca.crt,mode=0444"
+  RUN_DL="RUN $CA_MOUNT export SSL_CERT_FILE=/run/orbital-ca.crt NODE_EXTRA_CA_CERTS=/run/orbital-ca.crt &&"
+fi
+
 if [ "$APP_TYPE" = "static" ]; then
   BUILD_COMMAND="${BUILD_COMMAND:-}"
   OUTPUT_DIR="${OUTPUT_DIR:-.}"
@@ -111,8 +122,8 @@ if [ "$APP_TYPE" = "static" ]; then
       echo "FROM node:20-alpine AS build"
       echo "WORKDIR /src"
       echo "COPY . ."
-      echo "RUN npm ci || npm install"
-      echo "RUN sh $BUILD_SCRIPT"
+      echo "$RUN_DL npm ci || npm install"
+      echo "$RUN_DL sh $BUILD_SCRIPT"
       echo "FROM $BASE_IMAGE"
       echo "COPY --from=build --chown=1000:1000 /src/$OUTPUT_DIR /usr/share/nginx/html"
       echo "COPY --from=build /src/package.json /opt/app-manifest/package.json"
@@ -273,10 +284,16 @@ if [ -n "$SYSTEM_PACKAGES" ]; then
   if [ -n "${APT_PROXY:-}" ]; then
     APT_GET="apt-get -o Acquire::http::Proxy=$APT_PROXY -o Acquire::https::Proxy=$APT_PROXY"
   fi
+  if [ -n "$CA_MOUNT" ]; then
+    APT_GET="$APT_GET -o Acquire::https::CAInfo=/run/orbital-ca.crt"
+  fi
   {
     echo "FROM $BASE_IMAGE AS system-packages"
     printf '%s\n' "RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \\"
     printf '%s\n' "    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \\"
+    if [ -n "$CA_MOUNT" ]; then
+      printf '%s\n' "    $CA_MOUNT \\"
+    fi
     if [ -n "${APT_MIRROR:-}" ]; then
       printf '%s\n' "    find /etc/apt \\( -name '*.list' -o -name '*.sources' \\) -type f \\"
       printf '%s\n' "      -exec sed -i -E 's#https?://deb\\.debian\\.org#$APT_MIRROR#g' {} + && \\"
@@ -295,21 +312,21 @@ case "$DEP_TYPE" in
     echo "[detect] using $DEP_DIR/uv.lock"
     {
       echo "COPY $DEP_DIR/pyproject.toml $DEP_DIR/uv.lock /tmp/deps/"
-      echo "RUN cd /tmp/deps && uv export --frozen --no-dev --no-emit-project -o req.txt && uv pip install --system -r req.txt"
+      echo "$RUN_DL cd /tmp/deps && uv export --frozen --no-dev --no-emit-project -o req.txt && uv pip install --system -r req.txt"
     } >> "$DF"
     ;;
   requirements)
     echo "[detect] using $DEP_DIR/requirements.txt"
     {
       echo "COPY $DEP_DIR/requirements.txt /tmp/deps/requirements.txt"
-      echo "RUN uv pip install --system -r /tmp/deps/requirements.txt"
+      echo "$RUN_DL uv pip install --system -r /tmp/deps/requirements.txt"
     } >> "$DF"
     ;;
   pyproject)
     echo "[detect] using $DEP_DIR/pyproject.toml"
     {
       echo "COPY $DEP_DIR/pyproject.toml /tmp/deps/pyproject.toml"
-      echo "RUN cd /tmp/deps && uv pip compile pyproject.toml -o req.txt && uv pip install --system -r req.txt"
+      echo "$RUN_DL cd /tmp/deps && uv pip compile pyproject.toml -o req.txt && uv pip install --system -r req.txt"
     } >> "$DF"
     ;;
   *)
@@ -346,8 +363,15 @@ if [ -n "${REGISTRY_AUTH:-}" ]; then
   mkdir -p "$DOCKER_CONFIG"
   printf '{"auths":{"%s":{"auth":"%s"}}}' "${IMAGE%%/*}" "$REGISTRY_AUTH" > "$DOCKER_CONFIG/config.json"
 fi
+set --
+if [ -n "${TRUSTED_CA_FILE:-}" ]; then
+  # the trust bundle (trusted CA certificates, issue #386) for the
+  # Dockerfile's RUN steps: a secret, mounted while a step runs, never stored
+  # in the image or its cache key
+  set -- --secret "id=orbital-ca,src=$TRUSTED_CA_FILE"
+fi
 echo "[build] building and pushing $IMAGE"
-buildctl-daemonless.sh build \
+buildctl-daemonless.sh build "$@" \
   --frontend dockerfile.v0 \
   --local context="$SRC_DIR" \
   --local dockerfile="$SRC_DIR" \

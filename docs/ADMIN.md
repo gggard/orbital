@@ -794,6 +794,88 @@ install with both settings on; normal upgrades are unaffected, and the guard
 doesn't fire at all when both `baseImages.build` and `baseImages.buildStatic`
 are `false`.
 
+### Trusted CA certificates
+
+When the services Orbital talks to have certificates from a private CA (an
+internal GitLab or Gitea, the IdP, a registry, a PyPI or Debian mirror, a
+TLS-inspecting proxy), give the chart that CA:
+
+```yaml
+trustedCA:
+  certificates: |
+    -----BEGIN CERTIFICATE-----
+    ...
+    -----END CERTIFICATE-----
+  apps: false   # true: app pods trust it too
+```
+
+or keep the certificates in a ConfigMap of your own, in the release
+namespace:
+
+```bash
+kubectl -n orbital-platform create configmap corp-ca --from-file=ca.crt=corp-root.pem
+```
+
+```yaml
+trustedCA:
+  existingConfigMap: corp-ca
+  key: ca.crt
+```
+
+The file may hold several certificates (PEM). They're **added to** the
+public roots (Mozilla's, as the [certifi](https://pypi.org/project/certifi/)
+package ships them), never used in their place, so github.com and pypi.org
+keep working. The control plane checks the file at startup and refuses to
+start if it isn't a list of PEM certificates (`ORBITAL_TRUSTED_CA_FILE`).
+
+Who trusts them:
+
+| Where | What | How |
+|---|---|---|
+| control plane | OIDC login and group lookup, oauth2-proxy, Prometheus | an SSL context with both |
+| control plane | `git ls-remote` (git poll, credential check) | `GIT_SSL_CAINFO` |
+| build pods | `git clone` (`fetch`) | `GIT_SSL_CAINFO` |
+| build pods | BuildKit's own pulls (base images, `node:20-alpine`) | `SSL_CERT_FILE` |
+| build pods | the Dockerfile's `RUN` steps that download: `uv`, `npm`, `apt` (`packages.txt`, an `https://` `aptMirror`) | a BuildKit secret: `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `Acquire::https::CAInfo` |
+| scan pods | Trivy's vulnerability database download | `SSL_CERT_FILE` |
+| base-image Jobs | BuildKit's pulls, and `pip` (Python base images) | `SSL_CERT_FILE`, a BuildKit secret |
+| app pods, with `trustedCA.apps: true` | apps calling internal HTTPS services (Streamlit and python apps; static sites make no calls) | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, the bundle at `/etc/orbital/trusted-ca/ca.crt` |
+
+The control plane writes the bundle (the public roots, then your CAs) into
+the namespaces of the pods that use it: a key of `orbital-build-support` in
+the builds namespace, a ConfigMap `orbital-trusted-ca` in the scans namespace
+and, with `trustedCA.apps`, the apps namespace. In builds, the `RUN` steps
+mount it as a BuildKit secret: it is **never stored in an image** or in its
+layers, and changing it doesn't change image digests.
+
+**Changing the certificates.** With `trustedCA.certificates`, `helm upgrade`
+restarts the control plane (a checksum annotation). With
+`trustedCA.existingConfigMap`, restart it yourself after changing the
+ConfigMap (`kubectl -n orbital-platform rollout restart
+deployment/orbital-control-plane`). New builds and scans use the new
+certificates from then on. **Running apps don't**: an app gets them at its
+next deploy. To redeploy every app (pinned apps stay on their commit):
+
+```bash
+orbital apps list -o json \
+  | jq -r '.[] | if .pinned_commit then "\(.slug) --commit \(.pinned_commit)" else .slug end' \
+  | while read -r args; do orbital deploy $args; done
+```
+
+**Registry TLS.** The [registry's CA](#registry-tls) stays separate
+(`registry.tls`). With registry TLS on, scan pods also get the registry's CA
+and verify the registry; without it, Trivy pulls over plain HTTP
+(`--insecure`), as before.
+
+Not covered: client certificates (mTLS), and the nodes' own trust when they
+pull app images, which is your container runtime's configuration (containerd:
+`/etc/containerd/certs.d`).
+
+**PostgreSQL.** The control plane connects with the CA your `database.url`
+names: to verify the server with these certificates, add
+`?sslmode=verify-full&sslrootcert=/etc/orbital/trusted-ca/ca.crt` (with
+`existingConfigMap`, the file is named after `trustedCA.key`).
+
 ### Database
 
 - Default: SQLite on a PVC — fine for small teams, single replica.

@@ -19,6 +19,7 @@ import time
 
 import httpx
 
+from . import tls
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ def _fetch_keycloak_groups(settings: Settings) -> list[str]:
         raise ValueError(f"issuer URL {issuer!r} has no /realms/<realm> part")
     token_resp = httpx.post(
         f"{issuer}/protocol/openid-connect/token",
+        verify=tls.httpx_verify(settings.trusted_ca),
         data={
             "grant_type": "client_credentials",
             "client_id": settings.oidc_client_id,
@@ -55,6 +57,7 @@ def _fetch_keycloak_groups(settings: Settings) -> list[str]:
     token_resp.raise_for_status()
     groups_resp = httpx.get(
         f"{server}/admin/realms/{realm}/groups",
+        verify=tls.httpx_verify(settings.trusted_ca),
         params={"briefRepresentation": "true", "max": 1000},
         headers={"Authorization": f"Bearer {token_resp.json()['access_token']}"},
         timeout=10,

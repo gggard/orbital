@@ -10,6 +10,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
+from .. import tls
 from ..config import Settings, get_settings
 from ..groups import known_groups
 from ..ratelimit import rate_limit_login
@@ -60,7 +61,11 @@ def _safe_next(next: str) -> str:
 
 def _verify_id_token(id_token: str, settings: Settings) -> dict:
     jwks_url = _endpoints(settings)["jwks"]
-    client = _jwks_clients.setdefault(jwks_url, jwt.PyJWKClient(jwks_url))
+    client = _jwks_clients.get(jwks_url)
+    if client is None:
+        client = _jwks_clients.setdefault(
+            jwks_url, jwt.PyJWKClient(jwks_url, ssl_context=tls.ssl_context(settings.trusted_ca))
+        )
     key = client.get_signing_key_from_jwt(id_token)
     return jwt.decode(
         id_token,
@@ -106,6 +111,7 @@ def callback(
     try:
         resp = httpx.post(
             _endpoints(settings)["token"],
+            verify=tls.httpx_verify(settings.trusted_ca),
             data={
                 "grant_type": "authorization_code",
                 "code": code,

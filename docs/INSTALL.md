@@ -240,6 +240,9 @@ needs more than this lists it there, under **Upgrading**.
 | `registry.internal.auth.enabled` | `true` | the in-cluster registry's access gateway: scoped credentials per build ([ADMIN.md#registry-access](ADMIN.md#registry-access)) |
 | `registry.tls.enabled` | `false` | TLS for build-pod↔registry traffic (see [ADMIN.md#registry-tls](ADMIN.md#registry-tls)) — unaffected/off by default so this quick-start needs no extra setup |
 | `registry.tls.existingSecret` | `""` | bring-your-own CA/cert/key Secret (keys `tls.crt`/`tls.key`/`ca.crt`); required when `registry.tls.enabled=true` and `registry.internal.enabled=false` |
+| `trustedCA.certificates` | `""` | extra CA certificates (PEM) trusted by the control plane, builds and scans, in addition to the public roots (see [ADMIN.md](ADMIN.md#trusted-ca-certificates)) |
+| `trustedCA.existingConfigMap` / `key` | `""` / `ca.crt` | the same, from a ConfigMap of yours in the release namespace |
+| `trustedCA.apps` | `false` | app pods trust them too (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`); apps get a change at their next deploy |
 | `baseImages.pythonVersions` | `["3.12"]` | supported Python versions |
 | `database.url` | `""` (SQLite PVC) | PostgreSQL URL for production |
 | `auth.console.*` | disabled | console OIDC login + group RBAC |

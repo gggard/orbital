@@ -224,6 +224,22 @@ registry:
     # to generate); secret must have keys: tls.crt, tls.key, ca.crt.
     existingSecret: ""
 
+# Trusted CA certificates (issue #386, docs/ADMIN.md "Trusted CA
+# certificates"): extra CAs - an internal git host, IdP, registry, PyPI or
+# Debian mirror, a TLS-inspecting proxy - trusted in addition to the public
+# roots by the control plane (git, OIDC, Prometheus...), builds (git clone,
+# BuildKit, the Dockerfile's RUN steps: uv, npm, apt), scans and the base
+# image builds. Set certificates (PEM, one or more) or existingConfigMap (in
+# the release namespace), not both. A change reaches running apps at their
+# next deploy.
+trustedCA:
+  certificates: ""
+  existingConfigMap: ""
+  key: ca.crt  # with existingConfigMap: the key holding the certificates
+  # also give app pods the bundle (SSL_CERT_FILE, REQUESTS_CA_BUNDLE), for
+  # apps that call internal HTTPS services; platform-wide
+  apps: false
+
 # Base images for hosted apps: one per supported Python version, plus one
 # shared image for static-site apps. When build/buildStatic, a post-install
 # Job builds and pushes them with BuildKit.

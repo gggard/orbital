@@ -1,0 +1,13 @@
+{{- if .Values.trustedCA.certificates }}
+{{- /* trusted CA certificates (issue #386): mounted by the control plane,
+which copies them into the builds, scans and apps namespaces */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "orbital.trustedCAConfigMapName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "orbital.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+{{ .Values.trustedCA.certificates | trim | indent 4 }}
+{{- end }}

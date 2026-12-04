@@ -1,6 +1,6 @@
 """Build Job and supporting ConfigMap manifests."""
 
-from .. import gitcred, registry_auth
+from .. import gitcred, registry_auth, tls
 from ..config import Settings
 from ..models import App, AppType, Build, GitCredentialKind
 from ..schemas import start_command_cmd
@@ -13,6 +13,13 @@ MANAGED_BY_LABEL = "app.orbital.io/managed-by"
 # existing "scripts" ConfigMap volume, subPath registry-ca.crt) when
 # registry_tls_enabled - see build_job() and docs/ADMIN.md#registry-tls.
 REGISTRY_CA_CERT_PATH = "/etc/buildkit/certs/ca.crt"
+# The trust bundle (issue #386, orbital.tls), a key of the support ConfigMap
+# when trusted CA certificates are configured: every build container mounts
+# that ConfigMap at /scripts. git (fetch) and BuildKit's own registry pulls
+# use it directly; the Dockerfile's RUN steps get it as a BuildKit secret
+# (BUILD_SH, DETECT_SH), so it never ends up in the image.
+TRUSTED_CA_KEY = "trusted-ca.crt"
+TRUSTED_CA_PATH = f"/scripts/{TRUSTED_CA_KEY}"
 # the build pod's shared emptyDir: fetch clones into it, BuildKit builds from it
 WORKSPACE_DIR = "/workspace"
 SRC_DIR = f"{WORKSPACE_DIR}/src"
@@ -35,6 +42,8 @@ def build_support_configmap(settings: Settings) -> dict:
     }
     if settings.registry_tls_enabled and settings.registry_ca_cert:
         data["registry-ca.crt"] = settings.registry_ca_cert
+    if settings.trusted_ca:
+        data[TRUSTED_CA_KEY] = tls.bundle(settings.trusted_ca)
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -175,6 +184,8 @@ def _init_containers(
         # a given commit (issue #355): fetched by id if the clone doesn't
         # have it, and the build fails if it can't be
         fetch_env.append({"name": "COMMIT_PINNED", "value": "true"})
+    if settings.trusted_ca:
+        fetch_env.append({"name": "GIT_SSL_CAINFO", "value": TRUSTED_CA_PATH})
     if auth is not None:
         fetch_env += [
             {"name": "ORBITAL_GIT_CREDENTIAL_DIR", "value": GIT_CREDENTIAL_DIR},
@@ -198,6 +209,9 @@ def _init_containers(
         {"name": "APT_MIRROR", "value": settings.apt_mirror},
         *workspace_env,
     ]
+    if settings.trusted_ca:
+        # the Dockerfile's downloading RUN steps mount the bundle (DETECT_SH)
+        detect_env.append({"name": "TRUSTED_CA", "value": "true"})
     return [
         container("fetch", "fetch.sh", fetch_env, fetch_mounts),
         container("detect", "detect.sh", detect_env, mounts),
@@ -294,6 +308,7 @@ def build_job(
                                     "name": "REGISTRY_INSECURE",
                                     "value": "false" if settings.registry_tls_enabled else "true",
                                 },
+                                *_trusted_ca_env(settings),
                             ],
                             "securityContext": buildkit_security,
                             "volumeMounts": buildkit_volume_mounts,
@@ -313,6 +328,18 @@ def build_job(
             },
         },
     }
+
+
+def _trusted_ca_env(settings: Settings) -> list[dict]:
+    """BuildKit's trust (issue #386): SSL_CERT_FILE for buildkitd's own
+    registry pulls (base images), TRUSTED_CA_FILE for BUILD_SH to pass the
+    bundle to the RUN steps as a secret."""
+    if not settings.trusted_ca:
+        return []
+    return [
+        {"name": "SSL_CERT_FILE", "value": TRUSTED_CA_PATH},
+        {"name": "TRUSTED_CA_FILE", "value": TRUSTED_CA_PATH},
+    ]
 
 
 def _git_credential_volume(build: Build, auth: gitcred.GitAuth | None) -> list[dict]:
