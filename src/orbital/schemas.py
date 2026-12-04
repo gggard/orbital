@@ -2,9 +2,17 @@ import json
 import re
 import shlex
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from . import gitcred
 from .models import (
@@ -29,6 +37,23 @@ MAX_POLL_INTERVAL_SECONDS = 30 * 24 * 3600  # 30 days
 # Integer request fields are strict=True: in lax mode pydantic turns JSON `true`
 # into 1, so {"ttl_days": true} minted a 1-day token and
 # {"hibernate_after_seconds": true} meant 1 second (found by test_api_fuzz.py).
+
+_QUERY_INT_RE = re.compile(r"-?[0-9]{1,18}")
+
+
+def _query_int(v: object) -> object:
+    """A query parameter's integer as written: digits, nothing else. In lax
+    mode pydantic also takes "0.0" or "1e2" for an integer, which the
+    published schema (type: integer) says is invalid (found by
+    tests/test_api_fuzz.py: GET /api/v1/admin/logs?tail=0.0 was accepted)."""
+    if isinstance(v, str) and not _QUERY_INT_RE.fullmatch(v):
+        raise ValueError("must be a whole number, written with digits only")
+    return v
+
+
+# an integer query parameter (strict=True can't be used there: a query
+# string's values are all strings)
+QueryInt = Annotated[int, BeforeValidator(_query_int)]
 
 # Charset for main_file/output_dir: these get spliced into generated Dockerfile
 # instruction lines (see k8s/scripts.py), so they must never contain '"', '`',
