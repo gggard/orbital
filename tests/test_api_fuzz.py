@@ -14,8 +14,9 @@ paths), and with ids of real seeded rows - an app with a build and a scan,
 and a token - so the generator gets past the lookups into the handlers.
 Kubernetes is stubbed (log helpers return canned text); no cluster needed.
 
-Examples per operation: ORBITAL_FUZZ_EXAMPLES (default 25; CI uses the
-default, run e.g. 500 locally for a deeper search). A failure prints a
+Examples per operation: ORBITAL_FUZZ_EXAMPLES (default 25, what `make test`
+and CI run; the nightly workflow runs 1000; run e.g. 500 locally for a deeper
+search). A failure prints a
 `curl` command that reproduces it.
 """
 

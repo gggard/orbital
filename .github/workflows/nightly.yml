@@ -4,9 +4,11 @@ name: Nightly
 # the model-based reconciler test (tests/test_reconciler_model.py) explores
 # far more interleavings of user actions, cluster outcomes and ticks than
 # `make test` does, and the concurrency tests (tests/test_concurrency.py) run
-# many more racing rounds. A model failure prints the shrunk failing
-# sequence; add it as a regression test next to the others in that file when
-# you fix it.
+# many more racing rounds, and the API fuzz test (tests/test_api_fuzz.py)
+# sends 40 times more generated requests per operation. A model failure
+# prints the shrunk failing sequence; add it as a regression test next to the
+# others in that file when you fix it. A fuzz failure prints a `curl` command
+# that reproduces it: turn it into a regression test in tests/test_api.py.
 
 on:
   schedule:
@@ -19,6 +21,9 @@ on:
       steps:
         description: "Steps per run"
         default: "100"
+      fuzz_examples:
+        description: "API fuzz examples per operation"
+        default: "1000"
 
 permissions:
   contents: read
@@ -64,3 +69,30 @@ jobs:
           ORBITAL_REQUIRE_POSTGRES: "1"
           ORBITAL_CONCURRENCY_ROUNDS: "100"
         run: .venv/bin/pytest tests/test_concurrency.py -p no:cacheprovider -q
+
+  # every API operation with far more generated requests than `make test`'s
+  # 25 per operation (about 0.6 s per extra example: ~10 min at 1000). The
+  # rare inputs a PR run misses - GET /admin/logs?tail=0.0 was accepted, found
+  # at 300 (#393) - turn up here.
+  api-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Install Python
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: make install
+
+      - name: API fuzz test (large budget)
+        env:
+          ORBITAL_FUZZ_EXAMPLES: ${{ inputs.fuzz_examples || '1000' }}
+        run: .venv/bin/pytest tests/test_api_fuzz.py -p no:cacheprovider -q
