@@ -558,7 +558,9 @@ class Reconciler:
             app.requested_by = None
             return
 
-        build = Build(app_id=app.id, commit_sha=sha, phase=BuildPhase.running)
+        build = Build(
+            app_id=app.id, commit_sha=sha, phase=BuildPhase.running, repo_url=app.repo_url
+        )
         session.add(build)
         session.flush()
         # by tag until the build reports what it pushed (_succeed_build)

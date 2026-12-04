@@ -288,6 +288,9 @@ class AppCreate(_AppFieldChecks):
 
 
 class AppUpdate(_AppFieldChecks):
+    # another repository (issue #384): unpins and rebuilds the app; earlier
+    # builds can no longer be redeployed
+    repo_url: str | None = Field(default=None, min_length=1)
     branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None
     python_version: str | None = None
@@ -311,6 +314,11 @@ class AppUpdate(_AppFieldChecks):
     # adds a volume, or grows it (never shrinks it; null leaves it as it is):
     # the app restarts with it
     storage_size: str | None = Field(default=None, max_length=10)
+
+    @field_validator("repo_url")
+    @classmethod
+    def repo_url_remote(cls, v: str | None) -> str | None:
+        return _repo_url(v) if v is not None else v
 
     @field_validator("branch")
     @classmethod
@@ -341,8 +349,11 @@ class BuildOut(BaseModel):
     error: str | None
     created_at: datetime
     finished_at: datetime | None
-    # one of the app's latest succeeded builds (Settings.rollback_builds):
-    # POST /apps/{id}/rollback can redeploy it (issue #355)
+    # the repository it fetched (issue #384)
+    repo_url: str | None
+    # one of the app's latest succeeded builds (Settings.rollback_builds), of
+    # its current repository: POST /apps/{id}/rollback can redeploy it
+    # (issues #355, #384)
     redeployable: bool = False
 
 

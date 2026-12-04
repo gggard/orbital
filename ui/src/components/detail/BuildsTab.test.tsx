@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import BuildsTab, { rollbackBlocked } from "./BuildsTab";
+import BuildsTab, { otherRepository, rollbackBlocked } from "./BuildsTab";
 import { makeApp, makeBuild } from "@/test-utils/fixtures";
 import type { BuildOut } from "@/lib/types";
 
@@ -112,6 +112,22 @@ describe("BuildsTab", () => {
     unmount();
     render(<BuildsTab app={APP} readOnly />);
     expect(screen.queryByRole("button", { name: "Redeploy this build" })).toBeNull();
+  });
+});
+
+describe("builds of another repository (issue #384)", () => {
+  it("are marked, and not offered for redeploy", () => {
+    builds = [
+      makeBuild({ id: "b0", repo_url: "https://example.com/old.git" }),
+      makeBuild({ id: "b2", redeployable: true }),
+      makeBuild({ id: "b3" }),
+    ];
+    render(<BuildsTab app={APP} />);
+    const rows = screen.getAllByRole("row").slice(1); // newest first
+    expect(within(rows[2]).getByText("other repository")).toBeInTheDocument();
+    expect(within(rows[1]).queryByText("other repository")).toBeNull();
+    expect(otherRepository(APP, makeBuild({ repo_url: null }))).toBe(false);
+    expect(otherRepository(APP, makeBuild({ repo_url: "https://example.com/old.git" }))).toBe(true);
   });
 });
 

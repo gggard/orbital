@@ -539,7 +539,7 @@
             "description": "unknown app, or the build isn't one of the app's"
           },
           "409": {
-            "description": "a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds"
+            "description": "a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds of its current repository"
           },
           "422": {
             "description": "Validation Error",
@@ -2994,6 +2994,18 @@
       },
       "AppUpdate": {
         "properties": {
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
           "branch": {
             "anyOf": [
               {
@@ -3263,6 +3275,17 @@
             ],
             "title": "Finished At"
           },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
           "redeployable": {
             "type": "boolean",
             "title": "Redeployable",
@@ -3279,6 +3302,7 @@
           "error",
           "created_at",
           "finished_at",
+          "repo_url",
           "redeployable"
         ],
         "title": "BuildOut"

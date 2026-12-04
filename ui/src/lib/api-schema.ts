@@ -1050,6 +1050,8 @@ export interface components {
         AppType: "streamlit" | "static" | "python";
         /** AppUpdate */
         AppUpdate: {
+            /** Repo Url */
+            repo_url?: string | null;
             /** Branch */
             branch?: string | null;
             /** Main File */
@@ -1105,6 +1107,8 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /** Repo Url */
+            repo_url: string | null;
             /**
              * Redeployable
              * @default false
@@ -1861,7 +1865,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds */
+            /** @description a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds of its current repository */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -21,6 +21,7 @@ import {
   type RepositoryAccessChoice,
   choiceComplete,
   choiceFor,
+  repoLocation,
   withRepositoryAccess,
 } from "@/lib/gitcred";
 import {
@@ -39,6 +40,8 @@ const PYTHON_VERSIONS = ["3.12"];
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 export interface SourceFieldValues {
+  // another repository (issue #384); left out: the app's
+  repoUrl?: string;
   branch: string;
   mainFile: string;
   python: string;
@@ -49,9 +52,21 @@ export interface SourceFieldValues {
   healthPath?: string;
 }
 
+/** Whether the Source card names another repository (issue #384). */
+export function computeRepoChanged(app: AppOut, fields: SourceFieldValues): boolean {
+  return (fields.repoUrl ?? app.repo_url).trim() !== app.repo_url;
+}
+
+/** An error for the repository URL field, or "" (the server checks it again). */
+export function repoUrlError(url: string): string {
+  if (!url.trim()) return "enter the repository URL";
+  return repoLocation(url) ? "" : "a remote git URL: https://host/path, ssh://host/path or user@host:path";
+}
+
 /** A python app's changes that need a rebuild (the health path only restarts it). */
 export function computeRebuild(app: AppOut, fields: SourceFieldValues): boolean {
   return (
+    computeRepoChanged(app, fields) ||
     fields.branch !== app.branch ||
     fields.python !== (app.python_version ?? "") ||
     (fields.startCommand ?? "").trim() !== (app.start_command ?? "")
@@ -59,6 +74,7 @@ export function computeRebuild(app: AppOut, fields: SourceFieldValues): boolean 
 }
 
 export function computeDirty(app: AppOut, isStatic: boolean, fields: SourceFieldValues): boolean {
+  if (computeRepoChanged(app, fields)) return true;
   if (app.app_type === "python") {
     return computeRebuild(app, fields) || (fields.healthPath ?? "") !== (app.health_path ?? "");
   }
@@ -415,6 +431,7 @@ export default function SettingsTab({
   const router = useRouter();
   const { data: me } = useMe();
   const isStatic = app.app_type === "static";
+  const [repoUrl, setRepoUrl] = useState(app.repo_url);
   const [branch, setBranch] = useState(app.branch);
   const [mainFile, setMainFile] = useState(app.main_file ?? "");
   const [python, setPython] = useState(app.python_version ?? PYTHON_VERSIONS[0]);
@@ -452,6 +469,7 @@ export default function SettingsTab({
   const accessDirty = computeAccessDirty(app, access);
 
   const sourceFields = {
+    repoUrl,
     branch,
     mainFile,
     python,
@@ -462,6 +480,12 @@ export default function SettingsTab({
   };
   const dirty = computeDirty(app, isStatic, sourceFields);
   const rebuild = !isPython || computeRebuild(app, sourceFields);
+  // another repository: saved with the repository access chosen for it,
+  // which the server checks against the new URL
+  const repoChanged = computeRepoChanged(app, sourceFields);
+  const repoError = repoUrlError(repoUrl);
+  const accessRepoUrl = repoChanged && !repoError ? repoUrl.trim() : app.repo_url;
+  const accessIncomplete = accessDirty && !choiceComplete(access, accessRepoUrl);
   const pythonInvalid =
     isPython && (!!startCommandError(startCommand) || !!healthPathError(healthPath));
   const hibernateDirty = computeHibernateDirty(app, hibernateEnabled, hibernateHours);
@@ -494,7 +518,16 @@ export default function SettingsTab({
           health_path: healthPath,
         };
       else body = { branch, main_file: mainFile, python_version: python };
-      await patchApp(app.id, body);
+      if (repoChanged) {
+        const url = repoUrl.trim();
+        const saved = await withRepositoryAccess(access, url, me?.groups ?? [], (credentialId) =>
+          // the access only if it changed: an unchanged credential is checked as is
+          patchApp(app.id, { ...body, repo_url: url, ...(accessDirty && { git_credential_id: credentialId }) }),
+        );
+        setAccess(choiceFor(saved.git_credential_id));
+      } else {
+        await patchApp(app.id, body);
+      }
       onSaved(rebuild ? "settings saved — rebuild scheduled" : "settings saved — restart scheduled");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -609,6 +642,28 @@ export default function SettingsTab({
             </Alert>
           )}
           <Stack spacing={2}>
+            <TextField
+              label="Repository"
+              size="small"
+              fullWidth
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              error={repoChanged && !!repoError}
+              helperText={
+                repoChanged && repoError
+                  ? repoError
+                  : "changing it rebuilds the app from the new repository"
+              }
+              slotProps={{ input: { sx: { fontFamily: mono, fontSize: "0.85rem" } } }}
+            />
+            {repoChanged && !repoError && (
+              <Alert severity="info" variant="outlined">
+                The app will be rebuilt from the branch head of the new repository (a pinned app is
+                unpinned), and its earlier builds can no longer be redeployed. Repository access,
+                below, is checked against the new URL when you save. The webhook URL stays the same:
+                remove it from the old repository.
+              </Alert>
+            )}
             <Stack direction="row" spacing={2}>
               <SourceFields
                 app={app}
@@ -637,7 +692,7 @@ export default function SettingsTab({
               <Button
                 variant="contained"
                 startIcon={<SaveIcon />}
-                disabled={!dirty || pythonInvalid}
+                disabled={!dirty || pythonInvalid || (repoChanged && (!!repoError || accessIncomplete))}
                 loading={busy}
                 onClick={save}
               >
@@ -663,7 +718,7 @@ export default function SettingsTab({
             Repository access
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            The credential builds and polling use to read <b>{app.repo_url}</b>, if it&apos;s a
+            The credential builds and polling use to read <b>{accessRepoUrl}</b>, if it&apos;s a
             private repository.
           </Typography>
           {accessError && (
@@ -673,7 +728,7 @@ export default function SettingsTab({
           )}
           <Stack spacing={2}>
             <RepositoryAccess
-              repoUrl={app.repo_url}
+              repoUrl={accessRepoUrl}
               slug={app.slug}
               appSlug={app.slug}
               value={access}
@@ -683,13 +738,17 @@ export default function SettingsTab({
               <Button
                 variant="contained"
                 startIcon={<SaveIcon />}
-                disabled={!accessDirty || !choiceComplete(access, app.repo_url)}
+                disabled={repoChanged || !accessDirty || !choiceComplete(access, app.repo_url)}
                 loading={accessBusy}
                 onClick={saveAccess}
               >
                 Save
               </Button>
-              {accessDirty && (
+              {repoChanged ? (
+                <Typography variant="caption" color="text.secondary">
+                  saved with the new repository (Source, above)
+                </Typography>
+              ) : accessDirty && (
                 <Typography variant="caption" color="text.secondary">
                   access is tested on save; the next build uses it
                 </Typography>

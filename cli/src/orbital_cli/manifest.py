@@ -68,8 +68,9 @@ TYPE_KEYS = {
     "start_command": ("python",),
     "health_path": ("python",),
 }
-IMMUTABLE = ("repo_url", "app_type")  # can't be PATCHed; slug is the identity
+IMMUTABLE = ("app_type",)  # can't be PATCHed; slug is the identity
 REBUILD_FIELDS = (
+    "repo_url",  # issue #384: unpins the app, like a branch change
     "branch",
     "main_file",
     "python_version",
@@ -252,7 +253,7 @@ def plan(spec: dict[str, Any], app: dict | None, *, redeploy: bool) -> Plan:
     pinned = app.get("pinned_commit")
     if result.rebuild_by_patch:
         result.redeploy = True
-        if pinned and "branch" not in changes:
+        if pinned and not {"repo_url", "branch"} & changes.keys():
             result.reason = f"rebuild of the pinned commit {pinned[:12]} (settings changed)"
         else:
             result.reason = f"rebuild (settings changed; branch {branch})"

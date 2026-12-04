@@ -317,6 +317,33 @@ def test_rollback_serves_the_earlier_build_and_pins_the_app(orbital, slug):
     assert orbital("builds", "list", slug).json[0]["commit_sha"] == builds[-1]["commit_sha"]
 
 
+def test_a_new_repository_url_is_built_and_served(orbital, slug):
+    """Issue #384, on a real cluster: the app moves to another repository
+    URL (the same repository by another URL here, `.git` dropped: any public
+    repository would do), is rebuilt from it by the build pod's fetch step
+    and serves the new build; the first build can no longer be redeployed."""
+    first_url = STATIC_REPO.removesuffix(".git") + ".git"
+    created = orbital("apps", "create", slug, "--type", "static", "--repo", first_url,
+                      "--branch", STATIC_BRANCH, "--output-dir", STATIC_OUTPUT_DIR,
+                      "--wait", "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert created.code == 0, created.stderr[-4000:]
+    url, first = created.json["url"], created.json["current_build_id"]
+    eventually(lambda: STATIC_MARKER in fetch(url).text)
+
+    moved = orbital("apps", "update", slug, "--repo", STATIC_REPO.removesuffix(".git"),
+                    "--wait", "--follow", "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert moved.code == 0, moved.stderr[-4000:]
+    assert "rebuild scheduled" in moved.stderr
+    assert moved.json["state"] == "running" and moved.json["current_build_id"] != first
+    builds = orbital("builds", "list", slug).json  # newest first
+    assert [b["repo_url"] for b in builds] == [STATIC_REPO.removesuffix(".git"), first_url]
+    assert [b["redeployable"] for b in builds] == [True, False]
+    eventually(lambda: STATIC_MARKER in fetch(url).text)
+
+    refused = orbital("rollback", slug, first)
+    assert refused.code == 5 and "another repository" in refused.error["message"], refused.stderr
+
+
 def test_broken_build_fails_with_exit_8(orbital, slug):
     result = orbital(
         "apps",

@@ -28,7 +28,7 @@
   ├─ tab: Builds      build history + per-build logs
   ├─ tab: Secrets     TOML editor
   ├─ tab: Sharing     public/private + allowed groups
-  └─ tab: Settings    branch/main file/python, webhook, danger zone
+  └─ tab: Settings    repository/branch/main file/python, webhook, danger zone
 /credentials          Git credentials for private repositories
 /tokens               Personal API tokens (user menu)
 /admin                Reconciler logs (admins only)
@@ -129,7 +129,9 @@ Below: MUI `Tabs`.
   build* (not for viewers; disabled while building or deleting): a
   confirmation, then `POST .../rollback`. A pinned app (`pinned_commit`)
   shows an info alert under the header, and the overview's *Current build*
-  card says when the app runs an older build than the latest.
+  card says when the app runs an older build than the latest. A build of
+  another repository than the app's (`repo_url`) has an *other repository*
+  chip (its URL in a tooltip), and no redeploy button.
 - **Secrets**: monospace `TextField multiline` with the current TOML
   (`GET .../secrets`), Save → `PUT .../secrets` (202 → snackbar "saved —
   app restarting"), client-side hint that saving restarts the app.
@@ -137,8 +139,14 @@ Below: MUI `Tabs`.
   Save. Explains semantics: "empty groups = any signed-in user".
   `PATCH /api/v1/apps/<id>` — applies live, no rebuild (mention in helper
   text).
-- **Settings**: form for branch / main file / python version, Save →
-  `PATCH` (warns: triggers rebuild) · **Webhook** section: full webhook URL
+- **Settings**: form for repository / branch / main file / python version,
+  Save → `PATCH` (warns: triggers rebuild). A new repository URL (checked
+  client-side for its shape) shows an info alert (rebuilt from the new
+  repository, unpinned, earlier builds no longer redeployable, the webhook
+  stays: remove it from the old repository); the *Repository access* picker
+  then lists the new URL's credentials, and its choice is saved with the
+  source (`repo_url` and, if it changed, `git_credential_id` in one
+  `PATCH`), not by its own Save · **Webhook** section: full webhook URL
   with copy button + hint for GitHub/GitLab/Gitea · **Danger zone**:
   outlined red card with Delete (confirm dialog typing the slug).
 

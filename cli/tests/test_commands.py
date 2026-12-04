@@ -162,6 +162,15 @@ def test_update_start_command_rebuilds(cli, one_app):
     assert "rebuild scheduled" in result.stderr
 
 
+def test_update_repo_rebuilds(cli, one_app):
+    moved = "git@github.com:x/z.git"
+    one_app.on("PATCH", APP, make_app(repo_url=moved, pending_action="deploy"))
+    result = cli("apps", "update", "demo", "--repo", moved, "--no-git-credential")
+    assert result.exit_code == 0, result.output
+    assert one_app.body("PATCH", APP) == {"repo_url": moved, "git_credential_id": None}
+    assert "rebuild scheduled" in result.stderr
+
+
 def test_update_health_path_restarts(cli, one_app):
     one_app.on("PATCH", APP, make_app(app_type="python", health_path="/ok",
                                       restart_pending=True))  # fmt: skip

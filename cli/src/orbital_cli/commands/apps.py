@@ -282,6 +282,7 @@ def create_app(
 
 
 REBUILD_FIELDS = (
+    "repo_url",
     "branch",
     "main_file",
     "python_version",
@@ -294,6 +295,12 @@ REBUILD_FIELDS = (
 @apps_app.command("update")
 def update_app(
     app: str = APP_ARG,
+    repo: str | None = typer.Option(
+        None,
+        "--repo",
+        help="Another git repository URL: the app is rebuilt from it, and its earlier "
+        "builds can no longer be redeployed",
+    ),
     branch: str | None = BRANCH,
     main_file: str | None = MAIN_FILE,
     python_version: str | None = PYTHON,
@@ -318,8 +325,9 @@ def update_app(
     follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
     timeout: float = timeout_option(),
 ) -> None:
-    """Change an app's settings. Changing the branch, main file, Python
-    version, build command, output dir or start command triggers a rebuild;
+    """Change an app's settings. Changing the repository, branch, main file,
+    Python version, build command, output dir or start command triggers a
+    rebuild (a new repository's credential is checked again);
     a new health path restarts the app; adding or
     growing storage restarts the app (with a few seconds of downtime);
     changing the git credential does neither (redeploy to build with it)."""
@@ -344,6 +352,8 @@ def update_app(
         poll_interval_seconds=poll_interval_seconds,
         storage_size=storage_size,
     )
+    if repo is not None:
+        payload["repo_url"] = repo
     if git_credential is not None:
         payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
     elif no_git_credential:
