@@ -254,7 +254,7 @@ other team's resources or on an admin endpoint, whatever the parameters, body
 or method.
 
 It runs as part of `make test` with 25 examples per operation (about 30 s),
-and every night with 1000 (`.github/workflows/nightly.yml`, about 10 minutes;
+and every night with 1000 (`.github/workflows/nightly.yml`, about 14 minutes;
 run it by hand from the Actions tab with another budget). For a deeper search
 before touching API code, raise the budget:
 

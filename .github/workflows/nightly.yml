@@ -71,7 +71,7 @@ jobs:
         run: .venv/bin/pytest tests/test_concurrency.py -p no:cacheprovider -q
 
   # every API operation with far more generated requests than `make test`'s
-  # 25 per operation (about 0.6 s per extra example: ~10 min at 1000). The
+  # 25 per operation (about 0.8 s per extra example on GitHub's runners: ~14 min at 1000). The
   # rare inputs a PR run misses - GET /admin/logs?tail=0.0 was accepted, found
   # at 300 (#393) - turn up here.
   api-fuzz:
