@@ -207,6 +207,9 @@ Open `https://<consoleHost>`, sign in, and deploy a first app
 helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 ```
 
+Before upgrading, read the [changelog](CHANGELOG.md): a release whose upgrade
+needs more than this lists it there, under **Upgrading**.
+
 - **Always bump the image tag** when releasing new platform images: with
   `pullPolicy: IfNotPresent` (the default), re-pushing the same tag will NOT
   be picked up by nodes that already cached it.

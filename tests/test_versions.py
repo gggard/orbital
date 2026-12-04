@@ -1,8 +1,9 @@
 """Every place that carries the release version agrees.
 
-A release bumps the version in all of these at once (docs/DEVELOPMENT.md,
-"Releasing"); a missed one fails here instead of shipping, e.g., a chart
-whose default image tags point at the previous release.
+A release bumps the version in all of these at once, and adds its entry to
+docs/CHANGELOG.md (docs/DEVELOPMENT.md, "Releasing"); a missed one fails
+here instead of shipping, e.g., a chart whose default image tags point at
+the previous release.
 """
 
 from __future__ import annotations
@@ -25,6 +26,13 @@ def _one(pattern: str, path: str) -> str:
     found = re.findall(pattern, _read(path), re.M)
     assert found, f"no version found in {path} ({pattern})"
     assert len(set(found)) == 1, f"{path} names several versions: {sorted(set(found))}"
+    return found[0]
+
+
+def _latest_changelog_entry() -> str:
+    entry = r"^## (\d+\.\d+\.\d+) — \d{4}-\d{2}-\d{2}$"
+    found = re.findall(entry, _read("docs/CHANGELOG.md"), re.M)
+    assert found, "no release entry (## X.Y.Z — YYYY-MM-DD) in docs/CHANGELOG.md"
     return found[0]
 
 
@@ -54,6 +62,8 @@ def release_versions() -> dict[str, str]:
         "examples/minikube-values.yaml console tag": str(example["image"]["console"]["tag"]),
         "Makefile TAG": _one(r"^TAG \?= (\S+)$", "Makefile"),
         "docs/INSTALL.md": _one(r"(?:--version |TAG=|tag: )(\d+\.\d+\.\d+)", "docs/INSTALL.md"),
+        # the latest release in the changelog: a release adds its entry
+        "docs/CHANGELOG.md (latest entry)": _latest_changelog_entry(),
     }
 
 
