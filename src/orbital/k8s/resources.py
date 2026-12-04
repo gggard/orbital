@@ -113,7 +113,7 @@ def persistent_volume_claim(app: App, settings: Settings) -> dict:
     }
 
 
-def trusted_ca_configmap(settings: Settings, namespace: str, extra_pem: str) -> dict:
+def trusted_ca_configmap(namespace: str, extra_pem: str) -> dict:
     """The trust bundle (orbital.tls) of the scan and app pods in
     `namespace`: the public roots, then `extra_pem`."""
     return {

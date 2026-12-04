@@ -183,6 +183,8 @@ def test_apps_trust_the_bundle(app_type):
     ]
     env = {e["name"]: e["value"] for e in app["env"]}
     assert env["SSL_CERT_FILE"] == env["REQUESTS_CA_BUNDLE"] == tls.MOUNT_PATH
+    # added to the app's own environment
+    assert env["HOME"] == "/home/appuser"
 
 
 def test_static_apps_make_no_outbound_calls_and_get_nothing():
@@ -259,10 +261,23 @@ def test_an_existing_bundle_is_replaced(monkeypatch, ca_settings):
         c.args for c in core.replace_namespaced_config_map.call_args_list
         if c.args[0] == tls.CONFIGMAP
     ]  # fmt: skip
-    bundle = resources.trusted_ca_configmap(r.settings, "ns", ca_settings.trusted_ca)["data"]
+    bundle = resources.trusted_ca_configmap("ns", ca_settings.trusted_ca)["data"]
     assert [(name, ns) for name, ns, _ in replaced] == [
         (tls.CONFIGMAP, ca_settings.scans_namespace),
         (tls.CONFIGMAP, ca_settings.apps_namespace),
     ]
     assert all(body["data"] == bundle for _, _, body in replaced)
     assert all(body["metadata"]["namespace"] == ns for _, ns, body in replaced)
+
+
+def test_the_bundle_configmap(ca_settings):
+    assert resources.trusted_ca_configmap("streamlit-scans", ca_settings.trusted_ca) == {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": "orbital-trusted-ca",
+            "namespace": "streamlit-scans",
+            "labels": {"app.orbital.io/managed-by": "control-plane"},
+        },
+        "data": {"ca.crt": tls.bundle(ca_settings.trusted_ca)},
+    }

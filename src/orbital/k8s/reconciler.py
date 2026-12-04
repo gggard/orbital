@@ -231,7 +231,7 @@ class Reconciler:
             trust.append((self.settings.apps_namespace, self.settings.trusted_ca))
         for namespace, extra in trust:
             if extra:
-                cm = resources.trusted_ca_configmap(self.settings, namespace, extra)
+                cm = resources.trusted_ca_configmap(namespace, extra)
                 _apply(
                     client.core().create_namespaced_config_map,
                     client.core().replace_namespaced_config_map,
