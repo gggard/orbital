@@ -231,7 +231,14 @@ feed says why.
 
 - `POST /apps/{id}/deploy` — rebuild and redeploy from the tracked branch's
   current head (same as the console's **Redeploy** button). 409 if a build is
-  already in progress.
+  already in progress. With a body `{"commit": "<sha>"}` (a full
+  40-character commit id), it builds that commit instead, and pins the app
+  to it ([below](#rolling-back-and-pinned-apps)); without one, it unpins
+  the app. A commit that isn't among the branch's last 50 is fetched by id,
+  which GitHub, GitLab, Gitea and Forgejo allow; the build fails if the
+  repository doesn't have it.
+- `POST /apps/{id}/rollback` with `{"build_id": "..."}` — redeploy an
+  earlier build ([below](#rolling-back-and-pinned-apps)).
 - `POST /apps/{id}/reboot` — restart the running container without rebuilding
   (clears memory/`st.cache_*`). 409 unless the app is `running` or
   `deploy_failed`.
@@ -252,6 +259,41 @@ requests.post(f"{BASE}/apps/{app_id}/deploy").raise_for_status()
 await fetch(`${BASE}/apps/${appId}/deploy`, { method: "POST" });
 ```
 
+### Rolling back and pinned apps
+
+`POST /apps/{id}/rollback` with `{"build_id": "..."}` redeploys one of the
+app's earlier builds without rebuilding: its image, by digest. It answers
+`202`; right away `current_build_id` names that build and
+`pending_action` reads `rollback`, until the reconciler deploys it
+(`deploying`, then `running`). It works from any state but `building`:
+
+| Answer | When |
+|---|---|
+| `202` | the build is one of the app's latest succeeded builds: those with `redeployable: true` in `GET /apps/{id}/builds` (5 by default, `ORBITAL_ROLLBACK_BUILDS`) |
+| `404` | the build isn't one of the app's |
+| `409` | a build is in progress, the app is being deleted, or the build isn't redeployable (failed, or older than the latest few) |
+
+If the registry no longer has the image, the rollout ends in
+`deploy_failed` with an `ImagePullBackOff`/`ErrImagePull` error that says
+the image may have been removed.
+
+A rollback, and a deploy with a `commit`, **pin** the app: `pinned_commit`
+holds the commit. While it's set, push webhooks answer `ignored (the app
+is pinned to <sha>; deploy it to unpin it)`, the git poll skips the app, and
+a settings change that rebuilds it builds the pinned commit. A deploy
+without a `commit`, or a new `branch`, unpins it.
+
+```bash
+# the builds that can be redeployed
+curl -s "$BASE/apps/$APP_ID/builds" | jq '.[] | select(.redeployable) | {id, commit_sha}'
+curl -sX POST "$BASE/apps/$APP_ID/rollback" -H 'Content-Type: application/json' \
+  -d "{\"build_id\": \"$BUILD_ID\"}"
+# build a given commit (pins the app), then the branch head again (unpins it)
+curl -sX POST "$BASE/apps/$APP_ID/deploy" -H 'Content-Type: application/json' \
+  -d '{"commit": "4f1c0de5e3b8a7d6c9f0e1d2c3b4a5f6e7d8c9b0"}'
+curl -sX POST "$BASE/apps/$APP_ID/deploy"
+```
+
 ### Push webhook
 
 Automatic redeploy-on-push is available too: each app has a
@@ -266,6 +308,7 @@ says what happened:
 | the same, while the app is building | `deploy scheduled after the current build` (the next build starts when this one ends) |
 | a push to another branch, a tag, a deleted branch | `ignored (...)` |
 | a push of the commit the app already runs (or is building) | `ignored (... is already deployed)` |
+| anything but another event, while the app is [pinned](#rolling-back-and-pinned-apps) | `ignored (the app is pinned to ...)` |
 | another event (`ping`, pull requests, `Tag Push Hook`...) | `ignored (<event> event)` |
 | any other body (a generic sender, `curl -X POST`) | `deploy scheduled` |
 
@@ -295,7 +338,7 @@ accepted again.
 
 ### Status and build history
 
-`pending_action` (`none`, `deploy`, `reboot` or `delete`) is an action
+`pending_action` (`none`, `deploy`, `rollback`, `reboot` or `delete`) is an action
 that was requested but that the reconciler hasn't picked up yet. Right
 after `POST /deploy`, the app still reads `running` on its previous
 build until `pending_action` returns to `none` and a new

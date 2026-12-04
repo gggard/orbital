@@ -211,8 +211,19 @@ export const patchApp = (id: string, body: AppUpdate) =>
 export const deleteApp = (id: string) =>
   api(`/api/v1/apps/${id}`, { method: "DELETE" });
 
-export const deployApp = (id: string) =>
-  api(`/api/v1/apps/${id}/deploy`, { method: "POST" });
+// the branch head (unpins the app), or with `commit`, that commit (pins it)
+export const deployApp = (id: string, commit?: string) =>
+  api(`/api/v1/apps/${id}/deploy`, {
+    method: "POST",
+    ...(commit ? { body: JSON.stringify({ commit }) } : {}),
+  });
+
+// redeploy an earlier build, without rebuilding; pins the app (issue #355)
+export const rollbackApp = (id: string, buildId: string) =>
+  api(`/api/v1/apps/${id}/rollback`, {
+    method: "POST",
+    body: JSON.stringify({ build_id: buildId }),
+  });
 
 export const rebootApp = (id: string) =>
   api(`/api/v1/apps/${id}/reboot`, { method: "POST" });

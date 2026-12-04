@@ -162,8 +162,36 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy App */
+        /**
+         * Deploy App
+         * @description Build and deploy the head of the app's branch, or with `commit`, that
+         *     commit: the app is then pinned to it (issue #355). Either way, a pinned
+         *     app is pinned to what this deploy builds.
+         */
         post: operations["deploy_app_api_v1_apps__app_id__deploy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{app_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rollback App
+         * @description Redeploy one of the app's earlier builds, without rebuilding (issue
+         *     #355): its image, by digest. The app is pinned to the build's commit, so
+         *     that pushes and the git poll don't redeploy the branch head over it; the
+         *     next deploy unpins it.
+         */
+        post: operations["rollback_app_api_v1_apps__app_id__rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -712,6 +740,8 @@ export interface components {
             error: string | null;
             /** Current Build Id */
             current_build_id: string | null;
+            /** Pinned Commit */
+            pinned_commit: string | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -967,6 +997,8 @@ export interface components {
             error: string | null;
             /** Current Build Id */
             current_build_id: string | null;
+            /** Pinned Commit */
+            pinned_commit: string | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -1073,12 +1105,22 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Redeployable
+             * @default false
+             */
+            redeployable: boolean;
         };
         /**
          * BuildPhase
          * @enum {string}
          */
         BuildPhase: "pending" | "running" | "succeeded" | "failed";
+        /** DeployIn */
+        DeployIn: {
+            /** Commit */
+            commit?: string | null;
+        };
         /** EventOut */
         EventOut: {
             /** Id */
@@ -1264,7 +1306,7 @@ export interface components {
          * PendingAction
          * @enum {string}
          */
-        PendingAction: "none" | "deploy" | "reboot" | "delete";
+        PendingAction: "none" | "deploy" | "reboot" | "rollback" | "delete";
         /** RestartInfo */
         RestartInfo: {
             /** Count */
@@ -1273,6 +1315,11 @@ export interface components {
             last_reason: string | null;
             /** Last At */
             last_at: string | null;
+        };
+        /** RollbackIn */
+        RollbackIn: {
+            /** Build Id */
+            build_id: string;
         };
         /** ScanOut */
         ScanOut: {
@@ -1757,7 +1804,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeployIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -1767,6 +1818,55 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_app_api_v1_apps__app_id__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description unknown app, or the build isn't one of the app's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

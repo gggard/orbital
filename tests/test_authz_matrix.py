@@ -50,11 +50,13 @@ CALLERS = [
 PROTECTED = sorted(op for op, rule in POLICY.items() if rule.access is not Access.PUBLIC)
 
 
-def _body(method: str, path: str, identity: str) -> dict | None:
+def _body(method: str, path: str, identity: str, ids: dict[str, str]) -> dict | None:
     if (method, path) == ("POST", f"{API}/apps"):
         return {"slug": f"new-{identity}".replace("_", "-"), "repo_url": "https://github.com/x/y"}
     if (method, path) == ("PATCH", f"{API}/apps/{{app_id}}"):
         return {"tags": ["patched"]}
+    if (method, path) == ("POST", f"{API}/apps/{{app_id}}/rollback"):
+        return {"build_id": ids["build_id"]}
     if (method, path) == ("PUT", f"{API}/apps/{{app_id}}/secrets"):
         return {"secrets_toml": 'KEY = "v"\n'}
     if (method, path) == ("POST", f"{API}/me/tokens"):
@@ -151,7 +153,12 @@ def platform(tmp_path, monkeypatch):
 
         with db.session_scope() as session:
             row = session.get(App, app_id)
-            build = Build(app_id=app_id, commit_sha="a" * 40, phase=BuildPhase.succeeded)
+            build = Build(
+                app_id=app_id,
+                commit_sha="a" * 40,
+                phase=BuildPhase.succeeded,
+                image="registry.local/app@sha256:" + "0" * 64,
+            )
             session.add(build)
             session.flush()
             row.current_build_id = build.id
@@ -206,7 +213,7 @@ def _call(client, method, path, identity, tokens, ids):
         {} if identity is Caller.ANONYMOUS else {"Authorization": f"Bearer {tokens[identity]}"}
     )
     return client.request(
-        method, path.format(**ids), headers=headers, json=_body(method, path, identity)
+        method, path.format(**ids), headers=headers, json=_body(method, path, identity, ids)
     )
 
 

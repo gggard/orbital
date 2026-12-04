@@ -58,6 +58,8 @@ class FakeCluster:
         self.fail_next = 0  # N API calls fail with HTTP 500...
         self.fail_after = 0  # ...once this many more have succeeded
         self.crashing: set[str] = set()  # app ids whose pods crash-loop
+        # app ids whose image can't be pulled (gone from the registry)
+        self.pull_failing: set[str] = set()
         # the StorageClass doesn't allow volume expansion: growing a claim fails
         self.fixed_size_volumes = False
         self._api = k8s.ApiClient()
@@ -153,13 +155,17 @@ class FakeCluster:
         if key == "app.orbital.io/build-id":
             return self._build_pods(namespace, value)
         app_id = value
-        if app_id not in self.crashing:
+        if app_id in self.crashing:
+            waiting = {"reason": "CrashLoopBackOff", "message": "exit 1"}
+        elif app_id in self.pull_failing:
+            waiting = {"reason": "ImagePullBackOff", "message": "manifest unknown"}
+        else:
             return []
         pod = {
             "metadata": {"name": f"app-{app_id}-pod", "labels": {APP_ID_LABEL: app_id}},
             "status": {"containerStatuses": [{
                 "name": "app", "ready": False, "restartCount": 3, "image": "img", "imageID": "",
-                "state": {"waiting": {"reason": "CrashLoopBackOff", "message": "exit 1"}},
+                "state": {"waiting": waiting},
             }]},
         }  # fmt: skip
         return [self._model("pod", pod)]
@@ -217,7 +223,7 @@ class FakeCluster:
     def _finish_rollouts(self) -> None:
         for (kind, _, _), obj in self.objects.items():
             app_id = obj["metadata"].get("labels", {}).get(APP_ID_LABEL)
-            if kind == "deployment" and app_id not in self.crashing:
+            if kind == "deployment" and app_id not in self.crashing | self.pull_failing:
                 ready = 1 if obj["spec"].get("replicas", 1) >= 1 else 0
                 obj["status"] = {"readyReplicas": ready, "updatedReplicas": ready}
 

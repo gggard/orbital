@@ -14,6 +14,9 @@ e2e/README.md.
     ORBITAL_E2E_STREAMLIT_REPO / _BRANCH / _MAIN_FILE
     ORBITAL_E2E_STATIC_REPO / _BRANCH / _OUTPUT_DIR / _MARKER (text the page must contain)
     ORBITAL_E2E_SCANS=1   also run a vulnerability scan (needs trivy in-cluster)
+
+The rollback test needs Orbital's own repository as the static site: it
+deploys a known old commit of it.
 """
 
 from __future__ import annotations
@@ -45,6 +48,10 @@ STATIC_REPO = os.environ.get("ORBITAL_E2E_STATIC_REPO", "https://github.com/ggga
 STATIC_BRANCH = os.environ.get("ORBITAL_E2E_STATIC_BRANCH", "main")
 STATIC_OUTPUT_DIR = os.environ.get("ORBITAL_E2E_STATIC_OUTPUT_DIR", "e2e/fixtures/static-site")
 STATIC_MARKER = os.environ.get("ORBITAL_E2E_STATIC_MARKER", "orbital-e2e-static-ok")
+# A commit of Orbital's own repo more than 50 commits behind main (#294, which
+# added e2e/fixtures/static-site): a build's shallow clone of the branch
+# doesn't have it, so a deploy of it fetches it by id (scripts.FETCH_SH)
+OLD_COMMIT = "3b1787756c03e8c5f011360f7cff35138ed084db"
 
 
 @pytest.fixture
@@ -258,6 +265,56 @@ def test_static_site_ignores_the_repos_dockerignore(orbital, slug):
     assert "does not apply to static builds" in created.stderr  # streamed build log
     page = eventually(lambda: (r := fetch(created.json["url"])).status_code == 200 and r)
     assert "<html" in page.text.lower()
+
+
+def test_rollback_serves_the_earlier_build_and_pins_the_app(orbital, slug):
+    """Issue #355, on a real cluster: a release that serves something else,
+    a rollback that serves the first build's image again without
+    rebuilding, a push that doesn't undo it, then a deploy of an old commit
+    (fetched by id) and a plain deploy that unpins."""
+    if STATIC_REPO != "https://github.com/gggard/orbital":
+        pytest.skip("needs Orbital's own repo (a known old commit)")
+    created = orbital("apps", "create", slug, "--type", "static", "--repo", STATIC_REPO,
+                      "--branch", STATIC_BRANCH, "--output-dir", STATIC_OUTPUT_DIR,
+                      "--wait", "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert created.code == 0, created.stderr[-4000:]
+    url, first = created.json["url"], created.json["current_build_id"]
+    eventually(lambda: STATIC_MARKER in fetch(url).text)
+
+    # the next release serves docs/ instead: a new build, a new image
+    changed = orbital("apps", "update", slug, "--output-dir", "docs",
+                      "--wait", "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert changed.code == 0, changed.stderr[-4000:]
+    assert changed.json["current_build_id"] != first
+    eventually(lambda: (r := fetch(url)).status_code == 200 and STATIC_MARKER not in r.text)
+
+    # roll back: the previous build's image is served again, nothing rebuilt
+    back = orbital("rollback", slug, "--wait", "--timeout", "10m")
+    assert back.code == 0, back.stderr[-4000:]
+    builds = orbital("builds", "list", slug).json  # newest first
+    assert len(builds) == 2, builds
+    assert back.json["current_build_id"] == first == builds[-1]["id"]
+    assert back.json["pinned_commit"] == builds[-1]["commit_sha"]
+    eventually(lambda: STATIC_MARKER in fetch(url).text)
+
+    # pinned: a push is acknowledged and changes nothing
+    hook = httpx.post(f"{URL}{back.json['webhook_path']}", timeout=15)
+    assert hook.status_code == 202 and "pinned" in hook.json()["status"], hook.text
+    assert orbital("status", slug).json["pending_action"] == "none"
+
+    # a deploy of a commit the shallow clone doesn't have: fetched by id
+    old = orbital("deploy", slug, "--commit", OLD_COMMIT, "--wait", "--follow",
+                  "--timeout", DEPLOY_TIMEOUT)  # fmt: skip
+    assert old.code == 0, old.stderr[-4000:]
+    assert "fetching it" in old.stderr and f"[fetch] at commit {OLD_COMMIT}" in old.stderr
+    assert orbital("builds", "list", slug).json[0]["commit_sha"] == OLD_COMMIT
+    assert old.json["pinned_commit"] == OLD_COMMIT
+
+    # a plain deploy unpins and builds the branch head again
+    head = orbital("deploy", slug, "--wait", "--timeout", DEPLOY_TIMEOUT)
+    assert head.code == 0, head.stderr[-4000:]
+    assert head.json["pinned_commit"] is None
+    assert orbital("builds", "list", slug).json[0]["commit_sha"] == builds[-1]["commit_sha"]
 
 
 def test_broken_build_fails_with_exit_8(orbital, slug):

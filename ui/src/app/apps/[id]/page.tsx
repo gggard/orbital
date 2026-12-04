@@ -4,6 +4,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import BoltIcon from "@mui/icons-material/Bolt";
 import LaunchIcon from "@mui/icons-material/Launch";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import SecurityIcon from "@mui/icons-material/Security";
@@ -34,6 +35,7 @@ import SecurityTab from "@/components/detail/SecurityTab";
 import SettingsTab from "@/components/detail/SettingsTab";
 import SharingTab from "@/components/detail/SharingTab";
 import { deployApp, rebootApp, requestScan, useApp, useMe, wakeApp } from "@/lib/api";
+import { mono } from "@/theme";
 
 const ALL_TABS = [
   "Overview",
@@ -128,13 +130,22 @@ export default function AppDetail() {
                 Wake now
               </Button>
             )}
-            <Button
-              size="small"
-              startIcon={<ReplayIcon />}
-              onClick={() => act(() => deployApp(app.id), "redeploy scheduled")}
+            <Tooltip
+              describeChild
+              title={
+                app.pinned_commit
+                  ? `Build the head of ${app.branch} and unpin the app`
+                  : `Build the head of ${app.branch}`
+              }
             >
-              Redeploy
-            </Button>
+              <Button
+                size="small"
+                startIcon={<ReplayIcon />}
+                onClick={() => act(() => deployApp(app.id), "redeploy scheduled")}
+              >
+                Redeploy
+              </Button>
+            </Tooltip>
             <Button
               size="small"
               startIcon={<RestartAltIcon />}
@@ -172,6 +183,16 @@ export default function AppDetail() {
         </Alert>
       )}
 
+      {app.pinned_commit && (
+        <Alert severity="info" icon={<PushPinOutlinedIcon />} sx={{ mb: 2 }}>
+          Pinned to commit{" "}
+          <Box component="span" sx={{ fontFamily: mono }}>{app.pinned_commit.slice(0, 10)}</Box>
+          {app.current_build_id && <> (build {app.current_build_id})</>}: pushes and the git
+          poll don&apos;t redeploy this app. Redeploy it to unpin it and build the head
+          of {app.branch}.
+        </Alert>
+      )}
+
       <Tabs
         value={Math.min(tab, visibleTabs.length - 1)}
         onChange={(_, v) => setTab(v)}
@@ -188,7 +209,9 @@ export default function AppDetail() {
       {visibleTabs[tab] === "Metrics" && <MetricsTab appId={app.id} />}
       {visibleTabs[tab] === "Analytics" && <AnalyticsTab appId={app.id} />}
       {visibleTabs[tab] === "Logs" && <LogsTab appId={app.id} />}
-      {visibleTabs[tab] === "Builds" && <BuildsTab appId={app.id} />}
+      {visibleTabs[tab] === "Builds" && (
+        <BuildsTab app={app} readOnly={readOnly} onRolledBack={(m) => { setSnack(m); mutate(); }} />
+      )}
       {visibleTabs[tab] === "Security" && <SecurityTab appId={app.id} />}
       {visibleTabs[tab] === "Secrets" && (
         <SecretsTab appId={app.id} appType={app.app_type} onSaved={() => setSnack("secrets saved — app restarting")} />

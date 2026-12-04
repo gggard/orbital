@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hibernationLabel, visibilityLabel } from "./OverviewTab";
+import { hibernationLabel, newerBuild, visibilityLabel } from "./OverviewTab";
+import { makeBuild } from "@/test-utils/fixtures";
 import type { AppOut } from "@/lib/types";
 
 function app(overrides: Partial<AppOut>): AppOut {
@@ -24,6 +25,7 @@ function app(overrides: Partial<AppOut>): AppOut {
     restart_pending: false,
     error: null,
     current_build_id: null,
+    pinned_commit: null,
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/1",
@@ -79,5 +81,22 @@ describe("hibernationLabel", () => {
   it("falls back to a generic message when no default is known yet", () => {
     const a = app({ hibernate_enabled: true, hibernate_after_seconds: null });
     expect(hibernationLabel(a, null)).toBe("sleeps after the platform default idle");
+  });
+});
+
+describe("newerBuild", () => {
+  const builds = [makeBuild({ id: "b1" }), makeBuild({ id: "b2" }), makeBuild({ id: "b3", phase: "failed" })];
+
+  it("is the latest build when the app runs an older one", () => {
+    expect(newerBuild(builds, "b1")?.id).toBe("b3");
+    expect(newerBuild(builds, "b2")?.id).toBe("b3");
+  });
+
+  it("is null when the app runs the latest build, or nothing known", () => {
+    expect(newerBuild(builds, "b3")).toBeNull();
+    expect(newerBuild(builds, null)).toBeNull();
+    expect(newerBuild(undefined, "b1")).toBeNull();
+    expect(newerBuild([], "b1")).toBeNull();
+    expect(newerBuild(builds, "gone")).toBeNull();
   });
 });

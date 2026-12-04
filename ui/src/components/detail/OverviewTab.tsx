@@ -10,7 +10,7 @@ import Link from "next/link";
 import CopyField from "@/components/CopyField";
 import StateChip from "@/components/StateChip";
 import { useBuilds, useMe } from "@/lib/api";
-import type { AppOut } from "@/lib/types";
+import type { AppOut, BuildOut } from "@/lib/types";
 import { mono } from "@/theme";
 
 function Row({ label, children }: Readonly<{ label: string; children: React.ReactNode }>) {
@@ -79,10 +79,19 @@ function DefinitionFields({ app }: Readonly<{ app: AppOut }>) {
   );
 }
 
+/** The app's newest build, when the app runs an older one (a rollback,
+ * or a newer build that failed), else null. */
+export function newerBuild(builds: BuildOut[] | undefined, currentId: string | null): BuildOut | null {
+  const latest = builds?.at(-1);
+  if (!builds || !latest || !currentId) return null;
+  return latest.id !== currentId && builds.some((b) => b.id === currentId) ? latest : null;
+}
+
 export default function OverviewTab({ app }: Readonly<{ app: AppOut }>) {
   const { data: builds } = useBuilds(app.id);
   const { data: me } = useMe();
   const current = builds?.find((b) => b.id === app.current_build_id);
+  const newer = newerBuild(builds, app.current_build_id);
   const hibernateHours = app.hibernate_after_seconds
     ? app.hibernate_after_seconds / 3600
     : me
@@ -155,6 +164,19 @@ export default function OverviewTab({ app }: Readonly<{ app: AppOut }>) {
               <Row label="Finished">
                 {current.finished_at ? new Date(current.finished_at).toLocaleString() : "—"}
               </Row>
+              {app.pinned_commit && (
+                <Row label="Pinned">
+                  <span style={{ fontFamily: mono, fontSize: "0.8rem" }}>
+                    {app.pinned_commit.slice(0, 10)}
+                  </span>{" "}
+                  — pushes don&apos;t redeploy it
+                </Row>
+              )}
+              {newer && (
+                <Typography variant="body2" color="warning.main" data-testid="older-build">
+                  An older build than the latest ({newer.id}, {newer.phase}).
+                </Typography>
+              )}
             </Stack>
           ) : (
             <Typography variant="body2" color="text.secondary">

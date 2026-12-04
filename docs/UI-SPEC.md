@@ -122,9 +122,14 @@ Below: MUI `Tabs`.
 - **Logs**: monospace scrollable pane (`tail=500`), auto-refresh 3 s toggle
   ("Follow"), manual refresh, download button. Auto-scroll to bottom when
   following.
-- **Builds**: table (id, commit, phase chip, started, duration); row click
-  opens build logs in a collapsible panel below. `GET .../builds`,
-  `GET .../builds/<bid>/logs`.
+- **Builds**: table (id, with a "current" chip on the app's current build,
+  commit, phase chip, started, duration); row click opens build logs in a
+  collapsible panel below. `GET .../builds`, `GET .../builds/<bid>/logs`.
+  Builds with `redeployable` (but the current one) have *Redeploy this
+  build* (not for viewers; disabled while building or deleting): a
+  confirmation, then `POST .../rollback`. A pinned app (`pinned_commit`)
+  shows an info alert under the header, and the overview's *Current build*
+  card says when the app runs an older build than the latest.
 - **Secrets**: monospace `TextField multiline` with the current TOML
   (`GET .../secrets`), Save → `PUT .../secrets` (202 → snackbar "saved —
   app restarting"), client-side hint that saving restarts the app.

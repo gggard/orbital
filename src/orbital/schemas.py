@@ -329,6 +329,10 @@ class AppUpdate(_AppFieldChecks):
 
 
 class BuildOut(BaseModel):
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_serialization_defaults_required=True
+    )
+
     id: str
     app_id: str
     commit_sha: str | None
@@ -337,8 +341,33 @@ class BuildOut(BaseModel):
     error: str | None
     created_at: datetime
     finished_at: datetime | None
+    # one of the app's latest succeeded builds (Settings.rollback_builds):
+    # POST /apps/{id}/rollback can redeploy it (issue #355)
+    redeployable: bool = False
 
-    model_config = {"from_attributes": True}
+
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{40}")
+
+
+class DeployIn(BaseModel):
+    # a full commit id to build instead of the branch head (issue #355); the
+    # app is then pinned to it. Without one, the branch head, and unpinned.
+    commit: str | None = Field(default=None, max_length=40)
+
+    @field_validator("commit")
+    @classmethod
+    def full_sha(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = v.strip().lower()
+        if not COMMIT_SHA_RE.fullmatch(v):
+            raise ValueError("commit must be a full 40-character commit id")
+        return v
+
+
+class RollbackIn(BaseModel):
+    # one of the app's builds with `redeployable` set
+    build_id: str = Field(max_length=12)
 
 
 class VulnerabilityOut(BaseModel):
@@ -404,6 +433,10 @@ class AppOut(BaseModel):
     restart_pending: bool = False
     error: str | None
     current_build_id: str | None
+    # the commit the app is pinned to (a rollback, or a deploy of a given
+    # commit): pushes and the git poll don't redeploy it; a deploy without
+    # a commit unpins it (issue #355)
+    pinned_commit: str | None
     latest_scan: ScanOut | None
     url: str
     webhook_path: str

@@ -445,6 +445,7 @@
           "apps"
         ],
         "summary": "Deploy App",
+        "description": "Build and deploy the head of the app's branch, or with `commit`, that\ncommit: the app is then pinned to it (issue #355). Either way, a pinned\napp is pinned to what this deploy builds.",
         "operationId": "deploy_app_api_v1_apps__app_id__deploy_post",
         "parameters": [
           {
@@ -457,6 +458,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeployIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": "Successful Response",
@@ -465,6 +483,63 @@
                 "schema": {}
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/apps/{app_id}/rollback": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Rollback App",
+        "description": "Redeploy one of the app's earlier builds, without rebuilding (issue\n#355): its image, by digest. The app is pinned to the build's commit, so\nthat pushes and the git poll don't redeploy the branch head over it; the\nnext deploy unpins it.",
+        "operationId": "rollback_app_api_v1_apps__app_id__rollback_post",
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "unknown app, or the build isn't one of the app's"
+          },
+          "409": {
+            "description": "a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds"
           },
           "422": {
             "description": "Validation Error",
@@ -1907,6 +1982,17 @@
             ],
             "title": "Current Build Id"
           },
+          "pinned_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Commit"
+          },
           "latest_scan": {
             "anyOf": [
               {
@@ -2091,6 +2177,7 @@
           "restart_pending",
           "error",
           "current_build_id",
+          "pinned_commit",
           "latest_scan",
           "url",
           "webhook_path",
@@ -2717,6 +2804,17 @@
             ],
             "title": "Current Build Id"
           },
+          "pinned_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Commit"
+          },
           "latest_scan": {
             "anyOf": [
               {
@@ -2852,6 +2950,7 @@
           "restart_pending",
           "error",
           "current_build_id",
+          "pinned_commit",
           "latest_scan",
           "url",
           "webhook_path",
@@ -3163,6 +3262,11 @@
               }
             ],
             "title": "Finished At"
+          },
+          "redeployable": {
+            "type": "boolean",
+            "title": "Redeployable",
+            "default": false
           }
         },
         "type": "object",
@@ -3174,7 +3278,8 @@
           "phase",
           "error",
           "created_at",
-          "finished_at"
+          "finished_at",
+          "redeployable"
         ],
         "title": "BuildOut"
       },
@@ -3187,6 +3292,24 @@
           "failed"
         ],
         "title": "BuildPhase"
+      },
+      "DeployIn": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          }
+        },
+        "type": "object",
+        "title": "DeployIn"
       },
       "EventOut": {
         "properties": {
@@ -3715,6 +3838,7 @@
           "none",
           "deploy",
           "reboot",
+          "rollback",
           "delete"
         ],
         "title": "PendingAction"
@@ -3756,6 +3880,20 @@
           "last_at"
         ],
         "title": "RestartInfo"
+      },
+      "RollbackIn": {
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "maxLength": 12,
+            "title": "Build Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "build_id"
+        ],
+        "title": "RollbackIn"
       },
       "ScanOut": {
         "properties": {

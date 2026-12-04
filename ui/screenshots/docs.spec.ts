@@ -226,5 +226,31 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await newCredential.getByLabel("Token").blur();
   await shot(newCredential, "user-new-git-credential");
   await page.keyboard.press("Escape");
+
+  // -- USER.md §2: rolling back (issue #355) ------------------------------------------
+  // a second release of sales-dashboard (the demo's branches move: a new commit)
+  const redeployed = await request.post(`/api/v1/apps/${sales.id}/deploy`);
+  expect(redeployed.status(), await redeployed.text()).toBe(202);
+  await expect
+    .poll(async () => {
+      const builds: { phase: string }[] = await (
+        await request.get(`/api/v1/apps/${sales.id}/builds`)
+      ).json();
+      return builds.filter((b) => b.phase === "succeeded").length;
+    })
+    .toBe(2);
+  await allRunning(request);
+  await openApp(page, sales.id, "Builds");
+  const previous = page.getByRole("row").filter({ hasText: "succeeded" }).last();
+  await previous.getByRole("button", { name: "Redeploy this build" }).click();
+  await expect(page.getByRole("dialog")).toContainText("pinned to that commit");
+  await shot(page, "user-app-rollback");
+  await page.getByRole("dialog").getByRole("button", { name: "Redeploy" }).click();
+  await expect(previous).toContainText("current");
+  await allRunning(request);
+  await openApp(page, sales.id);
+  await expect(page.getByTestId("older-build")).toBeVisible();
+  await page.mouse.move(0, 0); // no tooltip in the picture
+  await shot(page, "user-app-pinned");
   await request.dispose();
 });

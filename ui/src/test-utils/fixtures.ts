@@ -30,6 +30,7 @@ export function makeApp(overrides: Partial<AppOut> = {}): AppOut {
     restart_pending: false,
     error: null,
     current_build_id: null,
+    pinned_commit: null,
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/a1/token",
@@ -79,6 +80,7 @@ export function makeBuild(overrides: Partial<BuildOut> = {}): BuildOut {
     error: null,
     created_at: "2026-11-01T10:00:00Z",
     finished_at: "2026-11-01T10:05:00Z",
+    redeployable: false,
     ...overrides,
   };
 }

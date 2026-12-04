@@ -42,6 +42,7 @@ function app(overrides: Partial<AdminAppOut>): AdminAppOut {
     restart_pending: false,
     error: null,
     current_build_id: null,
+    pinned_commit: null,
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/1",

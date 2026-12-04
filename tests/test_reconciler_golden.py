@@ -129,6 +129,7 @@ def _record(db, cluster: FakeCluster, names: _Names) -> dict:
                     "error": a.error, "current_image": a.current_image,
                     "current_build": a.current_build_id, "secrets_dirty": a.secrets_dirty,
                     "wake_requested": a.wake_requested_at is not None,
+                    "pinned_commit": a.pinned_commit,
                     "last_scan": a.last_scan_id, "storage_size": a.storage_size,
                 }
                 for a in apps
@@ -278,6 +279,33 @@ def test_the_reconciler_lifecycle_matches_the_record(world):
     life.finish_jobs(ok=False)
     life.tick()
     life.checkpoint("build failed")
+
+    # what POST /apps/{id}/rollback does (api/apps.py, issue #355): back to
+    # the build that worked, no rebuild, pinned to its commit
+    from orbital.models import Build
+
+    with db.session_scope() as s:
+        first = s.scalars(
+            select(Build).where(Build.app_id == life.app_id("handbook")).order_by(Build.created_at)
+        ).first()
+        assert first is not None and first.image
+        first_id, first_image, first_sha = first.id, first.image, first.commit_sha
+    life.change("handbook", current_build_id=first_id, current_image=first_image,
+                pinned_commit=first_sha, pending_action=PendingAction.rollback)  # fmt: skip
+    life.tick()
+    life.checkpoint("rolled back: deploying the earlier build")
+    cluster.finish_rollouts()
+    life.tick()
+    life.checkpoint("rolled back: running, pinned")
+
+    # a rebuild of a pinned app (a settings change) builds its commit
+    life.change("handbook", pending_action=PendingAction.deploy)
+    life.tick()
+    life.checkpoint("pinned: rebuilding its commit")
+    life.finish_jobs()
+    life.tick()
+    cluster.finish_rollouts()
+    life.tick()
 
     cluster.crashing.add(life.app_id("sales"))
     life.change("sales", pending_action=PendingAction.reboot)

@@ -11,7 +11,11 @@ vi.mock("@/components/detail/OverviewTab", () => ({ default: () => <div>overview
 vi.mock("@/components/detail/MetricsTab", () => ({ default: () => <div>metrics-tab</div> }));
 vi.mock("@/components/detail/AnalyticsTab", () => ({ default: () => <div>analytics-tab</div> }));
 vi.mock("@/components/detail/LogsTab", () => ({ default: () => <div>logs-tab</div> }));
-vi.mock("@/components/detail/BuildsTab", () => ({ default: () => <div>builds-tab</div> }));
+vi.mock("@/components/detail/BuildsTab", () => ({
+  default: ({ onRolledBack }: { onRolledBack: (m: string) => void }) => (
+    <button onClick={() => onRolledBack("rolling back to build b1")}>builds-tab</button>
+  ),
+}));
 vi.mock("@/components/detail/SecurityTab", () => ({ default: () => <div>security-tab</div> }));
 vi.mock("@/components/detail/SecretsTab", () => ({
   default: ({ onSaved }: { onSaved: () => void }) => <button onClick={onSaved}>secrets-tab</button>,
@@ -71,6 +75,32 @@ describe("AppDetail states", () => {
     expect(screen.getByRole("link", { name: "https://my-app.example.com" })).toBeInTheDocument();
     expect(screen.getByText("build failed: oops")).toBeInTheDocument();
     expect(screen.getByText("overview-tab")).toBeInTheDocument();
+  });
+
+  it("says when the app is pinned, and what a redeploy does then", () => {
+    appState = {
+      isLoading: false,
+      data: makeApp({ pinned_commit: "c0ffee".repeat(6) + "c0fe", current_build_id: "b1" }),
+    };
+    render(<AppDetail />);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Pinned to commit c0ffeec0ff (build b1)");
+    expect(alert).toHaveTextContent("Redeploy it to unpin it and build the head of main");
+    expect(button(/redeploy/i)).toHaveAccessibleDescription("Build the head of main and unpin the app");
+  });
+
+  it("shows no pinned notice for an app that follows its branch", () => {
+    render(<AppDetail />);
+    expect(screen.queryByText(/pinned to commit/i)).not.toBeInTheDocument();
+    expect(button(/redeploy/i)).toHaveAccessibleDescription("Build the head of main");
+  });
+
+  it("reports a rollback from the Builds tab and refreshes", async () => {
+    render(<AppDetail />);
+    fireEvent.click(screen.getByRole("tab", { name: "Builds" }));
+    fireEvent.click(screen.getByRole("button", { name: "builds-tab" }));
+    expect(await screen.findByText("rolling back to build b1")).toBeInTheDocument();
+    expect(mutate).toHaveBeenCalled();
   });
 
   it("labels private apps without groups and hides the chip for public ones", () => {

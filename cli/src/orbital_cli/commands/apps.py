@@ -1,5 +1,5 @@
-"""`orbital apps ...` and the top-level lifecycle verbs (deploy, reboot,
-wake, wait, status)."""
+"""`orbital apps ...` and the top-level lifecycle verbs (deploy, rollback,
+reboot, wake, wait, status)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 import typer
 
 from .. import wait as waiting
-from ..errors import usage
+from ..errors import CliError, ExitCode, usage
 from ..output import Column, ago, col, emit, info
 from ..resolve import resolve_app, resolve_credential
 from ..state import get_state
@@ -65,6 +65,7 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("owner groups", "owner_groups"),
     ("tags", "tags"),
     ("current build", "current_build_id"),
+    ("pinned to", "pinned_commit"),
     (
         "hibernate",
         lambda a: (
@@ -418,21 +419,80 @@ def open_app(app: str = APP_ARG) -> None:
 
 def deploy(
     app: str = APP_ARG,
+    commit: str | None = typer.Option(
+        None,
+        "--commit",
+        metavar="SHA",
+        help="Build this commit (its full 40-character id) instead of the branch head, "
+        "and pin the app to it",
+    ),
     wait: bool = wait_option("the build and rollout"),
     follow: bool = typer.Option(
         False, "--follow", help="Stream build logs to stderr while waiting (implies --wait)"
     ),
     timeout: float = timeout_option(),
 ) -> None:
-    """Rebuild from the head of the tracked branch and redeploy."""
+    """Rebuild from the head of the tracked branch and redeploy.
+
+    With --commit, build that commit instead: the app is then pinned to it,
+    so pushes and the git poll no longer redeploy it. A deploy without
+    --commit unpins the app."""
     s = get_state()
     before = resolve_app(s.client, app)
-    result = s.client.post(f"/apps/{before['id']}/deploy")
+    body = {"commit": commit} if commit is not None else None
+    result = s.client.post(f"/apps/{before['id']}/deploy", json=body)
     _report(f"{before['slug']}: {result.get('status', 'deploy scheduled')}")
     if wait or follow:
         show_app(
             waiting.wait_for_rollout(
                 s.client, before, timeout=timeout, follow=follow, progress=not s.quiet
+            )
+        )
+    elif s.fmt == "json":
+        emit(result, "json")
+
+
+def previous_build(builds: list[dict], current: str | None) -> dict:
+    """The succeeded build before the current one, the one `orbital
+    rollback` redeploys by default (`builds` in creation order)."""
+    ids = [b["id"] for b in builds]
+    earlier = builds[: ids.index(current)] if current in ids else builds
+    for build in reversed(earlier):
+        if build.get("phase") == "succeeded" and build.get("redeployable", True):
+            return build
+    raise CliError(
+        "no earlier build to roll back to (see `orbital builds list`)", ExitCode.NOT_FOUND
+    )
+
+
+def rollback(
+    app: str = APP_ARG,
+    build: str | None = typer.Argument(
+        None,
+        metavar="[BUILD]",
+        help="The build to redeploy (`orbital builds list`); "
+        "default: the succeeded build before the current one",
+        show_default=False,
+    ),
+    wait: bool = wait_option("the build's image is running; it"),
+    timeout: float = timeout_option("5m"),
+) -> None:
+    """Redeploy an earlier build, without rebuilding, and pin the app to it.
+
+    The app's latest succeeded builds can be redeployed (5 unless the
+    platform says otherwise). While pinned, pushes and the git poll don't
+    redeploy the app; `orbital deploy` unpins it."""
+    s = get_state()
+    before = resolve_app(s.client, app)
+    if build is None:
+        builds = s.client.get(f"/apps/{before['id']}/builds")
+        build = previous_build(builds, before.get("current_build_id"))["id"]
+    result = s.client.post(f"/apps/{before['id']}/rollback", json={"build_id": build})
+    _report(f"{before['slug']}: {result.get('status', 'rollback scheduled')}")
+    if wait:
+        show_app(
+            waiting.wait_for_rollback(
+                s.client, before, build, timeout=timeout, progress=not s.quiet
             )
         )
     elif s.fmt == "json":
@@ -498,6 +558,7 @@ def status(app: str = APP_ARG) -> None:
 def register(app: typer.Typer) -> None:
     app.add_typer(apps_app, name="apps")
     app.command("deploy")(deploy)
+    app.command("rollback")(rollback)
     app.command("reboot")(reboot)
     app.command("wake")(wake)
     app.command("wait")(wait_cmd)

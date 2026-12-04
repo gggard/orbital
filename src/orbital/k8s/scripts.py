@@ -1,6 +1,7 @@
 """Shell scripts run inside build Jobs (mounted via ConfigMap).
 
-fetch.sh  - clones the repo at the requested branch/commit (init container
+fetch.sh  - clones the repo at the requested branch/commit, fetching a
+            pinned commit by id if needed (init container
             "fetch", alpine/git), with the app's git credential if it has one
 detect.sh - branches on APP_TYPE: for streamlit and python apps, detects
             the Python dependency file and checks packages.txt against the
@@ -53,6 +54,17 @@ cd "$SRC_DIR"
 if [ -n "${COMMIT_SHA:-}" ]; then
   if git -c advice.detachedHead=false checkout -q "$COMMIT_SHA" 2>/dev/null; then
     echo "[fetch] checked out $COMMIT_SHA"
+  elif [ -n "${COMMIT_PINNED:-}" ]; then
+    # a given commit (a deploy of a commit, a pinned app): by id, wherever
+    # it is in the repository. COMMIT_SHA is 40 hex digits (schemas.DeployIn)
+    echo "[fetch] $COMMIT_SHA is not among the branch's last 50 commits; fetching it"
+    if git fetch -q --depth 1 origin "$COMMIT_SHA" \
+      && git -c advice.detachedHead=false checkout -q FETCH_HEAD; then
+      echo "[fetch] checked out $COMMIT_SHA"
+    else
+      echo "[fetch] ERROR: commit $COMMIT_SHA not found in the repository"
+      exit 1
+    fi
   else
     echo "[fetch] WARNING: commit $COMMIT_SHA not in shallow clone; using branch head"
   fi

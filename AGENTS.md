@@ -85,6 +85,11 @@ And by habit:
   `session_scope(write=True)` for a transaction that writes: on SQLite it
   takes the write lock up front. Reads stay deferred so they never wait
   behind a reconciler step (docs/DEVELOPMENT.md, "Concurrency tests").
+- **Pinned apps** (`App.pinned_commit`, set by a rollback or a deploy of a
+  given commit): every path that would redeploy on its own (webhooks, the
+  git poll, `orbital apply`) must leave a pinned app alone, and every build
+  of it builds the pinned commit. Only a deploy without a commit, or a
+  branch change, unpins it.
 - **Deleting rows:** SQLite doesn't enforce foreign keys, but PostgreSQL
   does. Test delete paths on PostgreSQL too.
 - **Git credentials never reach a URL, a command line or a log**

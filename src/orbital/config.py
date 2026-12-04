@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import ValidationInfo, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     git_image: str = "alpine/git:latest"
     build_ttl_seconds: int = 3600
     build_timeout_seconds: int = 900
+    # Rollback (issue #355, SPEC FR-1.5): how many of an app's latest
+    # succeeded builds can be redeployed. Their images must still be in the
+    # registry: keep at least this many per app when you prune it.
+    rollback_builds: int = Field(default=5, ge=1)
     # System packages (issue #362): the Debian packages a Streamlit app may
     # install with a packages.txt, from the base image's Debian release.
     # Empty (the default): packages.txt is ignored with a warning, as before.
