@@ -132,6 +132,7 @@ And by habit:
 Follow docs/DEVELOPMENT.md, "Releasing". In short: one release PR with
 every version string bumped, its `docs/CHANGELOG.md` entry (with an
 **Upgrading** section when an upgrade needs more than `helm upgrade`) and
-that release's upgrade fixtures on both databases, merged with the `e2e` label green. Then run the Release workflow
-with the version (`0.5.0`, no `v`: the workflow adds it), verify, and open a follow-up PR that sets `UPGRADE_FROM`
-in `.github/workflows/e2e.yml` to the new release.
+that release's upgrade fixtures on both databases, merged with the `e2e`
+label green. Then run the Release workflow with the version (e.g. `0.5.0`,
+no `v`: the workflow adds it), verify, and open a follow-up PR that sets
+`UPGRADE_FROM` in `.github/workflows/e2e.yml` to the new release.
