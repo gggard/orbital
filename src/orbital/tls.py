@@ -15,7 +15,6 @@ With no extra CA configured every function here leaves things as they were:
 httpx_verify() is True (httpx's default, certifi), bundle() is "".
 """
 
-import hashlib
 import os
 import ssl
 import tempfile
@@ -86,14 +85,11 @@ def httpx_verify(extra_pem: str) -> ssl.SSLContext | bool:
 
 @lru_cache(maxsize=4)
 def _bundle_file(extra_pem: str) -> str:
-    content = bundle(extra_pem)
-    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
-    path = os.path.join(tempfile.gettempdir(), f"orbital-ca-bundle-{digest}.crt")
-    fd, tmp = tempfile.mkstemp(dir=tempfile.gettempdir(), prefix="orbital-ca-")
+    # one file per bundle (cached), private to this process's user (0600,
+    # an unpredictable name): git, run by the same user, reads it
+    fd, path = tempfile.mkstemp(prefix="orbital-ca-bundle-", suffix=".crt")
     with os.fdopen(fd, "w", encoding="ascii") as f:
-        f.write(content)
-    os.chmod(tmp, 0o444)
-    os.replace(tmp, path)
+        f.write(bundle(extra_pem))
     return path
 
 

@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 
 from cryptography.fernet import Fernet
-from pydantic import Field, PrivateAttr, ValidationInfo, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # pods too when trusted_ca_apps is set. Empty: public roots only.
     trusted_ca_file: str = ""
     trusted_ca_apps: bool = False
-    _trusted_ca_pem: str = PrivateAttr(default="")
+    _trusted_ca_pem: str = ""  # private (leading underscore): loaded from the file
     # Scoped registry credentials (issue #334, orbital.registry_auth): the
     # key that signs them, shared with the chart's registry gateway. Set,
     # builds push and pull only their own app's repository, and nodes and
