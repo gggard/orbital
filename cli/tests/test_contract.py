@@ -135,6 +135,24 @@ def test_rollback_and_deploy_a_commit(cli, server):
     assert cli("rollback", "demo", "nope").exit_code == 4
 
 
+def test_clone_and_change_the_type(cli, server):
+    """The clone body the server takes (issue #385); its rules are
+    tests/test_clone.py."""
+    cli("apps", "create", "demo", "--repo", REPO, "--tag", "ml")
+    assert cli("secrets", "set", "demo", "-f", "-", input='KEY = "v"\n').exit_code == 0
+    r = cli("apps", "clone", "demo", "site", "--type", "static")
+    assert r.exit_code == 6 and "secrets" in r.stderr, r.output  # 422: drop them first
+    r = cli("apps", "clone", "demo", "site", "--type", "static", "--no-secrets",
+            "--output-dir", "public")  # fmt: skip
+    assert r.exit_code == 0, r.output
+    site = json.loads(r.stdout)
+    assert (site["app_type"], site["output_dir"], site["tags"]) == ("static", "public", ["ml"])
+    r = cli("apps", "clone", "demo", "copy", "--branch", "dev")
+    assert r.exit_code == 0, r.output
+    assert cli("secrets", "get", "copy").stdout == 'KEY = "v"\n'
+    assert cli("apps", "clone", "demo", "copy").exit_code == 5  # slug taken
+
+
 def test_secrets_round_trip(cli, server):
     cli("apps", "create", "demo", "--repo", "https://github.com/x/y")
     assert cli("secrets", "set", "demo", "-f", "-", input='KEY = "v"\n').exit_code == 0

@@ -9,6 +9,7 @@ const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const createApp = vi.fn();
+const cloneApp = vi.fn();
 const createGitCredential = vi.fn();
 const deleteGitCredential = vi.fn();
 let me: Me | undefined;
@@ -19,6 +20,7 @@ vi.mock("@/lib/api", () => ({
   useGroups: () => ({ data: { groups: ["team"] } }),
   useGitCredentials: () => ({ data: credentials }),
   createApp: (...a: unknown[]) => createApp(...a),
+  cloneApp: (...a: unknown[]) => cloneApp(...a),
   createGitCredential: (...a: unknown[]) => createGitCredential(...a),
   deleteGitCredential: (...a: unknown[]) => deleteGitCredential(...a),
 }));
@@ -34,6 +36,7 @@ function fillRequired(slug = "new-app") {
 
 beforeEach(() => {
   createApp.mockReset().mockResolvedValue(makeApp({ id: "new-id" }));
+  cloneApp.mockReset().mockResolvedValue(makeApp({ id: "clone-id" }));
   createGitCredential.mockReset().mockResolvedValue(makeCredential({ id: "new-cred", scope: "app" }));
   deleteGitCredential.mockReset().mockResolvedValue({ status: "deleted" });
   push.mockReset();
@@ -323,5 +326,88 @@ describe("CreateAppDialog", () => {
       "aria-disabled",
       "true",
     );
+  });
+});
+
+describe("CreateAppDialog as a clone (issue #385)", () => {
+  const source = () =>
+    makeApp({
+      id: "src-id",
+      slug: "sales",
+      repo_url: "https://github.com/org/sales",
+      branch: "dev",
+      main_file: "app/main.py",
+      tags: ["ml"],
+      storage_size: "1Gi",
+      git_credential_id: "cred-1",
+      git_credential_name: "sales-gh",
+    });
+  const cloneButton = () => screen.getByRole("button", { name: /^clone$/i });
+
+  it("starts from the source's settings, with an empty slug", () => {
+    me = makeMe({ storage_enabled: true });
+    render(<CreateAppDialog open onClose={vi.fn()} source={source()} />);
+    expect(screen.getByText("Clone sales")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^slug/i)).toHaveValue("");
+    expect(screen.getByLabelText(/git repository url/i)).toHaveValue("https://github.com/org/sales");
+    expect(screen.getByLabelText("Branch")).toHaveValue("dev");
+    expect(screen.getByLabelText("Main file")).toHaveValue("app/main.py");
+    expect(screen.getByLabelText(/persistent storage/i)).toHaveValue("1Gi");
+    expect(access()).toHaveTextContent(/sales-gh — as sales/);
+    expect(screen.getByLabelText(/copy the secrets of sales/i)).toBeChecked();
+    expect(screen.queryByText("Secrets (optional)")).not.toBeInTheDocument();
+    expect(cloneButton()).toBeDisabled();
+  });
+
+  it("clones with the source's secrets and credential", async () => {
+    me = makeMe({ storage_enabled: true });
+    const onClose = vi.fn();
+    render(<CreateAppDialog open onClose={onClose} source={source()} />);
+    fireEvent.change(screen.getByLabelText(/^slug/i), { target: { value: "sales-staging" } });
+    fireEvent.click(cloneButton());
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/apps/clone-id"));
+    expect(onClose).toHaveBeenCalled();
+    expect(createApp).not.toHaveBeenCalled();
+    const [id, body] = cloneApp.mock.calls[0];
+    expect(id).toBe("src-id");
+    expect(body).toMatchObject({ slug: "sales-staging", branch: "dev", tags: ["ml"], storage_size: "1Gi" });
+    // left out (undefined, dropped from the JSON): the source's
+    expect(body.secrets_toml).toBeUndefined();
+    expect(body).not.toHaveProperty("git_credential_id");
+  });
+
+  it("opts out of the secrets, the volume and the credential with explicit nulls", async () => {
+    me = makeMe({ storage_enabled: true });
+    render(<CreateAppDialog open onClose={vi.fn()} source={source()} />);
+    fireEvent.change(screen.getByLabelText(/^slug/i), { target: { value: "copy" } });
+    fireEvent.click(screen.getByLabelText(/copy the secrets of sales/i));
+    fireEvent.change(screen.getByLabelText(/persistent storage/i), { target: { value: "" } });
+    pickAccess(/none — public repository/i);
+    fireEvent.click(cloneButton());
+    await vi.waitFor(() => expect(cloneApp).toHaveBeenCalled());
+    expect(cloneApp.mock.calls[0][1]).toMatchObject({
+      secrets_toml: null,
+      storage_size: null,
+      git_credential_id: null,
+    });
+  });
+
+  it("changes the type: a static clone leaves secrets and storage out", async () => {
+    me = makeMe({ storage_enabled: true });
+    render(<CreateAppDialog open onClose={vi.fn()} source={source()} />);
+    fireEvent.change(screen.getByLabelText(/^slug/i), { target: { value: "site" } });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /app type/i }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Static site"));
+    expect(screen.getByText(/a static site has no secrets/i)).toBeInTheDocument();
+    fireEvent.click(cloneButton());
+    await vi.waitFor(() => expect(cloneApp).toHaveBeenCalled());
+    const body = cloneApp.mock.calls[0][1];
+    expect(body).toMatchObject({
+      app_type: "static",
+      build_command: null,
+      secrets_toml: null,
+      storage_size: null,
+    });
+    expect(body).not.toHaveProperty("main_file");
   });
 });

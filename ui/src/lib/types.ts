@@ -23,6 +23,7 @@ export type AppOut = Schemas["AppOut"];
 export type BuildOut = Schemas["BuildOut"];
 export type AppCreate = Schemas["AppCreate"];
 export type AppUpdate = Schemas["AppUpdate"];
+export type AppClone = Schemas["AppClone"];
 export type Me = Schemas["MeOut"];
 export type GroupsOut = Schemas["GroupsOut"];
 export type TagsOut = Schemas["TagsOut"];

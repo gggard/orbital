@@ -196,6 +196,54 @@ def test_create_static_rejected_by_server(cli, api):
     assert result.exit_code == 6
 
 
+def test_clone(cli, one_app):
+    clone_path = f"{APP}/clone"
+    one_app.on("POST", clone_path, (201, make_app(id="cccccccccccc", slug="copy",
+                                                  app_type="static", state="created")))  # fmt: skip
+    result = cli("apps", "clone", "demo", "copy", "--type", "static", "--branch", "dev",
+                 "--no-secrets", "--no-storage", "--tag", "staging")  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert one_app.body("POST", clone_path) == {
+        "slug": "copy",
+        "app_type": "static",
+        "branch": "dev",
+        "tags": ["staging"],
+        "storage_size": None,
+        "secrets_toml": None,
+    }
+    assert "cloned demo to copy" in result.stderr
+    assert json.loads(result.stdout)["slug"] == "copy"
+
+
+def test_clone_sends_only_what_is_given(cli, one_app, tmp_path):
+    clone_path = f"{APP}/clone"
+    one_app.on("POST", clone_path, (201, make_app(slug="copy", state="created")))
+    assert cli("apps", "clone", "demo", "copy").exit_code == 0
+    assert one_app.body("POST", clone_path) == {"slug": "copy"}
+    secrets = tmp_path / "s.toml"
+    secrets.write_text('K = "v"\n')
+    args = ("--secrets-file", str(secrets), "--no-git-credential", "--repo", "https://h/x/y")
+    assert cli("apps", "clone", "demo", "copy", *args).exit_code == 0
+    assert one_app.body("POST", clone_path) == {
+        "slug": "copy",
+        "repo_url": "https://h/x/y",
+        "secrets_toml": 'K = "v"\n',
+        "git_credential_id": None,
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--no-secrets", "--secrets-file", "-"),
+        ("--no-storage", "--storage-size", "1Gi"),
+        ("--no-git-credential", "--git-credential", "gh"),
+    ],
+)
+def test_clone_exclusive_options(cli, one_app, args):
+    assert cli("apps", "clone", "demo", "copy", *args).exit_code == 2
+
+
 def test_update_requires_a_setting(cli, one_app):
     assert cli("apps", "update", "demo").exit_code == 2
 

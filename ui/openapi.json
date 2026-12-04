@@ -255,6 +255,55 @@
         }
       }
     },
+    "/api/v1/apps/{app_id}/clone": {
+      "post": {
+        "tags": [
+          "apps"
+        ],
+        "summary": "Clone App",
+        "description": "Create an app from another one's settings (issue #385): its\nrepository, branch, type and type-specific fields, access, tags,\nhibernation and poll settings, secrets, storage size (an empty volume)\nand git credential, each overridden by the field of the same name. Not\nits builds, pinned commit, webhook token and secret, nor its activity.\nThe clone builds like any new app. This is how an app changes type:\nclone it with another `app_type`, then delete the original.",
+        "operationId": "clone_app_api_v1_apps__app_id__clone_post",
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppClone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the slug is already in use"
+          },
+          "422": {
+            "description": "the clone isn't a valid app (e.g. a static clone of an app with secrets or storage), or the source's git credential doesn't fit it"
+          }
+        }
+      }
+    },
     "/api/v1/tags": {
       "get": {
         "tags": [
@@ -2468,6 +2517,255 @@
           "last_seen"
         ],
         "title": "AnalyticsViewer"
+      },
+      "AppClone": {
+        "properties": {
+          "slug": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Slug"
+          },
+          "repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo Url"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "app_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "main_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main File"
+          },
+          "python_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Python Version"
+          },
+          "build_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Command"
+          },
+          "output_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Dir"
+          },
+          "start_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Command"
+          },
+          "health_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Path"
+          },
+          "public": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public"
+          },
+          "allowed_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Groups"
+          },
+          "owner_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Groups"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          },
+          "secrets_toml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secrets Toml"
+          },
+          "hibernate_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hibernate Enabled"
+          },
+          "hibernate_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hibernate After Seconds"
+          },
+          "poll_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poll Enabled"
+          },
+          "poll_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2592000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poll Interval Seconds"
+          },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
+          },
+          "storage_size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slug"
+        ],
+        "title": "AppClone",
+        "description": "A clone of an app (issue #385): the new app's slug, and any AppCreate\nfield to set instead of the source app's value. A field left out is the\nsource's; an explicit null is AppCreate's default (secrets_toml: none,\nstorage_size: no volume, git_credential_id: a public repository). The\nresult is validated like a new app (AppCreate)."
       },
       "AppCreate": {
         "properties": {

@@ -21,7 +21,7 @@ import { useState } from "react";
 import GroupPicker from "@/components/GroupPicker";
 import RepositoryAccess from "@/components/RepositoryAccess";
 import TagPicker from "@/components/TagPicker";
-import { createApp, useMe } from "@/lib/api";
+import { cloneApp, createApp, useMe } from "@/lib/api";
 import { type RepositoryAccessChoice, choiceComplete, withRepositoryAccess } from "@/lib/gitcred";
 import {
   PYTHON_TEMPLATES,
@@ -30,39 +30,192 @@ import {
   templateFor,
 } from "@/lib/pythonApps";
 import { DATA_DIR, storageSizeError } from "@/lib/storage";
-import type { AppType } from "@/lib/types";
+import type { AppCreate, AppOut, AppType } from "@/lib/types";
 import { mono } from "@/theme";
 
 const SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const PYTHON_VERSIONS = ["3.12"];
 
+// The form's initial values: a new app's defaults, or a clone's source's settings.
+function initialForm(source?: AppOut) {
+  const blank = {
+    repoUrl: "",
+    branch: "main",
+    appType: "streamlit" as AppType,
+    mainFile: "streamlit_app.py",
+    python: PYTHON_VERSIONS[0],
+    pythonVersions: PYTHON_VERSIONS,
+    buildCommand: "",
+    outputDir: ".",
+    startCommand: PYTHON_TEMPLATES[0].command,
+    healthPath: PYTHON_TEMPLATES[0].healthPath,
+    isPublic: true,
+    groups: [] as string[],
+    tags: [] as string[],
+    storage: "",
+    access: { mode: "none" } as RepositoryAccessChoice,
+  };
+  if (!source) return blank;
+  const python = source.python_version ?? blank.python;
+  return {
+    repoUrl: source.repo_url,
+    branch: source.branch,
+    appType: source.app_type,
+    mainFile: source.main_file ?? blank.mainFile,
+    python,
+    // the source's version stays selectable, even if no longer offered here
+    pythonVersions: PYTHON_VERSIONS.includes(python)
+      ? PYTHON_VERSIONS
+      : [python, ...PYTHON_VERSIONS],
+    buildCommand: source.build_command ?? "",
+    outputDir: source.output_dir,
+    startCommand: source.start_command ?? blank.startCommand,
+    healthPath: source.health_path ?? blank.healthPath,
+    isPublic: source.public,
+    groups: source.allowed_groups,
+    tags: source.tags,
+    storage: source.storage_size ?? "",
+    access: (source.git_credential_id
+      ? { mode: "source" }
+      : blank.access) as RepositoryAccessChoice,
+  };
+}
+
+// The type-specific fields of the form, for the API.
+function typeFields(
+  appType: AppType,
+  isClone: boolean,
+  f: {
+    buildCommand: string;
+    outputDir: string;
+    startCommand: string;
+    healthPath: string;
+    mainFile: string;
+    python: string;
+  },
+) {
+  if (appType === "static")
+    return {
+      // a clone's empty build command is none, not the source's
+      build_command: f.buildCommand.trim() || (isClone ? null : undefined),
+      output_dir: f.outputDir.trim() || ".",
+    };
+  if (appType === "python")
+    return { start_command: f.startCommand.trim(), health_path: f.healthPath, python_version: f.python };
+  return { main_file: f.mainFile.trim() || "streamlit_app.py", python_version: f.python };
+}
+
+// A clone of `source` (issue #385). What's left out is the source's, so a
+// secret, volume or credential the form leaves out is an explicit null.
+function saveClone(
+  source: AppOut,
+  body: AppCreate,
+  credentialId: string | null | undefined,
+  clonesSecrets: boolean,
+) {
+  const clone = {
+    ...body,
+    secrets_toml: clonesSecrets ? undefined : null,
+    storage_size: body.storage_size || null,
+  };
+  return cloneApp(
+    source.id,
+    credentialId === undefined ? clone : { ...clone, git_credential_id: credentialId },
+  );
+}
+
+// A new app, with the credential the form chose (null: none).
+function saveNew(body: AppCreate, credentialId: string | null | undefined) {
+  return createApp(credentialId ? { ...body, git_credential_id: credentialId } : body);
+}
+
+// What the dialog says, as a new app's or a clone's.
+function dialogTexts(source?: AppOut) {
+  if (!source)
+    return {
+      title: "Deploy a new app",
+      action: "Deploy",
+      storageNote: "",
+      credentialSource: undefined,
+      secretsSource: null,
+    };
+  return {
+    title: `Clone ${source.slug}`,
+    action: "Clone",
+    storageNote: "a new, empty volume (data isn't copied): ",
+    credentialSource: source.git_credential_name
+      ? { slug: source.slug, credentialName: source.git_credential_name }
+      : undefined,
+    // the source whose secrets a clone may copy: a static site has none
+    secretsSource: source.app_type === "static" ? null : source,
+  };
+}
+
+// A clone's "copy the secrets" opt-out; a static clone takes none.
+function CloneSecretsSwitch({
+  slug,
+  toStatic,
+  checked,
+  onChange,
+}: Readonly<{
+  slug: string;
+  toStatic: boolean;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}>) {
+  return (
+    <FormControlLabel
+      control={
+        <Switch checked={checked} disabled={toStatic} onChange={(e) => onChange(e.target.checked)} />
+      }
+      label={
+        <Typography variant="body2">
+          {toStatic
+            ? `A static site has no secrets: ${slug}'s aren't copied`
+            : `Copy the secrets of ${slug}`}
+        </Typography>
+      }
+    />
+  );
+}
+
+// The New app dialog; with `source`, a clone of that app (issue #385): the
+// form starts from its settings (the slug empty, the type selectable), and
+// what the form doesn't show (owner groups, hibernation, polling, secrets)
+// is the source's. Mount it afresh for each source: the form starts from it.
 export default function CreateAppDialog({
   open,
   onClose,
+  source,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly source?: AppOut;
 }) {
   const router = useRouter();
   const { data: me } = useMe();
   const mayPublish = me?.can_publish ?? true;
+  const initial = initialForm(source);
+  const pythonVersions = initial.pythonVersions;
   const [slug, setSlug] = useState("");
-  const [repoUrl, setRepoUrl] = useState("");
-  const [branch, setBranch] = useState("main");
-  const [appType, setAppType] = useState<AppType>("streamlit");
-  const [mainFile, setMainFile] = useState("streamlit_app.py");
-  const [python, setPython] = useState(PYTHON_VERSIONS[0]);
-  const [buildCommand, setBuildCommand] = useState("");
-  const [outputDir, setOutputDir] = useState(".");
+  const [repoUrl, setRepoUrl] = useState(initial.repoUrl);
+  const [branch, setBranch] = useState(initial.branch);
+  const [appType, setAppType] = useState<AppType>(initial.appType);
+  const [mainFile, setMainFile] = useState(initial.mainFile);
+  const [python, setPython] = useState(initial.python);
+  const [buildCommand, setBuildCommand] = useState(initial.buildCommand);
+  const [outputDir, setOutputDir] = useState(initial.outputDir);
   // python apps (issue #361): a framework template fills in the command
-  const [startCommand, setStartCommand] = useState(PYTHON_TEMPLATES[0].command);
-  const [healthPath, setHealthPath] = useState(PYTHON_TEMPLATES[0].healthPath);
-  const [isPublic, setIsPublic] = useState(true);
-  const [groups, setGroups] = useState<string[]>([]);
-  const [tags, setTags] = useState<string[]>([]);
+  const [startCommand, setStartCommand] = useState(initial.startCommand);
+  const [healthPath, setHealthPath] = useState(initial.healthPath);
+  const [isPublic, setIsPublic] = useState(initial.isPublic);
+  const [groups, setGroups] = useState<string[]>(initial.groups);
+  const [tags, setTags] = useState<string[]>(initial.tags);
   const [secrets, setSecrets] = useState("");
-  const [storage, setStorage] = useState("");
-  const [access, setAccess] = useState<RepositoryAccessChoice>({ mode: "none" });
+  // a clone copies the source's secrets, which the console doesn't show
+  const [copySecrets, setCopySecrets] = useState(true);
+  const [storage, setStorage] = useState(initial.storage);
+  const [access, setAccess] = useState<RepositoryAccessChoice>(initial.access);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -85,13 +238,9 @@ export default function CreateAppDialog({
     !healthError &&
     !busy;
 
-  const typeFields = () => {
-    if (isStatic)
-      return { build_command: buildCommand.trim() || undefined, output_dir: outputDir.trim() || "." };
-    if (isPython)
-      return { start_command: startCommand.trim(), health_path: healthPath, python_version: python };
-    return { main_file: mainFile.trim() || "streamlit_app.py", python_version: python };
-  };
+  const texts = dialogTexts(source);
+  // the source's secrets go with a clone unless the user opts out; a static site has none
+  const clonesSecrets = !!texts.secretsSource && copySecrets && !isStatic;
 
   const chooseTemplate = (id: string) => {
     const chosen = PYTHON_TEMPLATES.find((t) => t.id === id) ?? PYTHON_TEMPLATES[0];
@@ -109,7 +258,7 @@ export default function CreateAppDialog({
       value={python}
       onChange={(e) => setPython(e.target.value)}
     >
-      {PYTHON_VERSIONS.map((v) => (
+      {pythonVersions.map((v) => (
         <MenuItem key={v} value={v}>
           {v}
         </MenuItem>
@@ -127,7 +276,14 @@ export default function CreateAppDialog({
         repo_url: repoUrl.trim(),
         branch: branch.trim() || "main",
         app_type: appType,
-        ...typeFields(),
+        ...typeFields(appType, !!source, {
+          buildCommand,
+          outputDir,
+          startCommand,
+          healthPath,
+          mainFile,
+          python,
+        }),
         public: effectivePublic,
         allowed_groups: effectivePublic ? [] : groups,
         tags,
@@ -135,9 +291,9 @@ export default function CreateAppDialog({
         storage_size: storageSize || undefined,
       };
       // a new credential is created first; the app's creation tests its access
-      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) =>
-        createApp(credentialId ? { ...body, git_credential_id: credentialId } : body),
-      );
+      const save = (credentialId: string | null | undefined) =>
+        source ? saveClone(source, body, credentialId, clonesSecrets) : saveNew(body, credentialId);
+      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], save);
       onClose();
       router.push(`/apps/${app.id}`);
     } catch (e) {
@@ -149,7 +305,7 @@ export default function CreateAppDialog({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Deploy a new app</DialogTitle>
+      <DialogTitle>{texts.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
@@ -172,7 +328,13 @@ export default function CreateAppDialog({
             value={repoUrl}
             onChange={(e) => setRepoUrl(e.target.value)}
           />
-          <RepositoryAccess repoUrl={repoUrl} slug={slug} value={access} onChange={setAccess} />
+          <RepositoryAccess
+            repoUrl={repoUrl}
+            slug={slug}
+            source={texts.credentialSource}
+            value={access}
+            onChange={setAccess}
+          />
           <Stack direction="row" spacing={2}>
             <TextField
               label="Branch"
@@ -310,12 +472,21 @@ export default function CreateAppDialog({
               error={!!storageError}
               helperText={
                 storageError ||
+                texts.storageNote +
                 `a volume of the app's own at ${DATA_DIR} ($ORBITAL_DATA_DIR), up to ${me?.storage_max_size}: ` +
                   "it can grow later, never shrink, and is deleted with the app"
               }
             />
           )}
-          {!isStatic && (
+          {texts.secretsSource && (
+            <CloneSecretsSwitch
+              slug={texts.secretsSource.slug}
+              toStatic={isStatic}
+              checked={clonesSecrets}
+              onChange={setCopySecrets}
+            />
+          )}
+          {!source && !isStatic && (
             <Accordion variant="outlined" disableGutters>
               <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                 <Typography variant="body2">Secrets (optional)</Typography>
@@ -345,7 +516,7 @@ export default function CreateAppDialog({
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" loading={busy} disabled={!canSubmit} onClick={submit}>
-          Deploy
+          {texts.action}
         </Button>
       </DialogActions>
     </Dialog>

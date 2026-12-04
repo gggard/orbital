@@ -23,6 +23,7 @@ import type { GitCredentialKind } from "@/lib/types";
 
 const NONE = "__none__";
 const NEW = "__new__";
+const SOURCE = "__source__";
 
 // "Repository access" (issue #356): none (a public repository), one of the
 // credentials that fit the repository, or a new one. The secret fields are
@@ -31,6 +32,7 @@ export default function RepositoryAccess({
   repoUrl,
   slug,
   appSlug,
+  source,
   value,
   onChange,
 }: Readonly<{
@@ -39,6 +41,8 @@ export default function RepositoryAccess({
   slug: string;
   // the app being edited (its own credential stays selectable); none when creating
   appSlug?: string;
+  // a clone (issue #385): the source app and its credential, offered as is
+  source?: { slug: string; credentialName: string };
   value: RepositoryAccessChoice;
   onChange: (choice: RepositoryAccessChoice) => void;
 }>) {
@@ -56,9 +60,11 @@ export default function RepositoryAccess({
   let selected = NONE;
   if (value.mode === "existing") selected = value.id;
   else if (value.mode === "new") selected = NEW;
+  else if (value.mode === "source") selected = SOURCE;
 
   const select = (v: string) => {
     if (v === NONE) onChange({ mode: "none" });
+    else if (v === SOURCE) onChange({ mode: "source" });
     else if (v === NEW)
       onChange({ mode: "new", credential: emptyNewCredential(newCredentialName(slug, credentials)) });
     else onChange({ mode: "existing", id: v });
@@ -83,6 +89,11 @@ export default function RepositoryAccess({
         helperText={repoHint()}
       >
         <MenuItem value={NONE}>None — public repository</MenuItem>
+        {source && (
+          <MenuItem value={SOURCE}>
+            {source.credentialName} — as {source.slug} (its own credential is copied)
+          </MenuItem>
+        )}
         {options.map((c) => (
           <MenuItem key={c.id} value={c.id}>
             {credentialLabel(c)}

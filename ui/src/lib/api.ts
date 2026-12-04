@@ -6,6 +6,7 @@ import type {
   AdminOverviewOut,
   AdminScanOut,
   AnalyticsOut,
+  AppClone,
   AppCreate,
   AppOut,
   AppUpdate,
@@ -204,6 +205,10 @@ export const useTokens = () =>
 
 export const createApp = (body: AppCreate) =>
   api<AppOut>("/api/v1/apps", { method: "POST", body: JSON.stringify(body) });
+
+// a new app from another one's settings (issue #385); a field left out is the source's
+export const cloneApp = (id: string, body: AppClone) =>
+  api<AppOut>(`/api/v1/apps/${id}/clone`, { method: "POST", body: JSON.stringify(body) });
 
 export const patchApp = (id: string, body: AppUpdate) =>
   api<AppOut>(`/api/v1/apps/${id}`, { method: "PATCH", body: JSON.stringify(body) });
