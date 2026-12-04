@@ -74,6 +74,7 @@ See [SPEC.md](SPEC.md) for the full functional specification and architecture.
 | Guide | Audience |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Install the Helm chart on a real cluster |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | What changed in each release, and how to upgrade to it |
 | [docs/ADMIN.md](docs/ADMIN.md) | Operate the platform (roles, RBAC, upgrades) |
 | [docs/USER.md](docs/USER.md) | Deploy and manage your own apps |
 | [docs/API.md](docs/API.md) | Deploy and monitor apps via the REST API |

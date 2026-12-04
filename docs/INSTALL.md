@@ -75,7 +75,7 @@ Tagged releases (`vX.Y.Z`) are built and published automatically by
   version `X.Y.Z`
 
 ```bash
-helm pull oci://ghcr.io/gggard/orbital/charts/orbital --version 0.4.0 --untar
+helm pull oci://ghcr.io/gggard/orbital/charts/orbital --version 0.5.0 --untar
 ```
 
 This is the recommended path if `ghcr.io/gggard/orbital` is
@@ -85,8 +85,8 @@ reachable from your cluster's nodes and you don't need a custom registry.
 or a registry your cluster nodes can reach but GHCR isn't):
 
 ```bash
-make images IMAGE_PREFIX=registry.example.com/orbital TAG=0.4.0
-make push-images IMAGE_PREFIX=registry.example.com/orbital TAG=0.4.0
+make images IMAGE_PREFIX=registry.example.com/orbital TAG=0.5.0
+make push-images IMAGE_PREFIX=registry.example.com/orbital TAG=0.5.0
 ```
 
 This produces `control-plane` (FastAPI + reconciler) and `console`
@@ -101,10 +101,10 @@ Create `my-values.yaml`:
 image:
   controlPlane:
     repository: registry.example.com/orbital/control-plane
-    tag: 0.4.0
+    tag: 0.5.0
   console:
     repository: registry.example.com/orbital/console
-    tag: 0.4.0
+    tag: 0.5.0
 
 apps:
   domain: apps.example.com          # *.apps.example.com -> ingress
@@ -206,6 +206,9 @@ Open `https://<consoleHost>`, sign in, and deploy a first app
 ```bash
 helm upgrade orbital deploy/chart/orbital -n orbital-platform -f my-values.yaml
 ```
+
+Before upgrading, read the [changelog](CHANGELOG.md): a release whose upgrade
+needs more than this lists it there, under **Upgrading**.
 
 - **Always bump the image tag** when releasing new platform images: with
   `pullPolicy: IfNotPresent` (the default), re-pushing the same tag will NOT

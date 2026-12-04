@@ -608,6 +608,13 @@ On a branch off an up-to-date `main` (e.g. `release-X.Y.Z`):
    `uv lock` may rewrite the `revision = N` line at the top of `uv.lock`
    depending on your uv version: keep the committed value (CI runs
    `uv lock --check`).
+
+   **Add the release to `docs/CHANGELOG.md`** (`tests/test_versions.py`
+   checks its latest entry is this version): its date, what's new and fixed
+   for operators and users, and an **Upgrading** section for anything an
+   upgrade needs beyond `helm upgrade`: a value to set, apps to redeploy, a
+   default that changed, an outage. Leave the section out when there's
+   nothing.
 2. **Commit the bump**, then build the release's upgrade-test fixtures *from
    that commit*, on both databases (PostgreSQL needs a server, see
    [PostgreSQL tests](#postgresql-tests)):

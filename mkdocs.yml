@@ -46,6 +46,7 @@ extra_css:
 
 nav:
   - Install: INSTALL.md
+  - Changelog: CHANGELOG.md
   - User Guide: USER.md
   - Admin: ADMIN.md
   - API: API.md
@@ -79,6 +80,7 @@ plugins:
       sections:
         Guides:
           - INSTALL.md: Install the Helm chart on a real Kubernetes cluster.
+          - CHANGELOG.md: What changed in each release, and what to do when upgrading to it.
           - USER.md: Deploy and manage your own apps as an Orbital user.
           - ADMIN.md: Operate the platform — roles, RBAC, upgrades.
           - DEVELOPMENT.md: Contribute to Orbital — local dev on minikube.

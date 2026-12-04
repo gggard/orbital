@@ -6,6 +6,7 @@ in GitHub's plain markdown view.
 
 DESCRIPTIONS = {
     "INSTALL.md": "Install the Orbital Helm chart on a real Kubernetes cluster.",
+    "CHANGELOG.md": "What changed in each Orbital release, and what to do when upgrading to it.",
     "USER.md": "Deploy and manage your own Streamlit apps and static sites as an Orbital user.",
     "ADMIN.md": "Operate an Orbital platform — roles, RBAC, and upgrades.",
     "API.md": "Deploy and monitor Orbital apps via the REST API.",
