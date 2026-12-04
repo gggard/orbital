@@ -124,6 +124,61 @@ function saveClone(
   );
 }
 
+// A new app, with the credential the form chose (null: none).
+function saveNew(body: AppCreate, credentialId: string | null | undefined) {
+  return createApp(credentialId ? { ...body, git_credential_id: credentialId } : body);
+}
+
+// What the dialog says, as a new app's or a clone's.
+function dialogTexts(source?: AppOut) {
+  if (!source)
+    return {
+      title: "Deploy a new app",
+      action: "Deploy",
+      storageNote: "",
+      credentialSource: undefined,
+      secretsSource: null,
+    };
+  return {
+    title: `Clone ${source.slug}`,
+    action: "Clone",
+    storageNote: "a new, empty volume (data isn't copied): ",
+    credentialSource: source.git_credential_name
+      ? { slug: source.slug, credentialName: source.git_credential_name }
+      : undefined,
+    // the source whose secrets a clone may copy: a static site has none
+    secretsSource: source.app_type === "static" ? null : source,
+  };
+}
+
+// A clone's "copy the secrets" opt-out; a static clone takes none.
+function CloneSecretsSwitch({
+  slug,
+  toStatic,
+  checked,
+  onChange,
+}: Readonly<{
+  slug: string;
+  toStatic: boolean;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}>) {
+  return (
+    <FormControlLabel
+      control={
+        <Switch checked={checked} disabled={toStatic} onChange={(e) => onChange(e.target.checked)} />
+      }
+      label={
+        <Typography variant="body2">
+          {toStatic
+            ? `A static site has no secrets: ${slug}'s aren't copied`
+            : `Copy the secrets of ${slug}`}
+        </Typography>
+      }
+    />
+  );
+}
+
 // The New app dialog; with `source`, a clone of that app (issue #385): the
 // form starts from its settings (the slug empty, the type selectable), and
 // what the form doesn't show (owner groups, hibernation, polling, secrets)
@@ -183,9 +238,9 @@ export default function CreateAppDialog({
     !healthError &&
     !busy;
 
+  const texts = dialogTexts(source);
   // the source's secrets go with a clone unless the user opts out; a static site has none
-  const sourceHasSecrets = !!source && source.app_type !== "static";
-  const clonesSecrets = sourceHasSecrets && copySecrets && !isStatic;
+  const clonesSecrets = !!texts.secretsSource && copySecrets && !isStatic;
 
   const chooseTemplate = (id: string) => {
     const chosen = PYTHON_TEMPLATES.find((t) => t.id === id) ?? PYTHON_TEMPLATES[0];
@@ -236,11 +291,9 @@ export default function CreateAppDialog({
         storage_size: storageSize || undefined,
       };
       // a new credential is created first; the app's creation tests its access
-      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) =>
-        source
-          ? saveClone(source, body, credentialId, clonesSecrets)
-          : createApp(credentialId ? { ...body, git_credential_id: credentialId } : body),
-      );
+      const save = (credentialId: string | null | undefined) =>
+        source ? saveClone(source, body, credentialId, clonesSecrets) : saveNew(body, credentialId);
+      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], save);
       onClose();
       router.push(`/apps/${app.id}`);
     } catch (e) {
@@ -252,7 +305,7 @@ export default function CreateAppDialog({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{source ? `Clone ${source.slug}` : "Deploy a new app"}</DialogTitle>
+      <DialogTitle>{texts.title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
@@ -278,11 +331,7 @@ export default function CreateAppDialog({
           <RepositoryAccess
             repoUrl={repoUrl}
             slug={slug}
-            source={
-              source?.git_credential_name
-                ? { slug: source.slug, credentialName: source.git_credential_name }
-                : undefined
-            }
+            source={texts.credentialSource}
             value={access}
             onChange={setAccess}
           />
@@ -423,28 +472,18 @@ export default function CreateAppDialog({
               error={!!storageError}
               helperText={
                 storageError ||
-                (source ? "a new, empty volume (data isn't copied): " : "") +
+                texts.storageNote +
                 `a volume of the app's own at ${DATA_DIR} ($ORBITAL_DATA_DIR), up to ${me?.storage_max_size}: ` +
                   "it can grow later, never shrink, and is deleted with the app"
               }
             />
           )}
-          {source && sourceHasSecrets && (
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={clonesSecrets}
-                  disabled={isStatic}
-                  onChange={(e) => setCopySecrets(e.target.checked)}
-                />
-              }
-              label={
-                <Typography variant="body2">
-                  {isStatic
-                    ? `A static site has no secrets: ${source.slug}'s aren't copied`
-                    : `Copy the secrets of ${source.slug}`}
-                </Typography>
-              }
+          {texts.secretsSource && (
+            <CloneSecretsSwitch
+              slug={texts.secretsSource.slug}
+              toStatic={isStatic}
+              checked={clonesSecrets}
+              onChange={setCopySecrets}
             />
           )}
           {!source && !isStatic && (
@@ -477,7 +516,7 @@ export default function CreateAppDialog({
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="contained" loading={busy} disabled={!canSubmit} onClick={submit}>
-          {source ? "Clone" : "Deploy"}
+          {texts.action}
         </Button>
       </DialogActions>
     </Dialog>
