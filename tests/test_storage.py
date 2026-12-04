@@ -378,7 +378,7 @@ def _prometheus(monkeypatch, result=None, *, error: Exception | None = None):
     """Prometheus's answer to the volume stats query; returns the queries made."""
     queries = []
 
-    def get(url, params, timeout):
+    def get(url, params, timeout, verify=True):
         queries.append((url, params["query"]))
         if error:
             raise error

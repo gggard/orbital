@@ -104,6 +104,12 @@ And by habit:
   credential Secret is mounted into the `fetch` init container only (the
   build pod has `fetch`, then `detect`, then BuildKit). Check a credential's
   host (`gitcred.check_repo`) before every use.
+- **Outbound TLS trusts the admin's CAs** (`tls.py`, issue #386): an
+  HTTPS call from the control plane passes
+  `verify=tls.httpx_verify(settings.trusted_ca)`, a git command gets
+  `tls.git_env(...)`, and a pod that downloads gets the bundle from the
+  ConfigMap the reconciler writes into its namespace; build `RUN` steps take
+  it as a BuildKit secret, never a file in the image.
 - **PR labels:** give every PR exactly one of `bug`, `enhancement` or
   `documentation`, which sort it in the release notes (`.github/release.yml`).
   `e2e` is separate: it opts the PR into the cluster tests.

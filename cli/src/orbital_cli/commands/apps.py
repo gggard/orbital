@@ -173,6 +173,7 @@ STORAGE_SIZE = typer.Option(
     help="Persistent volume at $ORBITAL_DATA_DIR (/data), e.g. 1Gi (streamlit, python; "
     "if the platform offers it). It can grow, never shrink; deleting the app deletes it",
 )
+FOLLOW = typer.Option(False, "--follow", help="Stream build logs while waiting")
 GIT_CREDENTIAL = typer.Option(
     None,
     "--git-credential",
@@ -236,7 +237,7 @@ def create_app(
         allow_dash=True,
     ),
     wait: bool = wait_option("the first deploy"),
-    follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
+    follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
     """Create an app and start its first build."""
@@ -270,6 +271,117 @@ def create_app(
         payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
     created = s.client.post("/apps", json=payload)
     _report(f"created {created['slug']} ({created['url']})")
+    if wait or follow:
+        created = waiting.wait_for_rollout(
+            s.client,
+            {**created, "current_build_id": None},
+            timeout=timeout,
+            follow=follow,
+            progress=not s.quiet,
+        )
+    show_app(created)
+
+
+@apps_app.command("clone")
+def clone_app(
+    app: str = APP_ARG,
+    slug: str = typer.Argument(..., metavar="NEW_SLUG", help="The new app's slug"),
+    repo: str | None = typer.Option(None, "--repo", help="Git repository URL"),
+    app_type: AppType | None = typer.Option(
+        None, "--type", help="App type: a clone is how an app changes type"
+    ),
+    branch: str | None = BRANCH,
+    main_file: str | None = MAIN_FILE,
+    python_version: str | None = PYTHON,
+    build_command: str | None = BUILD_COMMAND,
+    output_dir: str | None = OUTPUT_DIR,
+    start_command: str | None = START_COMMAND,
+    health_path: str | None = HEALTH_PATH,
+    public: bool | None = PUBLIC,
+    allowed_group: list[str] = ALLOWED,
+    owner_group: list[str] = OWNERS,
+    tag: list[str] = TAGS,
+    hibernate: bool | None = HIBERNATE,
+    hibernate_after_seconds: int | None = HIBERNATE_AFTER,
+    poll: bool | None = POLL,
+    poll_interval_seconds: int | None = POLL_INTERVAL,
+    storage_size: str | None = STORAGE_SIZE,
+    no_storage: bool = typer.Option(
+        False, "--no-storage", help="No persistent volume (the source's is never copied)"
+    ),
+    git_credential: str | None = GIT_CREDENTIAL,
+    no_git_credential: bool = typer.Option(
+        False, "--no-git-credential", help="No credential (a public repository)"
+    ),
+    secrets_file: Path | None = typer.Option(
+        None,
+        "--secrets-file",
+        help="Secrets TOML instead of the source's ('-' for stdin)",
+        allow_dash=True,
+    ),
+    no_secrets: bool = typer.Option(False, "--no-secrets", help="Don't copy the source's secrets"),
+    wait: bool = wait_option("the first deploy"),
+    follow: bool = FOLLOW,
+    timeout: float = timeout_option(),
+) -> None:
+    """Create an app from another one's settings, and start its first build.
+
+    The clone gets the source's repository, branch, type and type settings,
+    access, tags, hibernation and poll settings, secrets, storage size (a new,
+    empty volume) and git credential (an app's own credential is copied);
+    each option replaces the source's value. Not its builds, pinned commit,
+    webhook or data. To change an app's type, clone it with --type, then
+    delete the original; a static clone needs --no-secrets and --no-storage
+    if the source has them."""
+    s = get_state()
+    for given, other, names in (
+        (git_credential is not None, no_git_credential, "--git-credential and --no-git-credential"),
+        (secrets_file is not None, no_secrets, "--secrets-file and --no-secrets"),
+        (storage_size is not None, no_storage, "--storage-size and --no-storage"),
+    ):
+        if given and other:
+            raise usage(f"{names} are exclusive")
+    payload: dict[str, Any] = {"slug": slug}
+    if repo is not None:
+        payload["repo_url"] = repo
+    if app_type is not None:
+        payload["app_type"] = app_type.value
+    payload.update(
+        settings_payload(
+            branch=branch,
+            main_file=main_file,
+            python_version=python_version,
+            build_command=build_command,
+            output_dir=output_dir,
+            start_command=start_command,
+            health_path=health_path,
+            public=public,
+            allowed_groups=allowed_group,
+            owner_groups=owner_group,
+            tags=tag,
+            hibernate=hibernate,
+            hibernate_after_seconds=hibernate_after_seconds,
+            poll=poll,
+            poll_interval_seconds=poll_interval_seconds,
+            storage_size=storage_size,
+        )
+    )
+    # explicit nulls: not the source's value
+    if no_storage:
+        payload["storage_size"] = None
+    if no_secrets:
+        payload["secrets_toml"] = None
+    elif secrets_file is not None:
+        from .secrets import read_secrets
+
+        payload["secrets_toml"] = read_secrets(secrets_file)
+    if git_credential is not None:
+        payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
+    elif no_git_credential:
+        payload["git_credential_id"] = None
+    source = resolve_app(s.client, app)
+    created = s.client.post(f"/apps/{source['id']}/clone", json=payload)
+    _report(f"cloned {source['slug']} to {created['slug']} ({created['url']})")
     if wait or follow:
         created = waiting.wait_for_rollout(
             s.client,
@@ -322,7 +434,7 @@ def update_app(
         False, "--no-git-credential", help="Detach the credential (a public repository)"
     ),
     wait: bool = wait_option("the rebuild or restart, if one is needed,"),
-    follow: bool = typer.Option(False, "--follow", help="Stream build logs while waiting"),
+    follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
     """Change an app's settings. Changing the repository, branch, main file,

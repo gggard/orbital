@@ -257,7 +257,12 @@ def check_access(cred: GitCredential, repo_url: str, branch: str, settings: Sett
         raise HTTPException(422, f"{failed}: {e}") from e
     try:
         gitutil.resolve_branch_head(
-            repo_url, branch, timeout=ACCESS_TEST_TIMEOUT_SECONDS, auth=auth
+            repo_url,
+            branch,
+            timeout=ACCESS_TEST_TIMEOUT_SECONDS,
+            auth=auth,
+            # trusted CA certificates (orbital.tls), when there are any
+            **({"trusted_ca": settings.trusted_ca} if settings.trusted_ca else {}),
         )
     except gitutil.GitError as e:
         raise HTTPException(422, f"{failed}: {gitcred.redact(str(e), auth.secrets)}") from e

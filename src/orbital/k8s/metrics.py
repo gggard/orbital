@@ -19,6 +19,7 @@ import httpx
 from kubernetes import client as k8s_client
 from kubernetes.client import ApiException
 
+from .. import tls
 from ..config import Settings
 from . import client
 
@@ -233,6 +234,7 @@ def fetch_volume_usage(settings: Settings) -> dict[str, VolumeUsage] | None:
             f"{settings.prometheus_url.rstrip('/')}/api/v1/query",
             params={"query": query},
             timeout=_PROMETHEUS_TIMEOUT_SECONDS,
+            verify=tls.httpx_verify(settings.trusted_ca),
         )
         response.raise_for_status()
         results = response.json()["data"]["result"]

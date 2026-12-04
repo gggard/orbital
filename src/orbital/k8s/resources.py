@@ -6,7 +6,7 @@ import ipaddress
 import json
 from typing import Any
 
-from .. import crypto, registry_auth
+from .. import crypto, registry_auth, tls
 from ..config import Settings
 from ..models import App, AppState, AppType
 
@@ -23,6 +23,7 @@ _APP_TMP_DIR = "/tmp"  # NOSONAR
 DATA_DIR = "/data"
 DATA_DIR_ENV = "ORBITAL_DATA_DIR"
 DATA_VOLUME = "data"
+TRUSTED_CA_VOLUME = "trusted-ca"
 
 # Python web apps (issue #361): their secrets, as TOML, at a fixed path named
 # by ORBITAL_SECRETS_FILE; their path-routing prefix in ORBITAL_BASE_PATH
@@ -112,6 +113,21 @@ def persistent_volume_claim(app: App, settings: Settings) -> dict:
     }
 
 
+def trusted_ca_configmap(namespace: str, extra_pem: str) -> dict:
+    """The trust bundle (orbital.tls) of the scan and app pods in
+    `namespace`: the public roots, then `extra_pem`."""
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": tls.CONFIGMAP,
+            "namespace": namespace,
+            "labels": MANAGED_BY,
+        },
+        "data": {tls.CONFIGMAP_KEY: tls.bundle(extra_pem)},
+    }
+
+
 def registry_pull_secret(settings: Settings) -> dict:
     """The nodes' image pull secret for app images (apps namespace): the
     pull-only registry credential (orbital.registry_auth), for the registry
@@ -197,6 +213,18 @@ def deployment(app: App, image: str, settings: Settings, restarted_at: str) -> d
         "type": "RollingUpdate",
         "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1},
     }
+    if settings.trusted_ca and settings.trusted_ca_apps and app.app_type != AppType.static:
+        # trusted CA certificates (issue #386), when the admin extends them to
+        # apps: the trust bundle, for apps that call internal HTTPS services.
+        # Read when the app starts: a new CA reaches it at its next deploy.
+        volume_mounts.append(
+            {"name": TRUSTED_CA_VOLUME, "mountPath": tls.MOUNT_DIR, "readOnly": True}
+        )
+        volumes.append({"name": TRUSTED_CA_VOLUME, "configMap": {"name": tls.CONFIGMAP}})
+        env += [
+            {"name": "SSL_CERT_FILE", "value": tls.MOUNT_PATH},
+            {"name": "REQUESTS_CA_BUNDLE", "value": tls.MOUNT_PATH},
+        ]
     if app.storage_size:
         # persistent storage (issue #360)
         volume_mounts.append({"name": DATA_VOLUME, "mountPath": DATA_DIR})

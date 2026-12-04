@@ -111,6 +111,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/apps/{app_id}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clone App
+         * @description Create an app from another one's settings (issue #385): its
+         *     repository, branch, type and type-specific fields, access, tags,
+         *     hibernation and poll settings, secrets, storage size (an empty volume)
+         *     and git credential, each overridden by the field of the same name. Not
+         *     its builds, pinned commit, webhook token and secret, nor its activity.
+         *     The clone builds like any new app. This is how an app changes type:
+         *     clone it with another `app_type`, then delete the original.
+         */
+        post: operations["clone_app_api_v1_apps__app_id__clone_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -887,6 +913,57 @@ export interface components {
              * Format: date-time
              */
             last_seen: string;
+        };
+        /**
+         * AppClone
+         * @description A clone of an app (issue #385): the new app's slug, and any AppCreate
+         *     field to set instead of the source app's value. A field left out is the
+         *     source's; an explicit null is AppCreate's default (secrets_toml: none,
+         *     storage_size: no volume, git_credential_id: a public repository). The
+         *     result is validated like a new app (AppCreate).
+         */
+        AppClone: {
+            /** Slug */
+            slug: string;
+            /** Repo Url */
+            repo_url?: string | null;
+            /** Branch */
+            branch?: string | null;
+            app_type?: components["schemas"]["AppType"] | null;
+            /** Main File */
+            main_file?: string | null;
+            /** Python Version */
+            python_version?: string | null;
+            /** Build Command */
+            build_command?: string | null;
+            /** Output Dir */
+            output_dir?: string | null;
+            /** Start Command */
+            start_command?: string | null;
+            /** Health Path */
+            health_path?: string | null;
+            /** Public */
+            public?: boolean | null;
+            /** Allowed Groups */
+            allowed_groups?: string[] | null;
+            /** Owner Groups */
+            owner_groups?: string[] | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Secrets Toml */
+            secrets_toml?: string | null;
+            /** Hibernate Enabled */
+            hibernate_enabled?: boolean | null;
+            /** Hibernate After Seconds */
+            hibernate_after_seconds?: number | null;
+            /** Poll Enabled */
+            poll_enabled?: boolean | null;
+            /** Poll Interval Seconds */
+            poll_interval_seconds?: number | null;
+            /** Git Credential Id */
+            git_credential_id?: string | null;
+            /** Storage Size */
+            storage_size?: string | null;
         };
         /** AppCreate */
         AppCreate: {
@@ -1667,6 +1744,46 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    clone_app_api_v1_apps__app_id__clone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppClone"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppOut"];
+                };
+            };
+            /** @description the slug is already in use */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the clone isn't a valid app (e.g. a static clone of an app with secrets or storage), or the source's git credential doesn't fit it */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

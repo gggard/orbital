@@ -53,6 +53,9 @@ PROTECTED = sorted(op for op, rule in POLICY.items() if rule.access is not Acces
 def _body(method: str, path: str, identity: str, ids: dict[str, str]) -> dict | None:
     if (method, path) == ("POST", f"{API}/apps"):
         return {"slug": f"new-{identity}".replace("_", "-"), "repo_url": "https://github.com/x/y"}
+    if (method, path) == ("POST", f"{API}/apps/{{app_id}}/clone"):
+        # no credential: the seeded app's would be tested against the network
+        return {"slug": f"clone-{identity}".replace("_", "-"), "git_credential_id": None}
     if (method, path) == ("PATCH", f"{API}/apps/{{app_id}}"):
         return {"tags": ["patched"]}
     if (method, path) == ("POST", f"{API}/apps/{{app_id}}/rollback"):

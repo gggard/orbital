@@ -291,6 +291,46 @@ test.describe("app settings", () => {
     await openTab(page, "Secrets");
     await expect(page.getByRole("textbox")).toHaveValue(secrets);
   });
+
+  test("clones an app with its secrets, then into another type", async ({ page, request }) => {
+    // issue #385
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("orig"),
+      repo_url: "https://github.com/acme/orig",
+      branch: "dev",
+      tags: ["cloned"],
+      secrets_toml: 'api_key = "s3cret"\n',
+    });
+    await page.goto(`/apps/${app.id}`);
+    await page.getByRole("button", { name: "Clone", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Clone ${app.slug}` });
+    await expect(dialog.getByLabel("Git repository URL")).toHaveValue("https://github.com/acme/orig");
+    await expect(dialog.getByLabel("Branch")).toHaveValue("dev");
+    await expect(dialog.getByLabel(`Copy the secrets of ${app.slug}`)).toBeChecked();
+    const copy = uniqueSlug("copy");
+    await dialog.getByLabel("Slug").fill(copy);
+    await dialog.getByRole("button", { name: "Clone", exact: true }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: copy })).toBeVisible();
+    await expectRunning(page);
+    await openTab(page, "Secrets");
+    await expect(page.getByRole("textbox")).toHaveValue('api_key = "s3cret"\n');
+
+    // a static clone: the type is selectable, the secrets stay behind
+    await page.goto(`/apps/${app.id}`);
+    await page.getByRole("button", { name: "Clone", exact: true }).click();
+    const site = uniqueSlug("site");
+    await dialog.getByLabel("Slug").fill(site);
+    await dialog.getByRole("combobox", { name: "App type" }).click();
+    await page.getByRole("option", { name: "Static site" }).click();
+    await expect(dialog.getByText(/A static site has no secrets/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Clone", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: site })).toBeVisible();
+    await expectRunning(page);
+    await expect(page.getByRole("tab", { name: "Secrets" })).toHaveCount(0);
+  });
 });
 
 test.describe("apps table", () => {

@@ -220,7 +220,9 @@ def test_private_authz_records_named_viewer(client, monkeypatch):
     from orbital.api import authz
 
     monkeypatch.setattr(
-        authz, "check_session", lambda url, cookie: (True, "alice@example.com", ["data-team"])
+        authz,
+        "check_session",
+        lambda url, cookie, trusted_ca="": (True, "alice@example.com", ["data-team"]),
     )
     app_id = make_client_app(client, public=False, allowed_groups=["data-team"])
     assert client.get(f"/authz/{app_id}").status_code == 200
@@ -235,7 +237,9 @@ def test_private_authz_denied_group_records_no_view(client, monkeypatch):
     from orbital.api import authz
 
     monkeypatch.setattr(
-        authz, "check_session", lambda url, cookie: (True, "bob@example.com", ["other"])
+        authz,
+        "check_session",
+        lambda url, cookie, trusted_ca="": (True, "bob@example.com", ["other"]),
     )
     app_id = make_client_app(client, public=False, allowed_groups=["data-team"])
     assert client.get(f"/authz/{app_id}").status_code == 403

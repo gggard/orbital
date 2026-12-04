@@ -23,6 +23,11 @@ vi.mock("@/components/detail/SecretsTab", () => ({
 vi.mock("@/components/detail/SharingTab", () => ({
   default: ({ onSaved }: { onSaved: () => void }) => <button onClick={onSaved}>sharing-tab</button>,
 }));
+vi.mock("@/components/CreateAppDialog", () => ({
+  default: ({ source, onClose }: { source: AppOut; onClose: () => void }) => (
+    <button onClick={onClose}>clone-dialog {source.slug}</button>
+  ),
+}));
 vi.mock("@/components/detail/SettingsTab", () => ({
   default: ({ onSaved }: { onSaved: (m: string) => void }) => (
     <button onClick={() => onSaved("settings saved")}>settings-tab</button>
@@ -190,6 +195,14 @@ describe("AppDetail tabs", () => {
     expect(mutate).toHaveBeenCalledTimes(refreshes);
   });
 
+  it("opens the create dialog as a clone of the app", () => {
+    render(<AppDetail />);
+    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
+    fireEvent.click(button(/^clone$/i));
+    fireEvent.click(screen.getByText("clone-dialog my-app"));
+    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
+  });
+
   it("gives viewers a read-only page", () => {
     me = makeMe({ role: "viewer" });
     render(<AppDetail />);
@@ -202,6 +215,7 @@ describe("AppDetail tabs", () => {
       "Security",
     ]);
     expect(screen.queryByRole("button", { name: /redeploy/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^clone$/i })).not.toBeInTheDocument();
   });
 
   it("hides the Secrets tab for static sites", () => {

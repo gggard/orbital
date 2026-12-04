@@ -68,12 +68,13 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 
 ### 4.1 App deployment
 
-- **FR-1.1** An app is defined by: git URL, git credentials (optional), branch, app type (`streamlit`, `python` or `static`), subdomain slug, secrets, sharing settings, resource tier, plus type-specific fields: `streamlit` apps take a main file path and Python version; `python` apps take a start command, a health check path and a Python version (§4.3b); `static` apps take an optional build command and an output directory (§4.3a). The app type can't change after creation; the git URL can: the app is rebuilt from the new repository (and unpinned, FR-1.6), its git credential is checked against the new URL, and its earlier builds, of another repository, can no longer be redeployed.
+- **FR-1.1** An app is defined by: git URL, git credentials (optional), branch, app type (`streamlit`, `python` or `static`), subdomain slug, secrets, sharing settings, resource tier, plus type-specific fields: `streamlit` apps take a main file path and Python version; `python` apps take a start command, a health check path and a Python version (§4.3b); `static` apps take an optional build command and an output directory (§4.3a). The app type can't change after creation: a clone of the app (FR-1.7) can have another. The git URL can change: the app is rebuilt from the new repository (and unpinned, FR-1.6), its git credential is checked against the new URL, and its earlier builds, of another repository, can no longer be redeployed.
 - **FR-1.2** The main file path is interpreted relative to the repository root. The app's working directory at runtime is the repository root.
 - **FR-1.3** Deploys are asynchronous; the dashboard shows the state machine (§7.2) and streams build logs.
 - **FR-1.4** Redeploying the same app replaces the running version with zero-config rollover (new pods must be Ready before old pods terminate).
 - **FR-1.5** The platform retains the last N (default 5) built images per app to support one-click rollback.
 - **FR-1.6** A rollback redeploys one of the app's last N succeeded builds of its current repository without rebuilding (its image, by digest), and a deploy can build a given commit instead of the branch head. Either pins the app to that commit: pushes and polling don't redeploy it (FR-2.1, FR-2.2), and a rebuild (a settings change) builds the pinned commit, until a deploy without a commit, or a change of branch or repository, unpins it. An image the registry no longer has ends the rollback in `DeployFailed`, saying so.
+- **FR-1.7** An app can be cloned: a new app with its settings, secrets, storage size (an empty volume) and git credential, each overridable, including the app type; not its builds, pinned commit, webhook or data. Cloning needs the right to manage the source.
 
 ### 4.2 Automatic redeploys
 

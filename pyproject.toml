@@ -6,6 +6,11 @@ requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 dependencies = [
     "fastapi>=0.165.0",
+    # fastapi's built-in telemetry calls opentelemetry._logs.get_logger with
+    # four arguments; opentelemetry-api 1.46.0 made that a one-argument
+    # shim (the API moved to opentelemetry.logs), and every request failed
+    # with a TypeError. Lift once fastapi uses the new module.
+    "opentelemetry-api>=1.44.0,<1.46",
     "uvicorn[standard]>=0.55.0",
     "sqlalchemy>=2.1.9",
     "pydantic>=2.14.4",
@@ -14,6 +19,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "python-multipart>=0.0.34",
     "httpx>=0.29.0",
+    "certifi>=2024.2.2",  # trusted CA bundle (orbital.tls)
     "itsdangerous>=2.2",
     "pyjwt[crypto]>=2.15.1",
     "cryptography>=50.0.2",
@@ -140,6 +146,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_manifest_policy.py",
     "tests/test_pod_security.py",
     "tests/test_builder.py",
+    "tests/test_trusted_ca_manifests.py",
     "tests/test_digests.py",
     "tests/test_sample_metrics.py",
     "tests/test_activity.py",

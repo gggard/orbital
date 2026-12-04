@@ -74,6 +74,9 @@ export interface NewCredential {
 
 export type RepositoryAccessChoice =
   | { mode: "none" }
+  // a clone (issue #385): the source app's credential, left to the server,
+  // which reuses a shared one and copies an app's own
+  | { mode: "source" }
   | { mode: "existing"; id: string }
   | { mode: "new"; credential: NewCredential };
 
@@ -92,7 +95,8 @@ export function choiceFor(credentialId: string | null | undefined): RepositoryAc
 
 // whether the choice can be submitted as is, for this repository
 export function choiceComplete(choice: RepositoryAccessChoice, repoUrl: string): boolean {
-  if (choice.mode !== "new") return choice.mode === "none" || choice.id !== "";
+  if (choice.mode === "none" || choice.mode === "source") return true;
+  if (choice.mode === "existing") return choice.id !== "";
   const c = choice.credential;
   const kind = kindFor(repoUrl);
   if (c.name.trim() === "" || kind === null) return false;
@@ -101,15 +105,17 @@ export function choiceComplete(choice: RepositoryAccessChoice, repoUrl: string):
     : c.privateKey.trim() !== "" && c.knownHosts.trim() !== "";
 }
 
-// Runs `save` with the credential id the choice stands for (null: none),
+// Runs `save` with the credential id the choice stands for (null: none;
+// undefined: the source app's, for a clone),
 // creating the new credential first if the choice is one. If `save` fails,
 // the credential just created is deleted again, so a retry starts clean.
 export async function withRepositoryAccess<T>(
   choice: RepositoryAccessChoice,
   repoUrl: string,
   groups: string[],
-  save: (credentialId: string | null) => Promise<T>,
+  save: (credentialId: string | null | undefined) => Promise<T>,
 ): Promise<T> {
+  if (choice.mode === "source") return save(undefined);
   if (choice.mode === "none") return save(null);
   if (choice.mode === "existing") return save(choice.id);
   const c = choice.credential;

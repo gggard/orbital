@@ -9,6 +9,10 @@ registry.tls.enabled=true this lookup finds nothing yet even though the
 Secret is created moments later in the same install - see the `fail` below.
 */ -}}
 {{- $registryCACert := "" }}
+{{- $trustedCA := "" }}
+{{- if (and (include "orbital.trustedCAEnabled" .) (or .Values.baseImages.build .Values.baseImages.buildStatic)) }}
+{{- $trustedCA = include "orbital.trustedCAPem" . }}
+{{- end }}
 {{- if (and .Values.registry.tls.enabled (or .Values.baseImages.build .Values.baseImages.buildStatic)) }}
 {{- $tlsSecretName := include "orbital.registryTlsSecretName" . }}
 {{- $tlsSecret := lookup "v1" "Secret" .Release.Namespace $tlsSecretName }}
@@ -41,6 +45,10 @@ data:
   {{- if .Values.registry.tls.enabled }}
   ca.crt: |
 {{ $registryCACert | indent 4 }}
+  {{- end }}
+  {{- if $trustedCA }}
+  trusted-ca.crt: |
+{{ $trustedCA | trim | indent 4 }}
   {{- end }}
 {{- range .Values.baseImages.pythonVersions }}
 ---
@@ -77,7 +85,16 @@ spec:
             - sh
             - -c
             - |
+              {{- if $trustedCA }}
+              # trusted CA certificates: the image's roots and the admin's CAs,
+              # for buildkitd's pulls and (a secret, never in the image) pip
+              cat /etc/ssl/certs/ca-certificates.crt /etc/orbital/trusted-ca.crt > /tmp/ca-bundle.crt
+              export SSL_CERT_FILE=/tmp/ca-bundle.crt
+              {{- end }}
               buildctl-daemonless.sh build \
+                {{- if $trustedCA }}
+                --secret id=orbital-ca,src=/tmp/ca-bundle.crt \
+                {{- end }}
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
                 --opt build-arg:PYTHON_VERSION={{ . }} \
@@ -116,6 +133,11 @@ spec:
             - name: buildkitd-config
               mountPath: /etc/buildkit/certs/ca.crt
               subPath: ca.crt
+            {{- end }}
+            {{- if $trustedCA }}
+            - name: buildkitd-config
+              mountPath: /etc/orbital/trusted-ca.crt
+              subPath: trusted-ca.crt
             {{- end }}
       volumes:
         - name: ctx
@@ -161,6 +183,10 @@ data:
   ca.crt: |
 {{ $registryCACert | indent 4 }}
   {{- end }}
+  {{- if $trustedCA }}
+  trusted-ca.crt: |
+{{ $trustedCA | trim | indent 4 }}
+  {{- end }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -193,6 +219,11 @@ spec:
             - sh
             - -c
             - |
+              {{- if $trustedCA }}
+              # trusted CA certificates, for buildkitd's pulls
+              cat /etc/ssl/certs/ca-certificates.crt /etc/orbital/trusted-ca.crt > /tmp/ca-bundle.crt
+              export SSL_CERT_FILE=/tmp/ca-bundle.crt
+              {{- end }}
               buildctl-daemonless.sh build \
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
@@ -231,6 +262,11 @@ spec:
             - name: buildkitd-config
               mountPath: /etc/buildkit/certs/ca.crt
               subPath: ca.crt
+            {{- end }}
+            {{- if $trustedCA }}
+            - name: buildkitd-config
+              mountPath: /etc/orbital/trusted-ca.crt
+              subPath: trusted-ca.crt
             {{- end }}
       volumes:
         - name: ctx

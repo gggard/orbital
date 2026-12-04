@@ -60,7 +60,8 @@ tail logs to watch it, see [Monitoring](#monitoring-an-app) below).
 
 **Request body** (`AppCreate`): `slug` (DNS-safe, e.g. `my-app`), `repo_url`,
 `branch` (default `main`), `app_type` (`streamlit`, `python` or `static`,
-default `streamlit`; it can't change later), `public` (default `true`), `allowed_groups`, `secrets_toml`,
+default `streamlit`; it can't change later, but a
+[clone](#cloning-an-app-and-changing-its-type) can have another), `public` (default `true`), `allowed_groups`, `secrets_toml`,
 `hibernate_enabled`, `hibernate_after_seconds`, `git_credential_id` (a
 private repository, see [below](#deploying-from-a-private-repository)).
 
@@ -318,6 +319,55 @@ curl -sX POST "$BASE/apps/$APP_ID/rollback" -H 'Content-Type: application/json' 
 curl -sX POST "$BASE/apps/$APP_ID/deploy" -H 'Content-Type: application/json' \
   -d '{"commit": "4f1c0de5e3b8a7d6c9f0e1d2c3b4a5f6e7d8c9b0"}'
 curl -sX POST "$BASE/apps/$APP_ID/deploy"
+```
+
+### Cloning an app (and changing its type)
+
+`POST /apps/{id}/clone` creates an app from another one's settings. The
+body is `{"slug": "..."}` plus any `AppCreate` field to set instead of
+the source's value; it answers `201` with the new app, which builds like
+any new app.
+
+- **Copied**: `repo_url`, `branch`, `app_type` and the type's fields,
+  `python_version`, `public`, `allowed_groups`, `owner_groups`, `tags`,
+  the hibernation and poll settings, the secrets, `storage_size` (a new,
+  empty volume) and the git credential. A group or platform-wide
+  credential is reused if you may attach it and it fits the clone's
+  repository; an app's own credential (scope `app`) is copied as the
+  clone's own (named after the clone). Its access is tested, as on create.
+- **Not copied**: builds and images, scans, views and activity,
+  `pinned_commit`, the webhook token (the clone gets its own) and secret,
+  the volume's data.
+- An explicit `null` means the `AppCreate` default rather than the
+  source's value: `"secrets_toml": null` copies no secrets,
+  `"storage_size": null` no volume, `"git_credential_id": null` no
+  credential (a public repository).
+- The result is checked like `POST /apps`. A clone with another
+  `app_type` drops the source's build settings the new type doesn't take
+  (e.g. `main_file` for `static`); a `python` clone needs a
+  `start_command`. Secrets and storage hold data, so they are never
+  dropped silently: a `static` clone of an app that has them answers 422
+  until the body sets them to `null`.
+
+| Answer | When |
+|---|---|
+| `201` | the clone is created |
+| `403` | your role, a public clone where publishing is restricted, or `owner_groups` without one of your groups |
+| `404` | an app you can't see |
+| `409` | the slug is in use |
+| `422` | the clone isn't a valid app, or the source's git credential doesn't fit it or isn't one you may use (set `git_credential_id`) |
+
+Cloning needs the right to *manage* the source (its secrets are copied),
+with the creator role. Both apps' activity records it (`cloned from` /
+`cloned to`).
+
+```bash
+# a staging copy of an app, on another branch
+curl -sX POST "$BASE/apps/$APP_ID/clone" -H 'Content-Type: application/json' \
+  -d '{"slug": "sales-staging", "branch": "staging"}'
+# change a Streamlit app into a Python web app: clone it, then delete the original
+curl -sX POST "$BASE/apps/$APP_ID/clone" -H 'Content-Type: application/json' \
+  -d '{"slug": "sales-v2", "app_type": "python", "start_command": "python app.py"}'
 ```
 
 ### Push webhook
