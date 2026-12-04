@@ -46,7 +46,7 @@ _SUFFIXES = {
     "Pi": 2**50,
     "Ei": 2**60,
 }
-_QUANTITY_RE = re.compile(r"^(-?[0-9.]+)([a-zA-Z]*)$")
+_QUANTITY_RE = re.compile(r"(-?[0-9.]+)([a-zA-Z]*)")
 
 
 def parse_quantity(q: str | int | float) -> float:
@@ -56,7 +56,7 @@ def parse_quantity(q: str | int | float) -> float:
     """
     if isinstance(q, (int, float)):
         return float(q)
-    m = _QUANTITY_RE.match(q.strip())
+    m = _QUANTITY_RE.fullmatch(q.strip())
     if not m:
         raise ValueError(f"invalid quantity {q!r}")
     value, suffix = m.groups()

@@ -46,11 +46,12 @@ MAX_PRIVATE_KEY_LENGTH = 16384
 MAX_KNOWN_HOSTS_LENGTH = 16384
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_HOSTNAME = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*$")
-_USERNAME = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")
+# used with fullmatch: "^...$" with match also accepts a trailing "\n" (issue #377)
+_HOSTNAME = re.compile(rf"(?=.{{1,253}}\Z){_LABEL}(?:\.{_LABEL})*")
+_USERNAME = re.compile(r"[A-Za-z0-9._@+-]{1,100}")
 # printable ASCII without spaces: what tokens are made of (a newline would
 # end the askpass answer early, a space is never part of one)
-_TOKEN = re.compile(r"^[\x21-\x7e]+$")
+_TOKEN = re.compile(r"[\x21-\x7e]+")
 # scheme://user:password@ in any text, e.g. a URL echoed by git
 _URL_PASSWORD = re.compile(r"\b([a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+@", re.IGNORECASE)
 _SCHEME_URL = re.compile(r"^([a-z][a-z0-9+.-]*)://(?:[^@/]*@)?([^/:]+)", re.IGNORECASE)
@@ -103,7 +104,7 @@ def check_repo(kind: GitCredentialKind, host: str, repo_url: str) -> None:
 
 def normalize_host(value: str) -> str:
     host = value.strip().lower()
-    if not _HOSTNAME.match(host):
+    if not _HOSTNAME.fullmatch(host):
         raise CredentialError(
             "host must be the git host's name, e.g. github.com (no scheme, port or path)"
         )
@@ -111,7 +112,7 @@ def normalize_host(value: str) -> str:
 
 
 def check_username(value: str) -> str:
-    if not _USERNAME.match(value):
+    if not _USERNAME.fullmatch(value):
         raise CredentialError(
             "username may only contain letters, digits and . _ @ + - (at most 100)"
         )
@@ -124,7 +125,7 @@ def check_token(value: str) -> str:
         raise CredentialError(
             f"token must be {MIN_TOKEN_LENGTH} to {MAX_TOKEN_LENGTH} characters long"
         )
-    if not _TOKEN.match(token):
+    if not _TOKEN.fullmatch(token):
         raise CredentialError("token must not contain spaces, line breaks or non-ASCII characters")
     return token
 

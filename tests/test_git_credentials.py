@@ -246,13 +246,22 @@ def test_invalid_credentials_are_refused_without_echoing_the_secret(client, body
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("host", "https://github.com"), ("name", "-bad"), ("name", "a b"), ("kind", "password")],
+    [
+        ("host", "https://github.com"),
+        ("name", "-bad"),
+        ("name", "a b"),
+        ("kind", "password"),
+        # "^...$" with re.match accepted a value ending in "\n" (issue #377)
+        ("name", "cred\n"),
+        ("username", "u\n"),
+    ],
 )
 def test_invalid_fields(client, field, value):
     as_user(client, ALICE)
     body = {"name": "n", "kind": "https_token", "host": "github.com", "token": TOKEN, field: value}
     r = client.post(f"{API}/git-credentials", json=body)
     assert r.status_code == 422, r.text
+    assert client.get(f"{API}/git-credentials").json() == []
 
 
 def test_names_are_unique(client):

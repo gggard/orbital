@@ -78,6 +78,8 @@ def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
 @example(url="ssh://-oProxyCommand=id/x")
 @example(url="git@-oProxyCommand=id:x")
 @example(url="https://github.com/a/b\n--upload-pack=x")
+@example(url="https://github.com/a/b\n")
+@example(url="git@github.com:a/b\n")
 def test_an_accepted_repo_url_is_a_remote_url_git_cannot_read_as_an_option(url):
     app = _accepted(lambda: AppCreate(slug="a", repo_url=url))
     if app is None:
@@ -196,6 +198,7 @@ def _fresh(tmp_path_factory) -> Path:
 @example(main_file="app.py\nRUN id")
 @example(main_file="/abs/app.py")
 @example(main_file="-/0")
+@example(main_file="app.py\n")
 def test_an_accepted_main_file_is_the_streamlit_entrypoint_and_nothing_more(
     main_file, tmp_path_factory
 ):
@@ -223,6 +226,7 @@ def test_an_accepted_main_file_is_the_streamlit_entrypoint_and_nothing_more(
 @example(output_dir="../..")
 @example(output_dir="dist /etc")
 @example(output_dir="dist\nRUN id")
+@example(output_dir="dist\n")
 def test_an_accepted_output_dir_is_copied_and_nothing_more(output_dir, tmp_path_factory):
     app = _accepted(
         lambda: AppCreate(

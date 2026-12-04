@@ -125,7 +125,18 @@ def _error(fn, value) -> str:
 def test_host_is_a_bare_lowercase_hostname():
     assert gitcred.normalize_host(" GitHub.COM ") == "github.com"
     assert gitcred.normalize_host("git-1.internal") == "git-1.internal"
-    for bad in ("https://github.com", "github.com:22", "github.com/org", "-x.com", "a..b", ""):
+    longest = ".".join(["a" * 63] * 3 + ["a" * 61])  # 253 characters
+    assert gitcred.normalize_host(longest) == longest
+    for bad in (
+        "https://github.com",
+        "github.com:22",
+        "github.com/org",
+        "-x.com",
+        "a..b",
+        "",
+        "a\n.com",
+        ".".join(["a" * 63] * 4),
+    ):
         assert _error(gitcred.normalize_host, bad) == (
             "host must be the git host's name, e.g. github.com (no scheme, port or path)"
         )
@@ -134,7 +145,7 @@ def test_host_is_a_bare_lowercase_hostname():
 def test_username():
     assert gitcred.check_username("x-access-token") == "x-access-token"
     assert gitcred.check_username("me@example.com") == "me@example.com"
-    for bad in ("", "a b", "a:b", "x" * 101, "é"):
+    for bad in ("", "a b", "a:b", "x" * 101, "é", "u\n", "\nu"):
         assert _error(gitcred.check_username, bad) == (
             "username may only contain letters, digits and . _ @ + - (at most 100)"
         )

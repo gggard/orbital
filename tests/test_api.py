@@ -50,6 +50,36 @@ def test_invalid_slug_rejected(client):
     assert r.status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("slug", "demo\n"),
+        ("repo_url", "https://github.com/x/y\n"),
+        ("repo_url", "git@github.com:x/y\n"),
+        ("main_file", "app.py\n"),
+        ("main_file", "src/app.py\n"),
+        ("output_dir", "dist\n"),
+    ],
+)
+def test_a_trailing_newline_is_rejected(client, field, value):
+    # "^...$" with re.match accepted a value ending in "\n" (issue #377)
+    body = {"slug": "demo", "repo_url": "https://github.com/x/y", field: value}
+    if field == "output_dir":
+        body["app_type"] = "static"
+    r = client.post("/api/v1/apps", json=body)
+    assert r.status_code == 422, r.text
+    assert client.get("/api/v1/apps").json() == []
+
+
+@pytest.mark.parametrize(("field", "value"), [("main_file", "app.py\n"), ("output_dir", "dist\n")])
+def test_a_trailing_newline_is_rejected_on_update(client, field, value):
+    app_type = "static" if field == "output_dir" else "streamlit"
+    body = {"slug": "demo", "repo_url": "https://github.com/x/y", "app_type": app_type}
+    app_id = client.post("/api/v1/apps", json=body).json()["id"]
+    r = client.patch(f"/api/v1/apps/{app_id}", json={field: value})
+    assert r.status_code == 422, r.text
+
+
 def test_unsupported_python_version(client):
     r = client.post(
         "/api/v1/apps",

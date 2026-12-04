@@ -19,7 +19,9 @@ from .models import (
     Severity,
 )
 
-SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+# The validators below use fullmatch: with match, "^...$" also accepts a value
+# ending in "\n" ("$" matches just before a trailing newline; issue #377).
+SLUG_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 # Hard ceiling for the git poll interval. The platform minimum is checked in
 # the handler; without a maximum, an oversized value overflowed the integer
@@ -33,7 +35,7 @@ MAX_POLL_INTERVAL_SECONDS = 30 * 24 * 3600  # 30 days
 # Charset for main_file/output_dir: these get spliced into generated Dockerfile
 # instruction lines (see k8s/scripts.py), so they must never contain '"', '`',
 # '\' or newlines, which could break out of the intended instruction.
-PATH_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+PATH_SEGMENT_RE = re.compile(r"[A-Za-z0-9_.\-]+")
 
 
 def _relative_path(v: str, field: str) -> str:
@@ -48,7 +50,7 @@ def _relative_path(v: str, field: str) -> str:
             raise ValueError(f"{field} must not contain empty path segments")
         if segment == "..":
             raise ValueError(f"{field} must not contain '..' segments")
-        if not PATH_SEGMENT_RE.match(segment):
+        if not PATH_SEGMENT_RE.fullmatch(segment):
             raise ValueError(f"{field} may only contain letters, digits, '.', '_', '-' and '/'")
     return v
 
@@ -70,17 +72,17 @@ def _file_path(v: str, field: str) -> str:
 _HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?"
 _USER = r"[A-Za-z0-9_][A-Za-z0-9_.+-]*"
 REPO_URL_RE = re.compile(
-    rf"^(?:(?:https?|ssh)://(?:{_USER}(?::[^@/\s]*)?@)?{_HOST}(?::[0-9]{{1,5}})?/"
-    rf"|{_USER}@{_HOST}:(?!-))[^\s]+$"
+    rf"(?:(?:https?|ssh)://(?:{_USER}(?::[^@/\s]*)?@)?{_HOST}(?::[0-9]{{1,5}})?/"
+    rf"|{_USER}@{_HOST}:(?!-))[^\s]+"
 )
 MAX_REPO_URL_LENGTH = 2048
-CREDENTIAL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+CREDENTIAL_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 MAX_BRANCH_LENGTH = 255
 _BRANCH_FORBIDDEN = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|//")
 
 
 def _repo_url(v: str) -> str:
-    if len(v) > MAX_REPO_URL_LENGTH or not REPO_URL_RE.match(v):
+    if len(v) > MAX_REPO_URL_LENGTH or not REPO_URL_RE.fullmatch(v):
         raise ValueError(
             "repo_url must be a remote git URL: https://host/path, ssh://host/path "
             "or user@host:path"
@@ -255,7 +257,7 @@ class AppCreate(_AppFieldChecks):
     @field_validator("slug")
     @classmethod
     def slug_dns_safe(cls, v: str) -> str:
-        if not SLUG_RE.match(v):
+        if not SLUG_RE.fullmatch(v):
             raise ValueError("slug must be lowercase DNS-safe: [a-z0-9-]")
         return v
 
@@ -561,7 +563,7 @@ class GitCredentialCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def name_safe(cls, v: str) -> str:
-        if not CREDENTIAL_NAME_RE.match(v):
+        if not CREDENTIAL_NAME_RE.fullmatch(v):
             raise ValueError(
                 "name may only contain letters, digits, '.', '_' and '-' "
                 "(starting with a letter or digit)"

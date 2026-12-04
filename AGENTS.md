@@ -100,6 +100,10 @@ And by habit:
 
 ## Pitfalls seen before
 
+- Validate with `pattern.fullmatch(value)`, not `^...$` with `.match()`:
+  `$` also matches before a trailing `\n`, so `"demo\n"` passed as a slug
+  (issue #377).
+
 - Hypothesis state machines must draw the same way on replay: pick by index
   in creation order, not from collections keyed by random ids.
 - The build scripts (`k8s/scripts.py`) run under dash in CI and busybox in
