@@ -28,7 +28,7 @@ env:
   PROFILE: orbital-e2e
   # the release the upgrade job upgrades from: the latest published one
   # (docs/DEVELOPMENT.md, Releasing)
-  UPGRADE_FROM: 0.3.2
+  UPGRADE_FROM: 0.4.0
 
 jobs:
   cluster:
@@ -276,6 +276,13 @@ jobs:
             --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
+          # from 0.4.0 on, that release's values put app images in the chart's
+          # registry, which nodes pull as localhost:5001 through its
+          # e2e/registry-proxy.yaml; earlier releases used minikube's addon
+          if git show "v$UPGRADE_FROM:e2e/registry-proxy.yaml" > previous-registry-proxy.yaml 2> /dev/null; then
+            kubectl apply -f previous-registry-proxy.yaml
+            kubectl -n kube-system rollout status ds/orbital-registry-proxy --timeout=5m
+          fi
 
       - name: Install the previous and current CLIs
         env:
@@ -347,7 +354,8 @@ jobs:
             --set secrets.encryptionKey="$ORBITAL_E2E_ENCRYPTION_KEY" \
             --wait --wait-for-jobs --timeout 25m
           kubectl -n orbital-platform rollout status deploy/orbital-control-plane --timeout=5m
-          # apps built from now on go to the chart's registry (minikube-values.yaml)
+          # apps built from now on go to the chart's registry (minikube-values.yaml):
+          # this commit's proxy, whether or not the previous release had one
           kubectl apply -f e2e/registry-proxy.yaml
           kubectl -n kube-system rollout status ds/orbital-registry-proxy --timeout=5m
           date -u +"%T control plane rolled out" >> upgrade-timeline.txt
