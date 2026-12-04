@@ -73,11 +73,12 @@ As implemented, console roles are **admin**, **creator** (the Developer persona)
 - **FR-1.3** Deploys are asynchronous; the dashboard shows the state machine (§7.2) and streams build logs.
 - **FR-1.4** Redeploying the same app replaces the running version with zero-config rollover (new pods must be Ready before old pods terminate).
 - **FR-1.5** The platform retains the last N (default 5) built images per app to support one-click rollback.
+- **FR-1.6** A rollback redeploys one of the app's last N succeeded builds without rebuilding (its image, by digest), and a deploy can build a given commit instead of the branch head. Either pins the app to that commit: pushes and polling don't redeploy it (FR-2.1, FR-2.2), and a rebuild (a settings change) builds the pinned commit, until a deploy without a commit unpins it. An image the registry no longer has ends the rollback in `DeployFailed`, saying so.
 
 ### 4.2 Automatic redeploys
 
-- **FR-2.1** Each app has a unique webhook endpoint (`POST /webhooks/apps/{id}/{token}`) accepting generic, GitHub, GitLab, and Gitea push payloads. A push to the tracked branch triggers a redeploy; pushes to other refs, other events, and a push of the commit the app already runs or is building are acknowledged and ignored. A body that isn't a git host's payload (a generic sender) always redeploys. A push received during a build schedules a redeploy once that build ends. An optional per-app webhook secret makes the git host's signature mandatory (HMAC-SHA256 `X-Hub-Signature-256` / `X-Gitea-Signature`, or GitLab's `X-Gitlab-Token`).
-- **FR-2.2** As a fallback for git hosts that cannot deliver webhooks into the cluster, per-app polling can be enabled (configurable interval, default 10 min, platform-configurable minimum 1 min) comparing the remote branch head to the deployed commit.
+- **FR-2.1** Each app has a unique webhook endpoint (`POST /webhooks/apps/{id}/{token}`) accepting generic, GitHub, GitLab, and Gitea push payloads. A push to the tracked branch triggers a redeploy; pushes to other refs, other events, and a push of the commit the app already runs or is building are acknowledged and ignored. A body that isn't a git host's payload (a generic sender) always redeploys. A push received during a build schedules a redeploy once that build ends. Pushes to a pinned app (FR-1.6) are ignored. An optional per-app webhook secret makes the git host's signature mandatory (HMAC-SHA256 `X-Hub-Signature-256` / `X-Gitea-Signature`, or GitLab's `X-Gitlab-Token`).
+- **FR-2.2** As a fallback for git hosts that cannot deliver webhooks into the cluster, per-app polling can be enabled (configurable interval, default 10 min, platform-configurable minimum 1 min) comparing the remote branch head to the deployed commit. A pinned app (FR-1.6) is not polled.
 - **FR-2.3** If the changed commit does not touch the dependency file (§4.3) or the Python version, the build reuses the cached dependency layer — only the code layer is rebuilt (fast path). Dependency changes trigger a full dependency install.
 - **FR-2.4** Redeploy triggers are rate-limited per app (default: max 5 per minute); excess triggers are coalesced into one trailing redeploy.
 
@@ -284,11 +285,12 @@ stateDiagram-v2
     Deploying --> DeployFailed: crash loop / image pull error
     Deploying --> Building: redeploy triggered
     DeployFailed --> Building: new push / retry
-    DeployFailed --> Deploying: reboot / secrets changed
+    DeployFailed --> Deploying: reboot / secrets changed / rollback
     Running --> Building: redeploy triggered
-    Running --> Deploying: reboot / secrets changed / routing change
+    Running --> Deploying: reboot / secrets changed / routing change / rollback
     Running --> Sleeping: idle > timeout
-    Sleeping --> Deploying: wake request
+    Sleeping --> Deploying: wake request / rollback
+    BuildFailed --> Deploying: rollback
     Sleeping --> Building: redeploy triggered
     Created --> BuildFailed: branch can't be resolved
     Running --> BuildFailed: redeploy, branch can't be resolved
@@ -306,7 +308,9 @@ stateDiagram-v2
 ```
 
 A reboot or a secrets change restarts the current image in place (`Deploying`,
-no rebuild); a redeploy always builds. `Deleting` is final: nothing moves an
+no rebuild); a redeploy always builds. A rollback deploys an earlier build's
+image (`Deploying`, no rebuild), from any state but `Building`, and pins the
+app to that build's commit until the next deploy (FR-1.6). `Deleting` is final: nothing moves an
 app out of it except the delete completing. Every transition the reconciler
 and API make is checked against this diagram by `tests/test_reconciler_model.py`.
 
@@ -326,7 +330,7 @@ All endpoints under `/api/v1`, authenticated by dashboard session or personal AP
 | `DELETE /apps/{id}` | Delete app and all resources |
 | `POST /apps/{id}/deploy` | Trigger redeploy (optional `commit`) |
 | `POST /apps/{id}/reboot` | Restart pods without rebuild |
-| `POST /apps/{id}/rollback` | Redeploy a previous retained image |
+| `POST /apps/{id}/rollback` | Redeploy a previous retained image (`build_id`) |
 | `GET /apps/{id}/logs?follow=true` | Stream runtime logs (SSE) |
 | `GET /apps/{id}/metrics` | CPU/memory usage series vs. limits (FR-5.6; needs metrics-server), and the persistent volume's usage (FR-5.7; needs Prometheus) |
 | `GET /apps/{id}/builds` / `GET /builds/{id}/logs` | Build history / build logs |

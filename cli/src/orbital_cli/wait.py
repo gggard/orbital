@@ -13,7 +13,9 @@ reconciler does the work on its next tick, so waiting means polling
 3. If the reconciler cleared the request without starting a build and the
    app is `build_failed`, the build never started (e.g. the branch could not
    be resolved).
-4. While `restart_pending` is set, new secrets are saved but the app still
+4. A rollback is done when it's picked up and the app runs the build it
+   asked for.
+5. While `restart_pending` is set, new secrets are saved but the app still
    runs with the old ones: a `running` app hasn't settled yet. (Servers that
    predate the field report nothing; waiting then can't see the restart.)
 """
@@ -234,6 +236,32 @@ def wait_for_reboot(client: Client, before: dict, *, timeout: float, progress: b
             return app
         if picked_up and state in FAILED_STATES:
             raise failure(client, app, logs_shown=True)
+        poller.tick()
+
+
+def wait_for_rollback(
+    client: Client, before: dict, build_id: str, *, timeout: float, progress: bool = True
+) -> dict:
+    """Wait for the rollback to `build_id` requested after the `before`
+    snapshot: picked up (no rollback pending), then running that build."""
+    app_id, slug = before["id"], before["slug"]
+    poller = Poller(timeout, f"{slug} to roll back")
+    reporter = _Progress(slug, progress)
+    while True:
+        app = poller.get(client, f"/apps/{app_id}")
+        reporter.report(app)
+        if not _pending(app, "rollback"):
+            if app.get("current_build_id") != build_id:
+                raise CliError(
+                    f"app {slug} left build {build_id} (another deploy or rollback "
+                    f"replaced it): now {app['state']} on build {app.get('current_build_id')}",
+                    ExitCode.FAILED,
+                )
+            if app["state"] == "running" and not _restart_pending(app):
+                return app
+            if app["state"] in FAILED_STATES:
+                # the build's own log tells nothing about why its image didn't run
+                raise failure(client, app, logs_shown=True)
         poller.tick()
 
 

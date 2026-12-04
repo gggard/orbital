@@ -3,7 +3,7 @@ import tomllib
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,6 +17,7 @@ from ..models import (
     AppState,
     AppType,
     Build,
+    BuildPhase,
     GitCredentialScope,
     PendingAction,
     ScanResult,
@@ -29,10 +30,12 @@ from ..schemas import (
     AppOut,
     AppUpdate,
     BuildOut,
+    DeployIn,
     MetricsLimits,
     MetricsOut,
     MetricsPoint,
     RestartInfo,
+    RollbackIn,
     ScanOut,
     SecretsIn,
     StorageUsage,
@@ -125,6 +128,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         restart_pending=app.restart_pending,
         error=app.error,
         current_build_id=app.current_build_id,
+        pinned_commit=app.pinned_commit,
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,
         url=settings.app_url(app.slug),
         webhook_path=f"/webhooks/apps/{app.id}/{app.webhook_token}",
@@ -306,6 +310,10 @@ def _apply_rebuild_fields(app: App, payload: AppUpdate, settings: Settings) -> b
                 raise HTTPException(422, f"unsupported python version {value!r}")
             setattr(app, field, value)
             needs_rebuild = True
+            if field == "branch":
+                # another branch to track: its head, not the pinned commit
+                # (issue #355); the other fields rebuild the pinned commit
+                app.pinned_commit = None
     return needs_rebuild
 
 
@@ -460,13 +468,79 @@ def deploy_app(
     app_id: str,
     db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
+    payload: Annotated[DeployIn | None, Body()] = None,
 ):
+    """Build and deploy the head of the app's branch, or with `commit`, that
+    commit: the app is then pinned to it (issue #355). Either way, a pinned
+    app is pinned to what this deploy builds."""
     app = _changeable(db, app_id, user)
     if app.state == AppState.building:
         raise HTTPException(409, "a build is already in progress")
+    commit = payload.commit if payload else None
+    if commit is not None:
+        activity.record(
+            db, app.slug, f"deploy of commit {commit[:12]} (pinned)", "info", user.email
+        )
+    elif app.pinned_commit is not None:
+        activity.record(db, app.slug, f"unpinned: deploying {app.branch}", "info", user.email)
+    app.pinned_commit = commit
     app.pending_action = PendingAction.deploy
     app.requested_by = user.email
+    if commit is not None:
+        return {"status": f"deploy of commit {commit[:12]} scheduled"}
     return {"status": "deploy scheduled"}
+
+
+def redeployable_builds(app: App, settings: Settings) -> set[str]:
+    """The ids of the builds a rollback may redeploy: the app's latest
+    `rollback_builds` succeeded builds (SPEC FR-1.5), whose images the
+    registry is expected to keep (docs/ADMIN.md, "Registry hygiene")."""
+    succeeded = [b.id for b in app.builds if b.phase == BuildPhase.succeeded and b.image]
+    return set(succeeded[-settings.rollback_builds :])
+
+
+@router.post(
+    "/apps/{app_id}/rollback",
+    status_code=202,
+    responses={
+        404: {"description": "unknown app, or the build isn't one of the app's"},
+        409: {
+            "description": "a build is in progress, the app is being deleted, or the build "
+            "isn't one of the app's latest succeeded builds"
+        },
+    },
+)
+def rollback_app(
+    app_id: str,
+    payload: RollbackIn,
+    db: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Redeploy one of the app's earlier builds, without rebuilding (issue
+    #355): its image, by digest. The app is pinned to the build's commit, so
+    that pushes and the git poll don't redeploy the branch head over it; the
+    next deploy unpins it."""
+    app = _changeable(db, app_id, user)
+    if app.state == AppState.building:
+        raise HTTPException(409, "a build is in progress: wait for it to finish")
+    build = db.get(Build, payload.build_id)
+    if build is None or build.app_id != app.id:
+        raise HTTPException(404, "build not found")
+    if build.id not in redeployable_builds(app, settings):
+        raise HTTPException(
+            409,
+            f"build {build.id} can't be redeployed: only the app's latest "
+            f"{settings.rollback_builds} succeeded builds can",
+        )
+    app.current_build_id = build.id
+    app.current_image = build.image
+    app.pinned_commit = build.commit_sha
+    app.pending_action = PendingAction.rollback
+    app.requested_by = user.email
+    sha = f" ({build.commit_sha[:12]})" if build.commit_sha else ""
+    activity.record(db, app.slug, f"rollback to build {build.id}{sha}", "warning", user.email)
+    return {"status": f"rollback to build {build.id} scheduled"}
 
 
 @router.post("/apps/{app_id}/reboot", status_code=202)
@@ -501,10 +575,15 @@ def wake_app(
 def list_builds(
     app_id: str,
     db: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _visible(db, app_id, user)
-    return list(app.builds)
+    redeployable = redeployable_builds(app, settings)
+    return [
+        BuildOut.model_validate(b).model_copy(update={"redeployable": b.id in redeployable})
+        for b in app.builds
+    ]
 
 
 @router.get("/apps/{app_id}/builds/{build_id}/logs", response_class=PlainTextResponse)

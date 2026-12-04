@@ -171,6 +171,10 @@ def _init_containers(
         *mounts,
         {"name": "scripts", "mountPath": "/etc/passwd", "subPath": "passwd", "readOnly": True},
     ]
+    if app.pinned_commit and app.pinned_commit == build.commit_sha:
+        # a given commit (issue #355): fetched by id if the clone doesn't
+        # have it, and the build fails if it can't be
+        fetch_env.append({"name": "COMMIT_PINNED", "value": "true"})
     if auth is not None:
         fetch_env += [
             {"name": "ORBITAL_GIT_CREDENTIAL_DIR", "value": GIT_CREDENTIAL_DIR},

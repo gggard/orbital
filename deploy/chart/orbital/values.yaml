@@ -87,6 +87,10 @@ builds:
   # docs/ADMIN.md.
   rootless: true
   timeoutSeconds: 900
+  # Rollback (docs/ADMIN.md, "Registry hygiene"): how many of an app's
+  # latest succeeded builds can be redeployed without rebuilding. Keep at
+  # least this many images per app when you prune the registry.
+  rollbackBuilds: 5
   # System packages (docs/ADMIN.md, "System packages"): the Debian packages a
   # Streamlit app may install by listing them in a packages.txt, installed
   # from the base image's Debian release. Empty (the default): packages.txt

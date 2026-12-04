@@ -151,6 +151,7 @@ _APPS_NEW_COLUMNS = [
     ("storage_size", "VARCHAR(20)", None),
     ("start_command", "VARCHAR(500)", None),
     ("health_path", "VARCHAR(200)", None),
+    ("pinned_commit", "VARCHAR(40)", None),
 ]
 # Columns that used to be NOT NULL (streamlit-only fields, now optional so
 # static apps can leave them unset).
@@ -193,13 +194,15 @@ def _migrate_apps_table(engine, models) -> None:
 
 def _migrate_enum_values(engine, models) -> None:
     """Add the values new to an enum to its PostgreSQL type (create_all only
-    creates missing types): AppType.python (issue #361). SQLite stores enums
+    creates missing types): AppType.python (issue #361),
+    PendingAction.rollback (issue #355). SQLite stores enums
     as plain strings, with no list of values to update. ADD VALUE runs
     outside a transaction: a value added in one can't be used before it
     commits."""
     if engine.dialect.name != "postgresql":
         return
-    for column in (models.App.__table__.c.app_type,):
+    apps = models.App.__table__.c
+    for column in (apps.app_type, apps.pending_action):
         enum_type = column.type
         with engine.connect() as conn:
             existing = set(

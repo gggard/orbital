@@ -2,8 +2,9 @@
 
 A Hypothesis state machine interleaves random
 
-- user actions through the real API: create, deploy, reboot, delete, wake,
-  secrets, settings changes, persistent storage added or grown;
+- user actions through the real API: create, deploy (of the branch head or
+  of a given commit), rollback, reboot, delete, wake, secrets, settings
+  changes, persistent storage added or grown;
 - cluster outcomes on an in-memory Kubernetes (tests/fake_k8s.py): builds
   and scans finishing or failing, rollouts becoming ready, crash loops,
   Kubernetes API errors, idle apps, new commits, volumes that can't grow;
@@ -15,7 +16,9 @@ and checks after every step that:
   parsed: it is the authoritative list);
 - `current_build_id` always names one of the app's own builds;
 - a reconciler tick only builds an app it was asked to build (so secrets
-  changes, reboots and wakes never rebuild);
+  changes, reboots, wakes and rollbacks never rebuild), and builds a pinned
+  app's commit (issue #355);
+- a push never redeploys a pinned app;
 - every build Job in the cluster has its Build record (none orphaned), and
   every Build marked running has its Job;
 - an app that's gone left nothing behind in the cluster;
@@ -148,6 +151,27 @@ class ReconcilerMachine(RuleBasedStateMachine):
     def deploy(self, app):
         assert self.api.post(f"/api/v1/apps/{app}/deploy").status_code in (202, 404, 409)
 
+    @rule(app=apps, commit=st.sampled_from(["c" * 40, "d" * 40]))
+    def deploy_commit(self, app, commit):
+        r = self.api.post(f"/api/v1/apps/{app}/deploy", json={"commit": commit})
+        assert r.status_code in (202, 404, 409), r.text
+
+    @rule(app=apps, pick=st.integers(0, 7))
+    def rollback(self, app, pick):
+        """Redeploy one of the app's builds, picked by index in creation
+        order (the same choice on replay): accepted exactly when it's one of
+        the latest succeeded ones and the app isn't building or deleting."""
+        current = self.api.get(f"/api/v1/apps/{app}")
+        if current.status_code == 404:
+            return
+        builds = self.api.get(f"/api/v1/apps/{app}/builds").json()
+        if not builds:
+            return
+        build = builds[pick % len(builds)]
+        r = self.api.post(f"/api/v1/apps/{app}/rollback", json={"build_id": build["id"]})
+        busy = current.json()["state"] in ("building", "deleting")
+        assert r.status_code == (202 if build["redeployable"] and not busy else 409), r.text
+
     @rule(app=apps)
     def reboot(self, app):
         assert self.api.post(f"/api/v1/apps/{app}/reboot").status_code in (202, 404, 409)
@@ -185,12 +209,14 @@ class ReconcilerMachine(RuleBasedStateMachine):
         r = self.api.get(f"/api/v1/apps/{app}")
         if r.status_code == 404:
             return
+        before = r.json()
         payload = {"ref": f"refs/heads/{branch}", "after": CURRENT["heads"][branch]}
-        r = self.api.post(
-            r.json()["webhook_path"], json=payload, headers={"X-GitHub-Event": "push"}
-        )
+        r = self.api.post(before["webhook_path"], json=payload, headers={"X-GitHub-Event": "push"})
         # 404: deleted in between; 429: the per-app webhook rate limit
         assert r.status_code in (202, 404, 429), r.text
+        if before["pinned_commit"] and before["pending_action"] != "deploy":
+            after = self.api.get(f"/api/v1/apps/{app}").json()
+            assert after["pending_action"] != "deploy", "a push redeployed a pinned app"
 
     # -- cluster outcomes ------------------------------------------------------------
 
@@ -258,6 +284,10 @@ class ReconcilerMachine(RuleBasedStateMachine):
                     f"a build started for {app_id} without a deploy request "
                     f"(pending_action={was and was.pending_action.value})"
                 )
+                if was.pinned_commit:
+                    newest = max((b for b in builds_after if b.app_id == app_id),
+                                 key=lambda b: b.created_at)  # fmt: skip
+                    assert newest.commit_sha == was.pinned_commit, (app_id, newest.commit_sha)
 
     # -- invariants ------------------------------------------------------------------
 

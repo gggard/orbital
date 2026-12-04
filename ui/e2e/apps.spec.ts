@@ -100,6 +100,51 @@ test.describe("New app dialog", () => {
   });
 });
 
+test.describe("rollback", () => {
+  test("redeploys an earlier build from the Builds tab and pins the app", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("rb"),
+      repo_url: "https://github.com/acme/rollback",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+    // a second release
+    await page.getByRole("button", { name: "Redeploy", exact: true }).click();
+    await openTab(page, "Builds");
+    const rows = page.getByRole("row").filter({ hasText: "succeeded" });
+    await expect(rows).toHaveCount(2, { timeout: 30_000 });
+    await expectRunning(page);
+    // newest first: the current build has no redeploy button, the first one has
+    await expect(rows.first()).toContainText("current");
+    await expect(rows.first().getByRole("button", { name: "Redeploy this build" })).toHaveCount(0);
+    const first = rows.last();
+    const firstId = (await first.getByRole("cell").first().innerText()).trim();
+
+    await first.getByRole("button", { name: "Redeploy this build" }).click();
+    const dialog = page.getByRole("dialog", { name: `Redeploy build ${firstId}?` });
+    await expect(dialog).toContainText("pinned to that commit");
+    await dialog.getByRole("button", { name: "Redeploy" }).click();
+    await expect(page.getByText(`rolling back to build ${firstId}`)).toBeVisible();
+
+    // back on the first build, without a new one, and pinned
+    await expect(rows.last()).toContainText("current", { timeout: 30_000 });
+    await expect(rows).toHaveCount(2);
+    await expectRunning(page);
+    await expect(page.getByRole("alert").filter({ hasText: "Pinned to commit" })).toContainText(
+      `(build ${firstId})`,
+    );
+    await openTab(page, "Overview");
+    await expect(page.getByTestId("older-build")).toBeVisible();
+
+    // a redeploy unpins: a third build, of the branch head
+    await page.getByRole("button", { name: "Redeploy", exact: true }).click();
+    await expect(page.getByText(/Pinned to commit/)).toBeHidden({ timeout: 30_000 });
+    await openTab(page, "Builds");
+    await expect(rows).toHaveCount(3, { timeout: 30_000 });
+    await expect(rows.first()).toContainText("current");
+  });
+});
+
 test.describe("private repositories", () => {
   test("a new credential that can't read the repository creates nothing", async ({ page, request }) => {
     // .invalid never resolves: the access test fails, whatever the network

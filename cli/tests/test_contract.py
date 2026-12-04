@@ -102,6 +102,39 @@ def test_lifecycle_conflicts(cli, server):
     assert cli("scans", "run", "demo").exit_code == 5  # no image yet
 
 
+def test_rollback_and_deploy_a_commit(cli, server):
+    """The request bodies the server takes (issue #355); the reconciler's
+    side is tests/test_rollback.py."""
+    from orbital import db
+    from orbital.models import App, AppState, Build, BuildPhase
+
+    cli("apps", "create", "demo", "--repo", "https://github.com/x/y")
+    app_id = json.loads(cli("apps", "get", "demo").stdout)["id"]
+    assert cli("rollback", "demo").exit_code == 4  # no build yet
+    r = cli("deploy", "demo", "--commit", "abc")
+    assert r.exit_code == 6 and "40-character" in r.stderr, r.output  # 422
+    r = cli("deploy", "demo", "--commit", "AB" * 20)
+    assert r.exit_code == 0, r.output
+    assert json.loads(cli("apps", "get", "demo").stdout)["pinned_commit"] == "ab" * 20
+
+    with db.session_scope() as s:
+        for n, sha in enumerate(("a" * 40, "b" * 40)):
+            build = Build(app_id=app_id, commit_sha=sha, phase=BuildPhase.succeeded,
+                          image=f"registry.local/app@sha256:{n:064}")  # fmt: skip
+            s.add(build)
+            s.flush()
+        app = s.get(App, app_id)
+        app.current_build_id, app.state = build.id, AppState.running
+    builds = json.loads(cli("builds", "list", "demo").stdout)
+    assert [b["redeployable"] for b in builds] == [True, True]
+    r = cli("rollback", "demo")  # the one before the current build
+    assert r.exit_code == 0, r.output
+    app = json.loads(cli("apps", "get", "demo").stdout)
+    assert (app["pending_action"], app["pinned_commit"]) == ("rollback", "a" * 40)
+    assert app["current_build_id"] == builds[-1]["id"]  # (newest first)
+    assert cli("rollback", "demo", "nope").exit_code == 4
+
+
 def test_secrets_round_trip(cli, server):
     cli("apps", "create", "demo", "--repo", "https://github.com/x/y")
     assert cli("secrets", "set", "demo", "-f", "-", input='KEY = "v"\n').exit_code == 0

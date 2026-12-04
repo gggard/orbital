@@ -747,7 +747,8 @@ shown there.
 - **On push**: in Settings → *Deploy webhook*, copy the webhook URL into your
   git host (GitHub/GitLab/Gitea → Webhooks, trigger on push). Every push to
   the tracked branch redeploys automatically; pushes to other branches and
-  tags are ignored, and so is a push of the commit the app already runs. A
+  tags are ignored, and so is a push of the commit the app already runs, and
+  any push while the app is [pinned](#rolling-back). A
   push that arrives during a build is deployed by the next build, which
   starts as soon as the current one ends.
 - **Webhook secret** (recommended): in the same section, *Generate secret*
@@ -762,6 +763,9 @@ shown there.
   set by your admin) and redeploys when it has moved. You can shorten the
   interval, down to a platform-wide minimum shown in Settings.
 - **Manually**: the **Redeploy** button rebuilds from the branch head.
+  The CLI and the API can build a given commit instead
+  (`orbital deploy APP --commit SHA`, a full 40-character commit id): the
+  app is then pinned to it, as after a rollback.
 - **Reboot** restarts the app without rebuilding (clears memory and
   `st.cache_*`).
 - Changing branch / main file / Python version / start command in
@@ -770,6 +774,39 @@ shown there.
   new credential.
 
 ![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
+
+### Rolling back
+
+When a release goes wrong, go back to an earlier build without rebuilding
+it: in the **Builds** tab, *Redeploy this build* on a succeeded build, then
+confirm. The app runs that build's image again within seconds, the very
+image it ran before. This works from any state but *building*: a failed
+build, a crash-looping app, or a sleeping one, which wakes up.
+
+![Redeploying an earlier build from the Builds tab](images/user-app-rollback.png)
+
+The app's latest five succeeded builds can be redeployed (your admin may
+keep more or fewer). If the registry no longer has a build's image, the
+rollback ends in *deploy failed* and says so; redeploy to build afresh.
+
+After a rollback the app is **pinned** to that build's commit, so that the
+next push doesn't undo the rollback:
+
+- pushes to the branch and the git poll don't redeploy it (the webhook
+  answers `ignored (the app is pinned ...)`);
+- a settings change that rebuilds the app (main file, Python version,
+  start command...) builds the pinned commit, not the branch head;
+- **Redeploy** (or `orbital deploy`) unpins it and builds the head of the
+  branch again, as does changing the branch.
+
+The page says when the app is pinned, and the overview's *Current build*
+card says when it runs an older build than the latest.
+
+![A pinned app: the notice, and the current build older than the latest](images/user-app-pinned.png)
+
+From the CLI: `orbital rollback APP` redeploys the succeeded build before
+the current one, `orbital rollback APP BUILD` a given one (`orbital builds
+list APP` shows which can be redeployed), and `--wait` blocks until it runs.
 
 ## 3. Secrets
 

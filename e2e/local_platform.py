@@ -43,8 +43,10 @@ class SimulatedReconciler(threading.Thread):
     """Stands in for orbital.k8s.reconciler (which needs a cluster), writing
     the same state transitions to the database:
 
-    pending deploy -> building (new Build row) -> deploying -> running,
-    or build_failed when the branch is named "broken"; pending reboot or
+    pending deploy -> building (new Build row, of the pinned commit if the
+    app has one) -> deploying -> running, or build_failed when the branch is
+    named "broken"; pending rollback (the API set the earlier build's image)
+    -> deploying -> running; pending reboot or
     new secrets or storage (restart_pending) -> deploying -> running; wake request on
     a sleeping app -> deploying -> running; pending delete -> row removed.
     Apps whose slug starts with "frozen" are never touched (to exercise
@@ -95,6 +97,14 @@ class SimulatedReconciler(threading.Thread):
                         PendingAction.none,
                         None,
                     )
+                elif app.pending_action == PendingAction.rollback:
+                    # the image the API set: no build (issue #355)
+                    app.state, app.pending_action, app.error = (
+                        AppState.deploying,
+                        PendingAction.none,
+                        None,
+                    )
+                    app.secrets_dirty = False
                 elif app.state == AppState.building:
                     build = session.get(Build, app.current_build_id)
                     build.finished_at = datetime.now(UTC)
@@ -113,7 +123,7 @@ class SimulatedReconciler(threading.Thread):
                         )
                     else:
                         build.phase = BuildPhase.succeeded
-                        app.current_image = f"registry.local/app-{app.id}:{build.id}"
+                        build.image = app.current_image = f"registry.local/app-{app.id}:{build.id}"
                         app.state = AppState.deploying
                 elif app.state == AppState.deploying:
                     app.state = AppState.running
@@ -125,9 +135,15 @@ class SimulatedReconciler(threading.Thread):
                     app.state, app.wake_requested_at = AppState.deploying, None
 
     def _commit(self, app) -> str:
+        if app.pinned_commit:  # a deploy of a given commit, or a pinned app
+            return app.pinned_commit
         if not self.demo:
             return "0" * 40
-        return hashlib.sha1(f"{app.repo_url}@{app.branch}".encode()).hexdigest()
+        # the demo's branches move: each build of an app has its own commit
+        n = len(app.builds)
+        return hashlib.sha1(
+            f"{app.repo_url}@{app.branch}{f'#{n}' if n else ''}".encode()
+        ).hexdigest()
 
 
 @dataclass

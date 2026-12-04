@@ -107,7 +107,8 @@ source_paths = [
     "src/orbital/k8s/reconciler.py",
     "src/orbital/k8s/resources.py",
 ]
-also_copy = ["src/"]
+# (SPEC.md: test_rollback.py drives the model test's machine, which reads §6)
+also_copy = ["src/", "SPEC.md"]
 # log statements: what they say can't change what the code does
 do_not_mutate_patterns = ['^\s*log\.(debug|info|warning|error|exception)\(']
 # the unit tests that exercise them (fast, in-process and deterministic: no
@@ -153,5 +154,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_gitcred.py",
     "tests/test_git_credentials.py",
     "tests/test_python_apps.py",
+    "tests/test_rollback.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

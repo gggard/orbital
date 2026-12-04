@@ -50,6 +50,8 @@ BUILD_COLUMNS = [
     Column("COMMIT", lambda b: (b.get("commit_sha") or "")[:10] or None),
     Column("STARTED", lambda b: ago(b.get("created_at"))),
     Column("FINISHED", lambda b: ago(b.get("finished_at")) if b.get("finished_at") else None),
+    # one of the latest succeeded builds: `orbital rollback APP BUILD` (issue #355)
+    Column("ROLLBACK", lambda b: "yes" if b.get("redeployable") else None),
     Column("ERROR", lambda b: b["error"].splitlines()[0][:60] if b.get("error") else None),
 ]
 

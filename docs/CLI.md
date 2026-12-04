@@ -411,7 +411,8 @@ repository's credential; its access is tested first), `--no-git-credential`
 
 | Command | Description |
 |---|---|
-| `orbital deploy APP [--wait] [--follow] [--timeout DUR]` | Rebuild from the branch head and redeploy |
+| `orbital deploy APP [--commit SHA] [--wait] [--follow] [--timeout DUR]` | Rebuild from the branch head and redeploy; unpins the app. `--commit` builds that commit (a full 40-character id) instead, and pins the app to it |
+| `orbital rollback APP [BUILD] [--wait] [--timeout DUR]` | Redeploy an earlier build without rebuilding, and pin the app to its commit. Without `BUILD`, the succeeded build before the current one |
 | `orbital reboot APP [--wait]` | Restart without rebuilding (clears `st.cache_*`) |
 | `orbital wake APP [--wait]` | Wake a hibernating app |
 | `orbital wait APP [--for running\|deleted] [--timeout DUR]` | Block until the app settles into the given state |
@@ -421,14 +422,27 @@ repository's credential; its access is tested first), `--no-git-credential`
 with the app's error and the tail of the build log printed to stderr),
 or times out (exit 7; the operation keeps running server-side).
 `--follow` streams build logs while waiting. The default `--timeout` is
-`15m`; durations accept `90s`, `10m`, `1h`.
+`15m` (`5m` for `reboot`, `wake` and `rollback`); durations accept `90s`,
+`10m`, `1h`.
+
+A pinned app (after `rollback`, or `deploy --commit`) isn't redeployed by
+pushes, the git poll, or `orbital apply` (a pipeline's next run doesn't
+undo the rollback; a settings change still rebuilds, of the pinned
+commit); `orbital status` shows `pinned to`, and a plain `orbital deploy`
+unpins it. Only the app's latest succeeded builds can be
+redeployed (5 by default): `orbital builds list` marks them in its
+`ROLLBACK` column. In a CI job, roll a bad release back with:
+
+```bash
+orbital rollback sales --wait --timeout 5m   # exit 8 if it doesn't come up
+```
 
 ### Logs and builds
 
 | Command | Description |
 |---|---|
 | `orbital logs APP [-f] [--tail N]` | Runtime logs (default last 500 lines); `-f` streams |
-| `orbital builds list APP` | Build history (id, phase, commit, timestamps) |
+| `orbital builds list APP` | Build history (id, phase, commit, timestamps, whether `rollback` can redeploy it) |
 | `orbital builds logs APP [BUILD] [-f]` | Build log. Without `BUILD`, the latest build. `-f` keeps printing until the build ends (exit 8 if it fails) |
 
 ### Secrets
@@ -536,14 +550,13 @@ captures only the final app state.
 
 ## Limitations
 
-- `deploy` always builds the **head of the tracked branch** when the
-  build starts, not a specific commit. If more commits land in between,
-  the newer head is deployed.
+- `deploy` without `--commit` builds the **head of the tracked branch**
+  when the build starts: if more commits land in between, the newer head
+  is deployed. `--commit` takes a full commit id, not a short one or a tag.
 - `orbital login` takes a pasted token; there is no browser login from
   the CLI.
 - Tokens carry all of their owner's rights; there are no per-app or
   read-only scopes yet.
-- No `rollback` command yet; the API doesn't expose rollback.
 - `--follow` polls the build log every few seconds (the API can't
   stream build logs yet), so lines arrive in small batches.
 - `APP` is resolved by listing the apps you can see, which costs one

@@ -146,6 +146,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     ("DELETE", f"{API}/apps/{{app_id}}"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/deploy"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/reboot"): Rule(Access.MANAGED),
+    ("POST", f"{API}/apps/{{app_id}}/rollback"): Rule(Access.MANAGED),
     ("GET", f"{API}/apps/{{app_id}}/secrets"): Rule(Access.MANAGED, "viewers never see secrets"),
     ("PUT", f"{API}/apps/{{app_id}}/secrets"): Rule(Access.MANAGED),
     ("POST", f"{API}/apps/{{app_id}}/webhook-secret"): Rule(

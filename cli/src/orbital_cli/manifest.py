@@ -247,14 +247,27 @@ def plan(spec: dict[str, Any], app: dict | None, *, redeploy: bool) -> Plan:
 
     result = Plan("update" if changes else "none", slug, changes)
     branch = spec.get("branch", app.get("branch"))
+    # a rollback, or a deploy of a given commit: pushes don't redeploy the
+    # app, and neither does a pipeline's apply (issue #355)
+    pinned = app.get("pinned_commit")
     if result.rebuild_by_patch:
-        result.redeploy, result.reason = True, f"rebuild (settings changed; branch {branch})"
+        result.redeploy = True
+        if pinned and "branch" not in changes:
+            result.reason = f"rebuild of the pinned commit {pinned[:12]} (settings changed)"
+        else:
+            result.reason = f"rebuild (settings changed; branch {branch})"
     elif app.get("state") == "building" or app.get("pending_action") == "deploy":
         result.reason = "a build is already in progress; not starting another"
-    elif redeploy:
+    elif redeploy and not pinned:
         result.redeploy, result.reason = True, f"redeploy (branch {branch})"
     else:
-        result.reason = "no redeploy (--no-redeploy)"
+        if pinned:
+            result.reason = (
+                f"no redeploy: the app is pinned to {pinned[:12]} "
+                f"(`orbital deploy {slug}` unpins it)"
+            )
+        else:
+            result.reason = "no redeploy (--no-redeploy)"
         if "storage_size" in changes:
             result.reason += "; the app restarts with its new storage"
         elif "health_path" in changes:

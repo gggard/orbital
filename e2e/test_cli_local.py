@@ -73,6 +73,66 @@ def test_ci_pipeline_from_first_deploy_to_delete(orbital, tmp_path):
     assert orbital("apps", "list", "-o", "name").stdout == ""
 
 
+def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform, tmp_path):
+    """Issue #355: back to the previous build without rebuilding, pinned
+    there while pushes keep coming; a deploy of a given commit; the next
+    plain deploy unpins."""
+    import httpx
+
+    created = orbital("apps", "create", "rollme", "--repo", "https://github.com/x/y",
+                      "--wait", "--timeout", "60s")  # fmt: skip
+    assert created.code == 0, created.stderr
+    good = created.json["current_build_id"]
+    bad = orbital("deploy", "rollme", "--wait", "--timeout", "60s")
+    assert bad.code == 0, bad.stderr
+    assert bad.json["current_build_id"] != good
+    builds = orbital("builds", "list", "rollme").json  # newest first
+    assert [b["id"] for b in builds] == [bad.json["current_build_id"], good]
+    assert all(b["redeployable"] for b in builds)
+
+    # the previous succeeded build by default, and --wait until it runs
+    back = orbital("rollback", "rollme", "--wait", "--timeout", "60s")
+    assert back.code == 0, back.stderr
+    assert (back.json["state"], back.json["current_build_id"]) == ("running", good)
+    assert back.json["pinned_commit"] == "0" * 40  # the simulated platform's commits
+    assert f"rollback to build {good} scheduled" in back.stderr
+    assert len(orbital("builds", "list", "rollme").json) == 2, "no rebuild"
+
+    # pinned: a push is acknowledged and ignored
+    hook = httpx.post(local_platform.url + back.json["webhook_path"], timeout=10)
+    assert hook.status_code == 202 and "pinned" in hook.json()["status"], hook.text
+    status = orbital("-o", "table", "status", "rollme").stdout
+    assert "pinned to" in status and "0" * 40 in status
+    assert orbital("status", "rollme").json["pending_action"] == "none"
+    # ... and so does a pipeline's `orbital apply`
+    manifest = tmp_path / "orbital.toml"
+    manifest.write_text('slug = "rollme"\nrepo_url = "https://github.com/x/y"\n')
+    applied = orbital("apply", "-f", str(manifest), "--wait", "--timeout", "60s")
+    assert applied.code == 0, applied.stderr
+    assert "no redeploy: the app is pinned" in applied.stderr
+    assert applied.json["current_build_id"] == good
+
+    # a build that isn't one of the app's
+    missing = orbital("rollback", "rollme", "nope")
+    assert missing.code == 4 and missing.error["message"] == "build not found"
+
+    # a deploy of a given commit builds it, and pins the app to it
+    sha = "c0ffee" * 6 + "c0fe"
+    pinned = orbital("deploy", "rollme", "--commit", sha, "--wait", "--timeout", "60s")
+    assert pinned.code == 0, pinned.stderr
+    assert pinned.json["pinned_commit"] == sha
+    assert orbital("builds", "list", "rollme").json[0]["commit_sha"] == sha
+    short = orbital("deploy", "rollme", "--commit", "c0ffee")
+    assert short.code == 6 and "40-character" in short.error["message"]
+
+    # a plain deploy unpins
+    head = orbital("deploy", "rollme", "--wait", "--timeout", "60s")
+    assert head.code == 0, head.stderr
+    assert head.json["pinned_commit"] is None
+    hook = httpx.post(local_platform.url + back.json["webhook_path"], timeout=10)
+    assert hook.json()["status"] == "deploy scheduled", hook.text
+
+
 def test_failed_build_fails_the_job_with_exit_8(orbital):
     created = orbital(
         "apps",

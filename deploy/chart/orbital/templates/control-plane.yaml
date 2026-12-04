@@ -112,6 +112,8 @@ spec:
               value: {{ .Values.builds.rootless | quote }}
             - name: ORBITAL_BUILD_TIMEOUT_SECONDS
               value: {{ .Values.builds.timeoutSeconds | quote }}
+            - name: ORBITAL_ROLLBACK_BUILDS
+              value: {{ .Values.builds.rollbackBuilds | quote }}
             {{- $systemPackages := include "orbital.systemPackagesJson" . }}
             {{- with .Values.builds.systemPackages }}
             {{- if .allowed }}

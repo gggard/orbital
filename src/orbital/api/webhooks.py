@@ -136,6 +136,9 @@ def ignore_reason(
         event = headers.get(header)
         if event is not None and event != push:
             return f"{quoted(event)} event"
+    if app.pinned_commit:
+        # a rollback, or a deploy of a given commit (issue #355)
+        return f"the app is pinned to {app.pinned_commit[:12]}; deploy it to unpin it"
     if payload is None:
         return None  # a generic sender: any POST redeploys
     ref = payload.get("ref")

@@ -218,3 +218,23 @@ def test_python_apps():
             manifest.parse(f'slug = "a"\nrepo_url = "x"\n{key} = "/x"\n')
     # python apps take a Python version and storage, like Streamlit ones
     manifest.parse(base + 'start_command = "x"\npython_version = "3.12"\nstorage_size = "1Gi"\n')
+
+
+def test_a_pinned_app_is_not_redeployed_by_apply():
+    """After a rollback (issue #355), a pipeline's apply leaves the app where
+    it is; a settings change still rebuilds, of the pinned commit."""
+    spec = {"slug": "demo", "branch": "main"}
+    app = make_app(pinned_commit="ab" * 20)
+    plan = manifest.plan(spec, app, redeploy=True)
+    assert (plan.action, plan.redeploy) == ("none", False)
+    assert (
+        plan.reason
+        == "no redeploy: the app is pinned to abababababab (`orbital deploy demo` unpins it)"
+    )
+    plan = manifest.plan({**spec, "main_file": "other.py"}, app, redeploy=True)
+    assert plan.rebuild_by_patch and plan.redeploy
+    assert plan.reason == "rebuild of the pinned commit abababababab (settings changed)"
+    plan = manifest.plan({**spec, "branch": "release"}, app, redeploy=True)
+    assert plan.reason == "rebuild (settings changed; branch release)"
+    plan = manifest.plan({**spec, "storage_size": "1Gi"}, app, redeploy=True)
+    assert plan.reason.endswith("unpins it); the app restarts with its new storage")

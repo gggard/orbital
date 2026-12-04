@@ -415,6 +415,10 @@ class Reconciler:
             self._start_build(session, app)
             return
 
+        if app.pending_action == PendingAction.rollback and app.state != AppState.building:
+            self._rollback(session, app)
+            return
+
         if app.state == AppState.building:
             self._check_build(session, app)
             return
@@ -518,7 +522,8 @@ class Reconciler:
     def _start_build(self, session, app: App):
         try:
             auth = self._git_auth(app)
-            sha = self._resolve_head(app, auth)
+            # a pinned app builds its commit (issue #355), else the branch head
+            sha = app.pinned_commit or self._resolve_head(app, auth)
         except (GitError, gitcred.CredentialError) as e:
             app.state = AppState.build_failed
             app.pending_action = PendingAction.none
@@ -651,6 +656,45 @@ class Reconciler:
         )
         app.requested_by = None
         log.warning("build %s failed for %s: %s", build.id, app.slug, message)
+
+    # -- rollback (issue #355) -----------------------------------------------
+
+    def _rollback(self, session, app: App):
+        """Deploy current_image, the earlier build's image the API set,
+        without rebuilding: the whole Deployment, as for new secrets (which
+        it picks up too). From any state but building: a sleeping app wakes
+        up on it."""
+        assert app.current_image is not None
+        # deploying first: the Ingress of an app that slept points at the
+        # wake proxy until then (a failed step rolls it all back)
+        app.state = AppState.deploying
+        # just deployed: not idle (an app woken by its rollback would
+        # otherwise go straight back to sleep)
+        app.last_active_at = datetime.now(UTC)
+        self._deploy(app)
+        app.pending_action = PendingAction.none
+        app.secrets_dirty = False
+        app.wake_requested_at = None
+        app.error = None
+        self._rollout_started(app, "rollback")
+        log.info("rolling %s back to build %s", app.slug, app.current_build_id)
+
+    def _image_gone_hint(self, session, app: App) -> str:
+        """For a pull error: an earlier build's image (a rollback) may have
+        been removed from the registry since (docs/ADMIN.md, "Registry
+        hygiene")."""
+        latest = session.scalar(
+            select(Build.id)
+            .where(Build.app_id == app.id)
+            .order_by(Build.created_at.desc())
+            .limit(1)
+        )
+        if latest is None or latest == app.current_build_id:
+            return ""
+        return (
+            f" (build {app.current_build_id} is an earlier build: its image may have been "
+            "removed from the registry; deploy to rebuild)"
+        )
 
     # -- deploy ------------------------------------------------------------
 
@@ -870,7 +914,7 @@ class Reconciler:
         """Fallback redeploy trigger for git hosts that can't reach the
         cluster with a push webhook (SPEC §4.2/FR-2.2). Opt-in per app.
         """
-        if not app.poll_enabled:
+        if not app.poll_enabled or app.pinned_commit:
             return
         interval = app.poll_interval_seconds or self.settings.git_poll_default_interval_seconds
         interval = max(interval, self.settings.git_poll_min_interval_seconds)
@@ -1084,6 +1128,8 @@ class Reconciler:
                 ):
                     app.state = AppState.deploy_failed
                     app.error = f"{waiting.reason}: {waiting.message or ''}".strip()
+                    if waiting.reason != "CrashLoopBackOff":
+                        app.error += self._image_gone_hint(session, app)
                     self._rollout_finished(app, "failed")
                     activity.record(
                         session,

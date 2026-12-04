@@ -336,6 +336,85 @@ def test_invalid_timeout(cli, one_app):
     assert cli("deploy", "demo", "--wait", "--timeout", "soon").exit_code == 2
 
 
+def test_deploy_a_commit(cli, one_app):
+    one_app.on("POST", f"{APP}/deploy", (202, {"status": "deploy of commit abc scheduled"}))
+    sha = "ab" * 20
+    assert cli("deploy", "demo", "--commit", sha).exit_code == 0
+    assert one_app.body("POST", f"{APP}/deploy") == {"commit": sha}
+    # without --commit: no body (the branch head; unpins)
+    assert cli("deploy", "demo").exit_code == 0
+    assert one_app.calls("POST", f"{APP}/deploy")[-1].content == b""
+
+
+ROLLBACK_BUILDS = [
+    {"id": "b1", "phase": "succeeded", "redeployable": False},
+    {"id": "b2", "phase": "succeeded", "redeployable": True},
+    {"id": "b3", "phase": "failed", "redeployable": False},
+    {"id": "b4", "phase": "succeeded", "redeployable": True},
+    {"id": "b5", "phase": "failed", "redeployable": False},
+]
+
+
+@pytest.mark.parametrize(
+    ("current", "expected"),
+    [("b4", "b2"), ("b5", "b4"), ("b3", "b2"), (None, "b4"), ("gone", "b4")],
+)
+def test_rollback_defaults_to_the_succeeded_build_before_the_current_one(current, expected):
+    from orbital_cli.commands.apps import previous_build
+
+    assert previous_build(ROLLBACK_BUILDS, current)["id"] == expected
+
+
+def test_rollback_with_nothing_to_roll_back_to(cli, api):
+    api.on("GET", APPS, [make_app(current_build_id="b2")])
+    api.on("GET", f"{APP}/builds", ROLLBACK_BUILDS[:2])  # b1 is no longer redeployable
+    result = cli("rollback", "demo")
+    assert result.exit_code == 4
+    assert "no earlier build to roll back to" in result.stderr
+    assert api.calls("POST", f"{APP}/rollback") == []
+
+
+def test_rollback_wait(cli, one_app):
+    one_app.on("GET", f"{APP}/builds", ROLLBACK_BUILDS)
+    one_app.on("POST", f"{APP}/rollback", (202, {"status": "rollback to build b4 scheduled"}))
+    one_app.on(
+        "GET",
+        APP,
+        make_app(pending_action="rollback", current_build_id="b4", pinned_commit="a" * 40),
+        make_app(state="deploying", current_build_id="b4", pinned_commit="a" * 40),
+        make_app(current_build_id="b4", pinned_commit="a" * 40),
+    )
+    result = cli("rollback", "demo", "--wait")
+    assert result.exit_code == 0, result.output
+    # the current build (build000001) isn't listed: the latest redeployable one
+    assert one_app.body("POST", f"{APP}/rollback") == {"build_id": "b4"}
+    assert json.loads(result.stdout)["pinned_commit"] == "a" * 40
+
+
+def test_rollback_wait_failure_and_replacement(cli, one_app):
+    one_app.on("POST", f"{APP}/rollback", (202, {"status": "rollback to build b2 scheduled"}))
+    one_app.on(
+        "GET", APP, make_app(state="deploy_failed", current_build_id="b2", error="ImagePullBackOff")
+    )
+    result = cli("rollback", "demo", "b2", "--wait")
+    assert result.exit_code == 8
+    assert "ImagePullBackOff" in result.stderr
+    assert one_app.calls("GET", f"{APP}/builds") == []  # a build named: no lookup
+
+    one_app.routes[("GET", APP)].clear()
+    one_app.on("GET", APP, make_app(state="building", current_build_id="b9"))
+    result = cli("rollback", "demo", "b2", "--wait")
+    assert result.exit_code == 8
+    assert "another deploy or rollback replaced it" in result.stderr
+
+
+def test_rollback_refused(cli, one_app):
+    one_app.on("POST", f"{APP}/rollback", (409, {"detail": "a build is in progress"}))
+    result = cli("rollback", "demo", "b2")
+    assert result.exit_code == 5
+    assert "a build is in progress" in result.stderr
+
+
 def test_reboot_and_wake(cli, one_app):
     one_app.on("POST", f"{APP}/reboot", (202, {"status": "reboot scheduled"}))
     one_app.on("GET", APP, make_app(pending_action="reboot"), make_app())

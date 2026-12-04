@@ -70,6 +70,8 @@ class PendingAction(str, enum.Enum):
     none = "none"
     deploy = "deploy"
     reboot = "reboot"
+    # redeploy current_image, an earlier build's (issue #355): no rebuild
+    rollback = "rollback"
     delete = "delete"
 
 
@@ -186,6 +188,11 @@ class App(Base):
 
     current_build_id: Mapped[str | None] = mapped_column(String(12), default=None)
     current_image: Mapped[str | None] = mapped_column(String(500), default=None)
+    # Pinned (issue #355): the commit the app stays on, set by a rollback or
+    # a deploy of a given commit. While set, pushes and the git poll don't
+    # redeploy the app, and a rebuild (a settings change) builds this commit
+    # rather than the branch head; a deploy without a commit clears it.
+    pinned_commit: Mapped[str | None] = mapped_column(String(40), default=None)
 
     # Email of the user who most recently requested a deploy/reboot, consumed
     # by the reconciler to attribute the resulting activity-log events (SPEC

@@ -82,6 +82,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `DELETE /api/v1/apps/{app_id}` | managed |  |
 | `POST /api/v1/apps/{app_id}/deploy` | managed |  |
 | `POST /api/v1/apps/{app_id}/reboot` | managed |  |
+| `POST /api/v1/apps/{app_id}/rollback` | managed |  |
 | `GET /api/v1/apps/{app_id}/secrets` | managed | viewers never see secrets |
 | `PUT /api/v1/apps/{app_id}/secrets` | managed |  |
 | `POST /api/v1/apps/{app_id}/webhook-secret` | managed | the new secret is shown once, in this response |
@@ -221,7 +222,7 @@ template ... --show-only templates/monitoring.yaml`), and import
 | `orbital_app_state{app, app_type, state}` | 1 per app, labelled with its state |
 | `orbital_builds_in_progress` | builds pending or running |
 | `orbital_build_duration_seconds{app_type, outcome}` | histogram: builds from start to image pushed, `outcome` `succeeded` or `failed` |
-| `orbital_rollout_duration_seconds{kind, outcome}` | histogram: time until an app runs after its build (`kind="deploy"`), a reboot or new secrets (`restart`), or a visitor's request to wake it (`wake`: what that visitor waits); `outcome="failed"` when it ended in `deploy_failed` |
+| `orbital_rollout_duration_seconds{kind, outcome}` | histogram: time until an app runs after its build (`kind="deploy"`), a reboot or new secrets (`restart`), a rollback to an earlier build (`rollback`), or a visitor's request to wake it (`wake`: what that visitor waits); `outcome="failed"` when it ended in `deploy_failed` |
 | `orbital_app_vulnerabilities{app, severity}` | findings of each app's latest successful image scan |
 | `orbital_reconciler_leader` | 1 on the replica that runs the reconciler |
 | `orbital_reconciler_tick_duration_seconds` | histogram: the reconciler's passes over every app |
@@ -635,6 +636,20 @@ Every build pushes an image tagged `apps/<app-id>:<build-id>`. The platform
 does not garbage-collect the registry in v1 — configure your registry's own
 retention (or run its GC) periodically. Deleting an app removes its
 Kubernetes resources; images remain in the registry until GC.
+
+Developers can **roll an app back** to one of its latest succeeded builds,
+which redeploys that build's image without rebuilding it (USER.md,
+"Rolling back"). How many is `builds.rollbackBuilds` (default 5;
+`ORBITAL_ROLLBACK_BUILDS`):
+
+```yaml
+builds:
+  rollbackBuilds: 5
+```
+
+Keep at least that many images per app (`apps/<app-id>`, the newest tags)
+when you prune the registry. A rollback to an image that's gone ends in
+`deploy_failed`, with an error saying the image may have been removed.
 
 ### Registry access
 
