@@ -82,8 +82,8 @@ function DefinitionFields({ app }: Readonly<{ app: AppOut }>) {
 /** The app's newest build, when the app runs an older one (a rollback,
  * or a newer build that failed), else null. */
 export function newerBuild(builds: BuildOut[] | undefined, currentId: string | null): BuildOut | null {
-  if (!builds?.length || !currentId) return null;
-  const latest = builds[builds.length - 1];
+  const latest = builds?.at(-1);
+  if (!builds || !latest || !currentId) return null;
   return latest.id !== currentId && builds.some((b) => b.id === currentId) ? latest : null;
 }
 

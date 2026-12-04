@@ -436,18 +436,7 @@ class Reconciler:
             self._maybe_wake(session, app)
 
         if app.state in RESTARTABLE_STATES:
-            if app.pending_action == PendingAction.reboot:
-                app.pending_action = PendingAction.none
-                self._restart(app)
-                app.state = AppState.deploying
-                self._rollout_started(app, "restart")
-            elif app.secrets_dirty and app.current_image:
-                # re-apply the whole deployment: the secret volume mount may not
-                # exist yet if the app was first deployed without secrets
-                self._deploy(app)
-                app.secrets_dirty = False
-                app.state = AppState.deploying
-                self._rollout_started(app, "restart")
+            self._maybe_restart(app)
 
         if app.pending_action == PendingAction.none and app.state not in (
             AppState.created,
@@ -457,6 +446,21 @@ class Reconciler:
         ):
             self._maybe_poll_git(session, app)
             self._maybe_scan(session, app)
+
+    def _maybe_restart(self, app: App):
+        """A requested reboot, or new secrets to roll out."""
+        if app.pending_action == PendingAction.reboot:
+            app.pending_action = PendingAction.none
+            self._restart(app)
+            app.state = AppState.deploying
+            self._rollout_started(app, "restart")
+        elif app.secrets_dirty and app.current_image:
+            # re-apply the whole deployment: the secret volume mount may not
+            # exist yet if the app was first deployed without secrets
+            self._deploy(app)
+            app.secrets_dirty = False
+            app.state = AppState.deploying
+            self._rollout_started(app, "restart")
 
     # -- git credentials (issue #356) -----------------------------------------
 
