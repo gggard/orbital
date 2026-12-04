@@ -39,6 +39,7 @@ from ..schemas import (
     MetricsLimits,
     MetricsOut,
     MetricsPoint,
+    QueryInt,
     RestartInfo,
     RollbackIn,
     ScanOut,
@@ -459,7 +460,7 @@ def list_tags(
     db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
     q: str = "",
-    limit: int = 100,
+    limit: QueryInt = 100,
 ):
     """Known tags for the console's tag pickers (create/edit forms, filter
     bar), collected from apps visible to the current user. ``q`` filters by
@@ -852,7 +853,7 @@ def app_logs(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
     follow: bool = False,
-    tail: int = 500,
+    tail: QueryInt = 500,
 ):
     _visible(db, app_id, user)
     if follow:
