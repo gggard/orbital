@@ -221,6 +221,24 @@ class Reconciler:
             self.settings.builds_namespace,
             cm,
         )
+        # trusted CA certificates (issue #386, orbital.tls), for scan pods
+        # and, when the admin extends them to apps, app pods. Kept when the
+        # setting goes: apps deployed with it still mount it.
+        trust: list[tuple[str, str]] = []
+        if self.settings.scan_enabled:
+            trust.append((self.settings.scans_namespace, scanner.scan_trust(self.settings)))
+        if self.settings.trusted_ca_apps:
+            trust.append((self.settings.apps_namespace, self.settings.trusted_ca))
+        for namespace, extra in trust:
+            if extra:
+                cm = resources.trusted_ca_configmap(namespace, extra)
+                _apply(
+                    client.core().create_namespaced_config_map,
+                    client.core().replace_namespaced_config_map,
+                    cm["metadata"]["name"],
+                    namespace,
+                    cm,
+                )
         if self.settings.hibernation_enabled and self.settings.control_plane_service_host:
             svc = resources.wake_service(self.settings)
             _apply(
@@ -476,9 +494,12 @@ class Reconciler:
         return auth
 
     def _resolve_head(self, app: App, auth: gitcred.GitAuth | None) -> str:
-        if auth is None:
-            return resolve_branch_head(app.repo_url, app.branch)
-        return resolve_branch_head(app.repo_url, app.branch, auth=auth)
+        options: dict = {}
+        if auth is not None:
+            options["auth"] = auth
+        if self.settings.trusted_ca:  # trusted CA certificates (orbital.tls)
+            options["trusted_ca"] = self.settings.trusted_ca
+        return resolve_branch_head(app.repo_url, app.branch, **options)
 
     def _redact(self, app: App, text: str) -> str:
         """`text` (an error, a build log) without the app's git credential."""

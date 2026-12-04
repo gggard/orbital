@@ -3,7 +3,7 @@
 import json
 import logging
 
-from .. import registry_auth
+from .. import registry_auth, tls
 from ..config import Settings
 from ..models import App, ScanResult, Severity, Vulnerability
 from . import digests
@@ -27,6 +27,33 @@ def _registry_auth_env(settings: Settings) -> list[dict]:
     ]
 
 
+def scan_trust(settings: Settings) -> str:
+    """The extra CAs scan pods trust (issue #386), "" for none: the trusted
+    CA certificates (the vulnerability DB download, a private registry),
+    and the registry's CA with registry TLS (docs/ADMIN.md#registry-tls),
+    so that Trivy verifies the registry instead of skipping verification.
+    The reconciler writes them into the scans namespace
+    (resources.trusted_ca_configmap)."""
+    extra = settings.trusted_ca
+    if settings.registry_tls_enabled and settings.registry_ca_cert:
+        extra += settings.registry_ca_cert.strip() + "\n"
+    return extra
+
+
+def _trivy_tls(settings: Settings) -> tuple[list[str], list[dict], list[dict], list[dict]]:
+    """Trivy's TLS options, env, volume mounts and volumes. Without the
+    registry's CA, `--insecure`: the registry is plain HTTP (the default)."""
+    if not scan_trust(settings):
+        return ["--insecure"], [], [], []
+    flags = [] if settings.registry_tls_enabled and settings.registry_ca_cert else ["--insecure"]
+    return (
+        flags,
+        [{"name": "SSL_CERT_FILE", "value": tls.MOUNT_PATH}],
+        [{"name": "trusted-ca", "mountPath": tls.MOUNT_DIR, "readOnly": True}],
+        [{"name": "trusted-ca", "configMap": {"name": tls.CONFIGMAP}}],
+    )
+
+
 def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
     assert scan.build_id is not None
     # scan.image mirrors app.current_image (pull form: localhost:5000/...,
@@ -43,6 +70,7 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
         "app.orbital.io/app-id": app.id,
         "app.orbital.io/scan-id": scan.id,
     }
+    tls_flags, tls_env, tls_mounts, tls_volumes = _trivy_tls(settings)
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -73,7 +101,7 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
                             "command": [
                                 "trivy",
                                 "image",
-                                "--insecure",
+                                *tls_flags,
                                 "--quiet",
                                 "--cache-dir",
                                 _TRIVY_CACHE_DIR,
@@ -83,13 +111,14 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
                                 "vuln",
                                 push_image,
                             ],
-                            "env": _registry_auth_env(settings),
+                            "env": [*_registry_auth_env(settings), *tls_env],
                             "securityContext": {
                                 "allowPrivilegeEscalation": False,
                                 "capabilities": {"drop": ["ALL"]},
                             },
                             "volumeMounts": [
                                 {"name": "cache", "mountPath": _TRIVY_CACHE_DIR},
+                                *tls_mounts,
                             ],
                             "resources": {
                                 "requests": {"cpu": "250m", "memory": "512Mi"},
@@ -97,7 +126,7 @@ def scan_job(app: App, scan: ScanResult, settings: Settings) -> dict:
                             },
                         }
                     ],
-                    "volumes": [{"name": "cache", "emptyDir": {}}],
+                    "volumes": [{"name": "cache", "emptyDir": {}}, *tls_volumes],
                 },
             },
         },

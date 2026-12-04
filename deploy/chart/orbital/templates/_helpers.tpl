@@ -92,3 +92,42 @@ digest=$(grep -o '"containerimage.digest": *"sha256:[0-9a-f]*"' /tmp/metadata.js
 printf '%s' "$digest" > /dev/termination-log
 echo "pushed $digest"
 {{- end }}
+
+{{/*
+Trusted CA certificates (issue #386, docs/ADMIN.md "Trusted CA certificates"):
+the ConfigMap holding them (the chart's own, from trustedCA.certificates, or
+trustedCA.existingConfigMap), its key, and their PEM text for the
+post-install base-image builds (a lookup for an existing ConfigMap).
+*/}}
+{{- define "orbital.trustedCAEnabled" -}}
+{{- if and .Values.trustedCA.certificates .Values.trustedCA.existingConfigMap -}}
+{{- fail "trustedCA: set certificates or existingConfigMap, not both" -}}
+{{- end -}}
+{{- if or .Values.trustedCA.certificates .Values.trustedCA.existingConfigMap -}}true{{- end -}}
+{{- end -}}
+
+{{- define "orbital.trustedCAConfigMapName" -}}
+{{- if .Values.trustedCA.existingConfigMap -}}
+{{ .Values.trustedCA.existingConfigMap }}
+{{- else -}}
+{{ include "orbital.fullname" . }}-trusted-ca
+{{- end -}}
+{{- end -}}
+
+{{- define "orbital.trustedCAKey" -}}
+{{- if .Values.trustedCA.existingConfigMap -}}{{ .Values.trustedCA.key }}{{- else -}}ca.crt{{- end -}}
+{{- end -}}
+
+{{- define "orbital.trustedCAPem" -}}
+{{- if .Values.trustedCA.certificates -}}
+{{ .Values.trustedCA.certificates }}
+{{- else if .Values.trustedCA.existingConfigMap -}}
+{{- $cm := lookup "v1" "ConfigMap" .Release.Namespace .Values.trustedCA.existingConfigMap -}}
+{{- $pem := "" -}}
+{{- if $cm -}}{{- $pem = index ($cm.data | default dict) .Values.trustedCA.key | default "" -}}{{- end -}}
+{{- if not $pem -}}
+{{- fail (printf "trustedCA.existingConfigMap: ConfigMap %s/%s with key %s not found, and the base-image builds (baseImages.build, baseImages.buildStatic) need its certificates at render time (Helm lookup; `helm template` can't look anything up). Create it before installing, use trustedCA.certificates, or set baseImages.build=false and baseImages.buildStatic=false to build the base images out-of-band." .Release.Namespace .Values.trustedCA.existingConfigMap .Values.trustedCA.key) -}}
+{{- end -}}
+{{ $pem }}
+{{- end -}}
+{{- end -}}

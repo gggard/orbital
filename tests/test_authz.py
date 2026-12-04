@@ -44,7 +44,9 @@ def fake_session(monkeypatch, authenticated, email="", groups=()):
     from orbital.api import authz
 
     monkeypatch.setattr(
-        authz, "check_session", lambda url, cookie: (authenticated, email, list(groups))
+        authz,
+        "check_session",
+        lambda url, cookie, trusted_ca="": (authenticated, email, list(groups)),
     )
 
 

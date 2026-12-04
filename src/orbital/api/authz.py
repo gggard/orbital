@@ -14,7 +14,7 @@ from typing import Annotated
 import httpx
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import activity, analytics
+from .. import activity, analytics, tls
 from ..config import Settings, get_settings
 from ..db import DbSession
 from ..models import App
@@ -24,13 +24,18 @@ log = logging.getLogger(__name__)
 router = APIRouter(tags=["authz"])
 
 
-def check_session(auth_url: str, cookie: str) -> tuple[bool, str, list[str]]:
+def check_session(auth_url: str, cookie: str, trusted_ca: str = "") -> tuple[bool, str, list[str]]:
     """Ask oauth2-proxy whether the session cookie is valid.
 
     Returns (authenticated, email, groups).
     """
     try:
-        r = httpx.get(auth_url, headers={"Cookie": cookie}, timeout=5)
+        r = httpx.get(
+            auth_url,
+            headers={"Cookie": cookie},
+            timeout=5,
+            verify=tls.httpx_verify(trusted_ca),
+        )
     except httpx.HTTPError as e:
         log.warning("oauth2-proxy unreachable: %s", e)
         return False, "", []
@@ -73,7 +78,7 @@ def authz(
         return Response(status_code=503)
 
     authenticated, email, groups = check_session(
-        settings.oauth2_proxy_auth_url, request.headers.get("cookie", "")
+        settings.oauth2_proxy_auth_url, request.headers.get("cookie", ""), settings.trusted_ca
     )
     if not authenticated:
         return Response(status_code=401)

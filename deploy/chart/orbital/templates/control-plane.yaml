@@ -41,6 +41,12 @@ spec:
       labels:
         app.kubernetes.io/component: control-plane
         {{- include "orbital.labels" . | nindent 8 }}
+      {{- if .Values.trustedCA.certificates }}
+      annotations:
+        # a change of the trusted CA certificates restarts the control plane
+        # (new builds and scans use them; apps at their next deploy)
+        checksum/trusted-ca: {{ .Values.trustedCA.certificates | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "orbital.controlPlaneName" . }}
       # Pod Security "restricted" (tests/test_chart.py); the image runs as uid 1000
@@ -95,6 +101,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "orbital.registryTlsSecretName" . }}
                   key: ca.crt
+            {{- end }}
+            {{- if include "orbital.trustedCAEnabled" . }}
+            # trusted CA certificates (orbital.tls)
+            - name: ORBITAL_TRUSTED_CA_FILE
+              value: /etc/orbital/trusted-ca/{{ include "orbital.trustedCAKey" . }}
+            - name: ORBITAL_TRUSTED_CA_APPS
+              value: {{ .Values.trustedCA.apps | quote }}
             {{- end }}
             {{- if include "orbital.registryAuthEnabled" . }}
             # scoped registry credentials (orbital.registry_auth)
@@ -222,16 +235,30 @@ spec:
             httpGet: {path: /healthz, port: 8000}
             initialDelaySeconds: 15
           resources: {{- toYaml .Values.controlPlane.resources | nindent 12 }}
-          {{- if not .Values.database.url }}
+          {{- if or (not .Values.database.url) (include "orbital.trustedCAEnabled" .) }}
           volumeMounts:
+            {{- if not .Values.database.url }}
             - name: data
               mountPath: /data
+            {{- end }}
+            {{- if include "orbital.trustedCAEnabled" . }}
+            - name: trusted-ca
+              mountPath: /etc/orbital/trusted-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if not .Values.database.url }}
+      {{- if or (not .Values.database.url) (include "orbital.trustedCAEnabled" .) }}
       volumes:
+        {{- if not .Values.database.url }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ include "orbital.controlPlaneName" . }}-data
+        {{- end }}
+        {{- if include "orbital.trustedCAEnabled" . }}
+        - name: trusted-ca
+          configMap:
+            name: {{ include "orbital.trustedCAConfigMapName" . }}
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1
