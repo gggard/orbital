@@ -30,7 +30,7 @@ import {
   templateFor,
 } from "@/lib/pythonApps";
 import { DATA_DIR, storageSizeError } from "@/lib/storage";
-import type { AppOut, AppType } from "@/lib/types";
+import type { AppCreate, AppOut, AppType } from "@/lib/types";
 import { mono } from "@/theme";
 
 const SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -79,6 +79,49 @@ function initialForm(source?: AppOut) {
       ? { mode: "source" }
       : blank.access) as RepositoryAccessChoice,
   };
+}
+
+// The type-specific fields of the form, for the API.
+function typeFields(
+  appType: AppType,
+  isClone: boolean,
+  f: {
+    buildCommand: string;
+    outputDir: string;
+    startCommand: string;
+    healthPath: string;
+    mainFile: string;
+    python: string;
+  },
+) {
+  if (appType === "static")
+    return {
+      // a clone's empty build command is none, not the source's
+      build_command: f.buildCommand.trim() || (isClone ? null : undefined),
+      output_dir: f.outputDir.trim() || ".",
+    };
+  if (appType === "python")
+    return { start_command: f.startCommand.trim(), health_path: f.healthPath, python_version: f.python };
+  return { main_file: f.mainFile.trim() || "streamlit_app.py", python_version: f.python };
+}
+
+// A clone of `source` (issue #385). What's left out is the source's, so a
+// secret, volume or credential the form leaves out is an explicit null.
+function saveClone(
+  source: AppOut,
+  body: AppCreate,
+  credentialId: string | null | undefined,
+  clonesSecrets: boolean,
+) {
+  const clone = {
+    ...body,
+    secrets_toml: clonesSecrets ? undefined : null,
+    storage_size: body.storage_size || null,
+  };
+  return cloneApp(
+    source.id,
+    credentialId === undefined ? clone : { ...clone, git_credential_id: credentialId },
+  );
 }
 
 // The New app dialog; with `source`, a clone of that app (issue #385): the
@@ -144,18 +187,6 @@ export default function CreateAppDialog({
   const sourceHasSecrets = !!source && source.app_type !== "static";
   const clonesSecrets = sourceHasSecrets && copySecrets && !isStatic;
 
-  const typeFields = () => {
-    if (isStatic)
-      return {
-        // a clone's empty build command is none, not the source's
-        build_command: buildCommand.trim() || (source ? null : undefined),
-        output_dir: outputDir.trim() || ".",
-      };
-    if (isPython)
-      return { start_command: startCommand.trim(), health_path: healthPath, python_version: python };
-    return { main_file: mainFile.trim() || "streamlit_app.py", python_version: python };
-  };
-
   const chooseTemplate = (id: string) => {
     const chosen = PYTHON_TEMPLATES.find((t) => t.id === id) ?? PYTHON_TEMPLATES[0];
     // "custom" keeps what was typed, as a starting point
@@ -190,7 +221,14 @@ export default function CreateAppDialog({
         repo_url: repoUrl.trim(),
         branch: branch.trim() || "main",
         app_type: appType,
-        ...typeFields(),
+        ...typeFields(appType, !!source, {
+          buildCommand,
+          outputDir,
+          startCommand,
+          healthPath,
+          mainFile,
+          python,
+        }),
         public: effectivePublic,
         allowed_groups: effectivePublic ? [] : groups,
         tags,
@@ -198,20 +236,11 @@ export default function CreateAppDialog({
         storage_size: storageSize || undefined,
       };
       // a new credential is created first; the app's creation tests its access
-      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) => {
-        if (!source)
-          return createApp(credentialId ? { ...body, git_credential_id: credentialId } : body);
-        // a clone: what's left out is the source's, so "none" is an explicit null
-        const clone = {
-          ...body,
-          secrets_toml: clonesSecrets ? undefined : null,
-          storage_size: storageSize || null,
-        };
-        return cloneApp(
-          source.id,
-          credentialId === undefined ? clone : { ...clone, git_credential_id: credentialId },
-        );
-      });
+      const app = await withRepositoryAccess(access, repoUrl, me?.groups ?? [], (credentialId) =>
+        source
+          ? saveClone(source, body, credentialId, clonesSecrets)
+          : createApp(credentialId ? { ...body, git_credential_id: credentialId } : body),
+      );
       onClose();
       router.push(`/apps/${app.id}`);
     } catch (e) {
