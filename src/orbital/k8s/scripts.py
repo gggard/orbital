@@ -103,7 +103,11 @@ if [ "$APP_TYPE" = "static" ]; then
       echo "[detect] ERROR: build_command is set but no package.json found in repository root; only npm-based builds are supported"
       exit 1
     fi
-    echo "[detect] npm build: $BUILD_COMMAND (output: $OUTPUT_DIR)"
+    if [ -z "${NODE_IMAGE:-}" ]; then
+      echo "[detect] ERROR: no Node.js image for the build stage (NODE_IMAGE)"
+      exit 1
+    fi
+    echo "[detect] npm build: $BUILD_COMMAND (output: $OUTPUT_DIR, on $NODE_IMAGE)"
     # carry the manifest into the final image (outside the nginx webroot, so
     # it's never served) purely so the vulnerability scanner can see npm
     # dependency versions - the multi-stage build otherwise discards
@@ -119,7 +123,7 @@ if [ "$APP_TYPE" = "static" ]; then
     BUILD_SCRIPT=".orbital-build-command.sh"
     printf '%s\n' "$BUILD_COMMAND" > "$BUILD_SCRIPT"
     {
-      echo "FROM node:20-alpine AS build"
+      echo "FROM $NODE_IMAGE AS build"
       echo "WORKDIR /src"
       echo "COPY . ."
       echo "$RUN_DL npm ci || npm install"

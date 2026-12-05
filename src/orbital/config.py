@@ -22,6 +22,11 @@ DEBIAN_PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 # written into the generated Dockerfile, which build logs show, and only
 # these characters are safe there and in a shell (re.ASCII: \d is 0-9 only).
 APT_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~%+-]+)*/?", re.ASCII)
+# An image reference the admin configures for a build stage (issue #395):
+# [registry[:port]/]path[:tag][@sha256:digest]. It's written into the
+# generated Dockerfile's FROM, so nothing that a Dockerfile or a shell would
+# read as more than a word. The chart applies the same rule (orbital.imageRef).
+IMAGE_REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]*(@sha256:[0-9a-f]{64})?", re.ASCII)
 
 
 class Settings(BaseSettings):
@@ -167,6 +172,10 @@ class Settings(BaseSettings):
     # base image's apt sources (it must serve /debian and /debian-security).
     apt_proxy: str = ""
     apt_mirror: str = ""
+    # The build stage that runs a static app's build_command (npm): Node.js,
+    # npm and a shell. From your own registry where builds can't reach
+    # Docker Hub, or a hardened image (issue #395).
+    node_image: str = "node:24-alpine"
 
     # Vulnerability scanning: periodic Trivy image scans of deployed apps.
     scan_enabled: bool = True
@@ -309,6 +318,16 @@ class Settings(BaseSettings):
             )
         # the mirror replaces "http://deb.debian.org", which has no slash after it
         return url.rstrip("/")
+
+    @field_validator("node_image")
+    @classmethod
+    def _validate_image_ref(cls, ref: str, info: ValidationInfo) -> str:
+        if not IMAGE_REF_RE.fullmatch(ref):
+            raise ValueError(
+                f"ORBITAL_{str(info.field_name).upper()} must be an image reference, e.g. "
+                "registry.example.com/team/node:24-alpine (optionally @sha256:<digest>)"
+            )
+        return ref
 
     @model_validator(mode="after")
     def _validate_poll_and_hibernation_bounds(self) -> "Settings":

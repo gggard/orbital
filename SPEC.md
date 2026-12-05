@@ -223,7 +223,7 @@ The single stateful brain of the platform.
 
 ### 5.2 Build system
 
-- **Base images**: one platform-maintained image per supported Python version (Debian-slim + CPython + `uv` + pinned Streamlit + a small curated set of common system libraries, e.g. `libgomp`, CA certs), plus one shared static-site base image (nginx, non-root, §4.3a). Admins rebuild/update base images on their own cadence; the tag is pinned per app build for reproducibility.
+- **Base images**: one platform-maintained image per supported Python version (Debian-slim + CPython + `uv` + pinned Streamlit + a small curated set of common system libraries, e.g. `libgomp`, CA certs), plus one shared static-site base image (nginx, non-root, §4.3a). Admins choose the upstream images they are built on (e.g. hardened images from their own registry), and rebuild/update base images on their own cadence; the tag is pinned per app build for reproducibility.
 - **Builder**: a Kubernetes `Job` per build in the `streamlit-builds` namespace running **BuildKit** (rootless) — chosen over Kaniko because BuildKit is actively maintained and has robust cache-mount support for pip/uv caches. The job:
   1. Clones the repo at the target commit (token/deploy-key from a build-scoped secret).
   2. Generates a Dockerfile from a platform template, branching on app type:

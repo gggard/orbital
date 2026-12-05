@@ -53,7 +53,7 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
         start_command = target.start_command if target.app_type.value == "python" else None
     image = f"registry.example.com/apps/{app_id}:{build_id}"
     if static:
-        detect = "[detect] npm build: npm run build (output: dist)"
+        detect = "[detect] npm build: npm run build (output: dist, on node:24-alpine)"
         steps = [
             "#6 [build 4/5] RUN npm ci || npm install",
             "#6 4.112 added 214 packages in 4s",

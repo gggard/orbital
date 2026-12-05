@@ -106,6 +106,9 @@ builds:
     # build logs show them.
     aptProxy: ""
     aptMirror: ""
+  # The image of the build stage that runs a static app's build_command
+  # (npm): Node.js with npm and a shell (ORBITAL_NODE_IMAGE).
+  nodeImage: "node:24-alpine"
   # BuildKit resources for the one-off post-install base-image build Jobs
   # (baseImages.build/buildStatic below) - per-app builds (builder.py) size
   # their own Job resources independently.
@@ -246,8 +249,17 @@ trustedCA:
 baseImages:
   build: true
   pythonVersions: ["3.12"]
+  # The upstream images the base images are built on (docs/ADMIN.md,
+  # "Choosing the upstream images"): e.g. hardened images from your own
+  # registry. {version} is replaced by each of pythonVersions. Pin one by
+  # digest (image:tag@sha256:...) for reproducible base images.
+  # Python: glibc-based, with that Python as `python`, pip and a shell, and
+  # Debian-based (apt-get) if apps may use packages.txt.
+  pythonFrom: "python:{version}-slim-bookworm"
   buildStatic: true
   staticTag: "static-base:latest"
+  # Static: any nginx image with nginx on PATH; it needs no shell.
+  staticFrom: "nginx:1.30-alpine"
 
 # Control plane database. Empty url -> SQLite on a PVC (single replica only).
 # For production set a PostgreSQL URL, e.g. postgresql+psycopg://user:pw@host/db
