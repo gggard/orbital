@@ -186,6 +186,18 @@ def test_seeded_data_survives_and_is_served(restored, client):
             assert datetime.fromisoformat(build["created_at"]).utcoffset() == timedelta(0)
             # filled in (issue #384): a repository couldn't change before
             assert build["repo_url"] == app["repo_url"], slug
+            # unknown before issue #399
+            assert build["trigger"] is build["requested_by"] is None, slug
+            assert build["commit_message"] is build["commit_author"] is None, slug
+        # filled in (issue #399): the build whose image the app runs
+        deployed = {b["id"]: b for b in builds}.get(app["deployed_build_id"])
+        if fields["state"] == "running":
+            assert deployed is not None and deployed["phase"] == "succeeded", slug
+            assert app["current_commit"] == deployed["commit_sha"], slug
+            assert app["deployed_at"] == deployed["finished_at"], slug
+        elif deployed is None:
+            assert app["current_commit"] is app["deployed_at"] is None, slug
+        assert app["last_webhook"] is app["last_poll_error"] is None, slug
 
     scan = expected["scan"]
     app_id = expected["apps"][scan["app"]]["id"]

@@ -768,6 +768,13 @@ export interface components {
             current_build_id: string | null;
             /** Pinned Commit */
             pinned_commit: string | null;
+            /** Deployed Build Id */
+            deployed_build_id: string | null;
+            /** Current Commit */
+            current_commit: string | null;
+            /** Deployed At */
+            deployed_at: string | null;
+            last_webhook: components["schemas"]["WebhookDeliveryOut"] | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -785,6 +792,8 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Last Poll Error */
+            last_poll_error: string | null;
             /** Git Credential Id */
             git_credential_id: string | null;
             /** Git Credential Name */
@@ -1076,6 +1085,13 @@ export interface components {
             current_build_id: string | null;
             /** Pinned Commit */
             pinned_commit: string | null;
+            /** Deployed Build Id */
+            deployed_build_id: string | null;
+            /** Current Commit */
+            current_commit: string | null;
+            /** Deployed At */
+            deployed_at: string | null;
+            last_webhook: components["schemas"]["WebhookDeliveryOut"] | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -1093,6 +1109,8 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Last Poll Error */
+            last_poll_error: string | null;
             /** Git Credential Id */
             git_credential_id: string | null;
             /** Git Credential Name */
@@ -1186,6 +1204,13 @@ export interface components {
             finished_at: string | null;
             /** Repo Url */
             repo_url: string | null;
+            /** Commit Message */
+            commit_message: string | null;
+            /** Commit Author */
+            commit_author: string | null;
+            trigger: components["schemas"]["BuildTrigger"] | null;
+            /** Requested By */
+            requested_by: string | null;
             /**
              * Redeployable
              * @default false
@@ -1197,6 +1222,13 @@ export interface components {
          * @enum {string}
          */
         BuildPhase: "pending" | "running" | "succeeded" | "failed";
+        /**
+         * BuildTrigger
+         * @description What queued a build (Build.trigger, issue #399). Rollbacks build
+         *     nothing (they redeploy an earlier build's image), so none is listed.
+         * @enum {string}
+         */
+        BuildTrigger: "create" | "manual" | "webhook" | "poll" | "settings" | "repo_change";
         /** DeployIn */
         DeployIn: {
             /** Commit */
@@ -1540,6 +1572,26 @@ export interface components {
             /** Target */
             target: string | null;
         };
+        /**
+         * WebhookDeliveryOut
+         * @description The last delivery to an app's webhook URL (issue #399).
+         */
+        WebhookDeliveryOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            outcome: components["schemas"]["WebhookOutcome"];
+            /** Commit */
+            commit: string | null;
+        };
+        /**
+         * WebhookOutcome
+         * @description What the app's last push webhook delivery did (issue #399).
+         * @enum {string}
+         */
+        WebhookOutcome: "accepted" | "ignored_event" | "ignored_branch" | "branch_deleted" | "already_current" | "pinned" | "app_deleting" | "bad_signature" | "secret_unreadable";
         /** WebhookSecretOut */
         WebhookSecretOut: {
             /** Secret */

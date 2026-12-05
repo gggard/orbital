@@ -80,6 +80,32 @@ class PendingAction(str, enum.Enum):
 RESTARTABLE_STATES = frozenset({AppState.running, AppState.deploying, AppState.deploy_failed})
 
 
+class BuildTrigger(str, enum.Enum):
+    """What queued a build (Build.trigger, issue #399). Rollbacks build
+    nothing (they redeploy an earlier build's image), so none is listed."""
+
+    create = "create"  # the app was created (or cloned)
+    manual = "manual"  # a deploy requested through the API (console, CLI, orbital apply)
+    webhook = "webhook"  # a push webhook delivery
+    poll = "poll"  # the git poll found a new commit on the branch
+    settings = "settings"  # a settings change that needs a rebuild (main file, Python...)
+    repo_change = "repo_change"  # the repository or the branch changed (issue #384)
+
+
+class WebhookOutcome(str, enum.Enum):
+    """What the app's last push webhook delivery did (issue #399)."""
+
+    accepted = "accepted"  # a deploy was scheduled
+    ignored_event = "ignored_event"  # not a push event (a ping, an issue...)
+    ignored_branch = "ignored_branch"  # a push to another branch, or a tag
+    branch_deleted = "branch_deleted"  # the push deleted the tracked branch
+    already_current = "already_current"  # the pushed commit is already built or deployed
+    pinned = "pinned"  # the app is pinned to a commit (issue #355)
+    app_deleting = "app_deleting"
+    bad_signature = "bad_signature"  # missing or invalid signature (401)
+    secret_unreadable = "secret_unreadable"  # the webhook secret doesn't decrypt (503)
+
+
 class BuildPhase(str, enum.Enum):
     pending = "pending"
     running = "running"
@@ -186,6 +212,13 @@ class App(Base):
     # Optional; when set, webhook deliveries must be signed with it (HMAC-SHA256,
     # or GitLab's X-Gitlab-Token). Encrypted at rest like secrets_toml.
     webhook_secret: Mapped[str | None] = mapped_column(Text, default=None)
+    # The last delivery to the app's webhook URL with its token (issue #399):
+    # when, what it did, and the pushed commit when the payload names one
+    last_webhook_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    last_webhook_outcome: Mapped[WebhookOutcome | None] = mapped_column(
+        Enum(WebhookOutcome), default=None
+    )
+    last_webhook_commit: Mapped[str | None] = mapped_column(String(40), default=None)
 
     current_build_id: Mapped[str | None] = mapped_column(String(12), default=None)
     current_image: Mapped[str | None] = mapped_column(String(500), default=None)
@@ -194,6 +227,20 @@ class App(Base):
     # redeploy the app, and a rebuild (a settings change) builds this commit
     # rather than the branch head; a deploy without a commit clears it.
     pinned_commit: Mapped[str | None] = mapped_column(String(40), default=None)
+    # What queued the pending deploy (issue #399): set with
+    # pending_action=deploy, copied to the build the reconciler starts for
+    # it (Build.trigger), then cleared. A later request overwrites it.
+    deploy_trigger: Mapped[BuildTrigger | None] = mapped_column(Enum(BuildTrigger), default=None)
+    # The build whose image the app's Deployment runs, and when the
+    # reconciler rolled it out (issue #399): set when a build's image is
+    # deployed or a rollback is applied, not by a restart (a reboot, new
+    # secrets, a wake), which runs the same image. The app's state tells
+    # whether that rollout is done (running) or failed (deploy_failed).
+    # Unlike current_build_id (the latest build attempt), a failed build
+    # doesn't change them. Not foreign keys, like current_build_id.
+    deployed_build_id: Mapped[str | None] = mapped_column(String(12), default=None)
+    deployed_commit: Mapped[str | None] = mapped_column(String(40), default=None)
+    deployed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
 
     # Email of the user who most recently requested a deploy/reboot, consumed
     # by the reconciler to attribute the resulting activity-log events (SPEC
@@ -227,6 +274,9 @@ class App(Base):
     # bumped every time the reconciler checks the remote branch head, so it
     # only calls `git ls-remote` once per interval rather than every tick
     last_polled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=None)
+    # why the last poll couldn't read the branch head (redacted), None when
+    # it could (issue #399)
+    last_poll_error: Mapped[str | None] = mapped_column(Text, default=None)
 
     # Private repositories (issue #356): the credential the build's clone and
     # the poller's `git ls-remote` use; None for a public repository
@@ -276,6 +326,16 @@ class Build(Base):
     # the repository the build fetched (issue #384: an app's repository can
     # change): only a build of the app's current repository can be redeployed
     repo_url: Mapped[str | None] = mapped_column(String(500), default=None)
+    # issue #399: the commit's subject line and author name (never the
+    # email), as the fetch step reported them (scripts.FETCH_SH), redacted
+    # and cut to length; None for builds that didn't get that far, or before
+    commit_message: Mapped[str | None] = mapped_column(String(500), default=None)
+    commit_author: Mapped[str | None] = mapped_column(String(255), default=None)
+    # what queued it (App.deploy_trigger); None for builds before issue #399
+    trigger: Mapped[BuildTrigger | None] = mapped_column(Enum(BuildTrigger), default=None)
+    # who asked, for a build a person queued (create, manual, settings,
+    # repo_change); None for webhooks and the git poll
+    requested_by: Mapped[str | None] = mapped_column(String(255), default=None)
 
     app: Mapped[App] = relationship(back_populates="builds")
 

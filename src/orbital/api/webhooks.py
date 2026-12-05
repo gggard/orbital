@@ -9,23 +9,32 @@ The payload, when it's one a git host sends, decides whether to deploy:
 only a push to the tracked branch does, and not when that commit is already
 the app's current build. Any other body (a generic sender, a `curl` from a
 CI job) redeploys, as before (#365).
+
+Every delivery with the app's token is recorded on the app (issue #399):
+when, what it did (models.WebhookOutcome) and the pushed commit, so the
+console can show whether the git host reaches the platform and why a push
+didn't deploy. A refused signature or an unreadable secret is recorded too
+(with no commit: the body isn't trusted), then answered 401 or 503.
 """
 
 import hashlib
 import hmac
 import json
 import logging
+import re
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from urllib.parse import parse_qs
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from .. import crypto
 from ..config import Settings, get_settings
 from ..db import DbSession
-from ..models import App, AppState, Build, PendingAction
+from ..models import App, AppState, Build, BuildTrigger, PendingAction, WebhookOutcome
 from ..ratelimit import rate_limit_webhook
 
 log = logging.getLogger(__name__)
@@ -60,6 +69,9 @@ SIGNATURE_HEADERS = {
 
 # what git hosts send as the new commit when a branch is deleted
 NULL_SHA = "0" * 40
+# a commit id as recorded (App.last_webhook_commit): anything else in a
+# payload's "after" isn't one
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 
 async def read_payload(request: Request) -> bytes:
@@ -123,38 +135,69 @@ def quoted(value: str) -> str:
     return safe + ("..." if len(value) > MAX_QUOTED_LENGTH else "")
 
 
+def ignored(
+    app: App,
+    headers: Mapping[str, str],
+    payload: dict[str, Any] | None,
+    current_sha: str | None,
+) -> tuple[WebhookOutcome, str] | None:
+    """Why this delivery doesn't redeploy the app, as an outcome and a
+    reason, or None if it does.
+
+    `current_sha` is the commit of the app's current build."""
+    for header, push in PUSH_EVENTS.items():
+        event = headers.get(header)
+        if event is not None and event != push:
+            return WebhookOutcome.ignored_event, f"{quoted(event)} event"
+    if app.pinned_commit:
+        # a rollback, or a deploy of a given commit (issue #355)
+        return (
+            WebhookOutcome.pinned,
+            f"the app is pinned to {app.pinned_commit[:12]}; deploy it to unpin it",
+        )
+    if payload is None:
+        return None  # a generic sender: any POST redeploys
+    ref = payload.get("ref")
+    if isinstance(ref, str) and ref not in (f"refs/heads/{app.branch}", app.branch):
+        return WebhookOutcome.ignored_branch, f"push to {quoted(ref)}, the app tracks {app.branch}"
+    after = payload.get("after")
+    if not isinstance(after, str):
+        return None
+    if after == NULL_SHA:
+        return WebhookOutcome.branch_deleted, f"{app.branch} was deleted"
+    if after == current_sha:
+        if app.state == AppState.building:
+            return WebhookOutcome.already_current, f"{after[:12]} is already being built"
+        if app.state in (AppState.deploying, AppState.running, AppState.sleeping):
+            return WebhookOutcome.already_current, f"{after[:12]} is already deployed"
+    return None
+
+
 def ignore_reason(
     app: App,
     headers: Mapping[str, str],
     payload: dict[str, Any] | None,
     current_sha: str | None,
 ) -> str | None:
-    """Why this delivery doesn't redeploy the app, or None if it does.
+    """Why this delivery doesn't redeploy the app, or None if it does."""
+    outcome = ignored(app, headers, payload, current_sha)
+    return outcome[1] if outcome else None
 
-    `current_sha` is the commit of the app's current build."""
-    for header, push in PUSH_EVENTS.items():
-        event = headers.get(header)
-        if event is not None and event != push:
-            return f"{quoted(event)} event"
-    if app.pinned_commit:
-        # a rollback, or a deploy of a given commit (issue #355)
-        return f"the app is pinned to {app.pinned_commit[:12]}; deploy it to unpin it"
-    if payload is None:
-        return None  # a generic sender: any POST redeploys
-    ref = payload.get("ref")
-    if isinstance(ref, str) and ref not in (f"refs/heads/{app.branch}", app.branch):
-        return f"push to {quoted(ref)}, the app tracks {app.branch}"
-    after = payload.get("after")
-    if not isinstance(after, str):
-        return None
-    if after == NULL_SHA:
-        return f"{app.branch} was deleted"
-    if after == current_sha:
-        if app.state == AppState.building:
-            return f"{after[:12]} is already being built"
-        if app.state in (AppState.deploying, AppState.running, AppState.sleeping):
-            return f"{after[:12]} is already deployed"
+
+def pushed_commit(payload: dict[str, Any] | None) -> str | None:
+    """The commit a git host's push payload names ("after"), if it's a
+    commit id; None for any other body, and for a deleted branch."""
+    after = payload.get("after") if payload else None
+    if isinstance(after, str) and COMMIT_RE.fullmatch(after) and after != NULL_SHA:
+        return after
     return None
+
+
+def record_delivery(app: App, outcome: WebhookOutcome, commit: str | None = None) -> None:
+    """The app's last webhook delivery (issue #399)."""
+    app.last_webhook_at = datetime.now(UTC)
+    app.last_webhook_outcome = outcome
+    app.last_webhook_commit = commit
 
 
 @router.post(
@@ -192,25 +235,36 @@ def git_push_webhook(
             secret = crypto.decrypt(app.webhook_secret, settings)
         except InvalidToken:
             log.error("app %s: webhook secret doesn't decrypt with the configured key", app.slug)
-            raise HTTPException(503, "the webhook secret can't be read; ask an admin") from None
+            # answered rather than raised, so that the delivery's record
+            # is committed (an HTTPException rolls the session back)
+            record_delivery(app, WebhookOutcome.secret_unreadable)
+            return JSONResponse(
+                {"detail": "the webhook secret can't be read; ask an admin"}, status_code=503
+            )
         if not signature_valid(secret, body, request.headers):
             log.warning("webhook for app %s refused: missing or invalid signature", app.slug)
-            raise HTTPException(401, "missing or invalid webhook signature")
+            record_delivery(app, WebhookOutcome.bad_signature)
+            return JSONResponse({"detail": "missing or invalid webhook signature"}, status_code=401)
+    payload = parse_payload(body, request.headers.get("content-type", ""))
+    commit = pushed_commit(payload)
     if app.state == AppState.deleting or app.pending_action == PendingAction.delete:
+        record_delivery(app, WebhookOutcome.app_deleting, commit)
         return {"status": "ignored (app deleting)"}
 
     build = db.get(Build, app.current_build_id) if app.current_build_id else None
-    payload = parse_payload(body, request.headers.get("content-type", ""))
-    reason = ignore_reason(app, request.headers, payload, build.commit_sha if build else None)
-    if reason:
+    outcome = ignored(app, request.headers, payload, build.commit_sha if build else None)
+    if outcome:
+        record_delivery(app, outcome[0], commit)
         # the reason quotes request values: it goes back to the sender (git
         # hosts show it in the webhook's delivery log), not into ours
         log.info("webhook for app %s ignored", app.slug)
-        return {"status": f"ignored ({reason})"}
+        return {"status": f"ignored ({outcome[1]})"}
 
     # during a build, the reconciler starts the next one when this one ends:
     # the running build cloned the branch before this push
+    record_delivery(app, WebhookOutcome.accepted, commit)
     app.pending_action = PendingAction.deploy
+    app.deploy_trigger = BuildTrigger.webhook
     log.info("webhook triggered redeploy for app %s", app.slug)
     if app.state == AppState.building:
         return {"status": "deploy scheduled after the current build"}

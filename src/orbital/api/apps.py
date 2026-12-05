@@ -21,6 +21,7 @@ from ..models import (
     AppType,
     Build,
     BuildPhase,
+    BuildTrigger,
     GitCredential,
     GitCredentialScope,
     PendingAction,
@@ -47,6 +48,7 @@ from ..schemas import (
     StorageUsage,
     TagsOut,
     VulnerabilityOut,
+    WebhookDeliveryOut,
     WebhookSecretOut,
 )
 from .credentials import attachable_credential, check_access, credential_apps
@@ -135,6 +137,18 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         error=app.error,
         current_build_id=app.current_build_id,
         pinned_commit=app.pinned_commit,
+        deployed_build_id=app.deployed_build_id,
+        current_commit=app.deployed_commit,
+        deployed_at=app.deployed_at,
+        last_webhook=(
+            WebhookDeliveryOut(
+                at=app.last_webhook_at,
+                outcome=app.last_webhook_outcome,
+                commit=app.last_webhook_commit,
+            )
+            if app.last_webhook_at is not None and app.last_webhook_outcome is not None
+            else None
+        ),
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,
         url=settings.app_url(app.slug),
         webhook_path=f"/webhooks/apps/{app.id}/{app.webhook_token}",
@@ -144,6 +158,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         poll_enabled=app.poll_enabled,
         poll_interval_seconds=app.poll_interval_seconds,
         last_polled_at=app.last_polled_at,
+        last_poll_error=app.last_poll_error,
         git_credential_id=app.git_credential_id,
         git_credential_name=app.git_credential.name if app.git_credential else None,
         storage_size=app.storage_size,
@@ -244,6 +259,7 @@ def _new_app(
         secrets_toml=secrets_toml,
         state=AppState.created,
         pending_action=PendingAction.deploy,
+        deploy_trigger=BuildTrigger.create,
         hibernate_enabled=payload.hibernate_enabled,
         hibernate_after_seconds=payload.hibernate_after_seconds,
         poll_enabled=payload.poll_enabled,
@@ -669,6 +685,7 @@ def update_app(
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _changeable(db, app_id, user)
+    branch = app.branch
     needs_rebuild = _apply_rebuild_fields(app, payload, settings)
     moved = _apply_repo_url(db, app, payload, user)
     _apply_access_control(app, payload, user, settings)
@@ -681,6 +698,10 @@ def update_app(
         # also during a build: the reconciler starts the next one when it
         # ends (as for a push), instead of the change waiting for a deploy
         app.pending_action = PendingAction.deploy
+        app.deploy_trigger = (
+            BuildTrigger.repo_change if moved or app.branch != branch else BuildTrigger.settings
+        )
+        app.requested_by = user.email
     return to_app_out(app, settings)
 
 
@@ -719,6 +740,7 @@ def deploy_app(
         activity.record(db, app.slug, f"unpinned: deploying {app.branch}", "info", user.email)
     app.pinned_commit = commit
     app.pending_action = PendingAction.deploy
+    app.deploy_trigger = BuildTrigger.manual
     app.requested_by = user.email
     if commit is not None:
         return {"status": f"deploy of commit {commit[:12]} scheduled"}

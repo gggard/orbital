@@ -131,12 +131,17 @@ def _record(db, cluster: FakeCluster, names: _Names) -> dict:
                     "wake_requested": a.wake_requested_at is not None,
                     "pinned_commit": a.pinned_commit,
                     "last_scan": a.last_scan_id, "storage_size": a.storage_size,
+                    "deploy_trigger": a.deploy_trigger and a.deploy_trigger.value,
+                    "deployed_build": a.deployed_build_id, "deployed_commit": a.deployed_commit,
+                    "deployed": a.deployed_at is not None, "last_poll_error": a.last_poll_error,
                 }
                 for a in apps
             },
             "builds": [
                 {"id": b.id, "app": b.app_id, "commit": b.commit_sha, "phase": b.phase.value,
-                 "image": b.image, "error": b.error, "finished": b.finished_at is not None}
+                 "image": b.image, "error": b.error, "finished": b.finished_at is not None,
+                 "trigger": b.trigger and b.trigger.value, "requested_by": b.requested_by,
+                 "message": b.commit_message, "author": b.commit_author}
                 for b in builds
             ],
             "scans": [
@@ -195,20 +200,22 @@ class Lifecycle:
 
 def _create(db, **fields):
     from orbital import crypto
-    from orbital.models import App, PendingAction
+    from orbital.models import App, BuildTrigger, PendingAction
 
     secrets = fields.pop("secrets", None)
     with db.session_scope(write=True) as s:
+        # as POST /apps does
         app = App(repo_url=f"https://github.com/acme/{fields['slug']}", branch="main",
                   owner_groups=["data-team"], allowed_groups=[],
-                  pending_action=PendingAction.deploy, **fields)  # fmt: skip
+                  pending_action=PendingAction.deploy, deploy_trigger=BuildTrigger.create,
+                  requested_by="alice@example.com", **fields)  # fmt: skip
         if secrets:
             app.secrets_toml = crypto.encrypt(secrets, get_settings())
         s.add(app)
 
 
 def test_the_reconciler_lifecycle_matches_the_record(world):
-    from orbital.models import AppType, PendingAction
+    from orbital.models import AppType, BuildTrigger, PendingAction
 
     life = Lifecycle(world)
     db, cluster, reconciler = world
@@ -299,7 +306,8 @@ def test_the_reconciler_lifecycle_matches_the_record(world):
     life.checkpoint("rolled back: running, pinned")
 
     # a rebuild of a pinned app (a settings change) builds its commit
-    life.change("handbook", pending_action=PendingAction.deploy)
+    life.change("handbook", pending_action=PendingAction.deploy,
+                deploy_trigger=BuildTrigger.settings)  # fmt: skip
     life.tick()
     life.checkpoint("pinned: rebuilding its commit")
     life.finish_jobs()

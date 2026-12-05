@@ -83,8 +83,10 @@ def migrate(engine, *, key: str | None) -> None:
     checks it ends up like a fresh install."""
     from . import models
 
+    _create_enum_types(engine, models)
     _migrate_apps_table(engine, models)
-    _migrate_builds_table(engine)
+    _migrate_builds_table(engine, models)
+    _backfill_deployed_builds(engine)
     _migrate_enum_values(engine, models)
     if key:
         encrypt_legacy_secrets(engine, key)
@@ -153,6 +155,16 @@ _APPS_NEW_COLUMNS = [
     ("start_command", "VARCHAR(500)", None),
     ("health_path", "VARCHAR(200)", None),
     ("pinned_commit", "VARCHAR(40)", None),
+    # issue #399. A None DDL type: the model column's, compiled for the
+    # database (an enum is a PostgreSQL type, created by _create_enum_types)
+    ("deploy_trigger", None, None),
+    ("deployed_build_id", "VARCHAR(12)", None),
+    ("deployed_commit", "VARCHAR(40)", None),
+    ("deployed_at", None, None),
+    ("last_webhook_at", None, None),
+    ("last_webhook_outcome", None, None),
+    ("last_webhook_commit", "VARCHAR(40)", None),
+    ("last_poll_error", "TEXT", None),
 ]
 # Columns that used to be NOT NULL (streamlit-only fields, now optional so
 # static apps can leave them unset).
@@ -188,28 +200,94 @@ def _migrate_apps_table(engine, models) -> None:
 
     with engine.begin() as conn:
         for name, ddl in missing:
+            ddl = ddl or _column_ddl(engine, models.App, name)
             conn.execute(text(f"ALTER TABLE apps ADD COLUMN {name} {ddl}"))
         for name in still_not_null:
             conn.execute(text(f"ALTER TABLE apps ALTER COLUMN {name} DROP NOT NULL"))
 
 
-def _migrate_builds_table(engine) -> None:
-    """builds.repo_url (issue #384), the repository a build fetched. Before
-    it, an app's repository couldn't change: an earlier build fetched the
-    app's repository, which fills the column in. Nullable, so a plain ADD
-    COLUMN on both databases."""
+def _column_ddl(engine, model, name: str) -> str:
+    """The DDL type of a model column, for `ALTER TABLE ... ADD COLUMN`."""
+    return model.__table__.c[name].type.compile(dialect=engine.dialect)
+
+
+# Enum columns added to existing tables, as (model, column): on PostgreSQL,
+# their types must exist before the columns are added (create_all only
+# creates the types of the tables it creates).
+_ADDED_ENUM_COLUMNS = (
+    ("App", "deploy_trigger"),
+    ("App", "last_webhook_outcome"),
+    ("Build", "trigger"),
+)
+
+
+def _create_enum_types(engine, models) -> None:
+    """Create the PostgreSQL types of enum columns added after their table's
+    first release (issue #399: App.deploy_trigger and Build.trigger share
+    one, App.last_webhook_outcome). SQLite stores enums as strings."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conn:
+        for model, name in _ADDED_ENUM_COLUMNS:
+            getattr(models, model).__table__.c[name].type.create(conn, checkfirst=True)
+
+
+# Columns added to `builds` after its initial release, all nullable: a plain
+# ADD COLUMN on both databases, with the model's type.
+_BUILDS_NEW_COLUMNS = ("repo_url", "commit_message", "commit_author", "trigger", "requested_by")
+
+
+def _migrate_builds_table(engine, models) -> None:
+    """Add the columns new to `builds`. builds.repo_url (issue #384) is the
+    repository a build fetched: before it, an app's repository couldn't
+    change, so an earlier build fetched the app's repository, which fills
+    the column in. The commit's message and author, and what triggered the
+    build (issue #399), stay unknown for earlier builds."""
     inspector = inspect(engine)
     if "builds" not in inspector.get_table_names():
         return
-    if "repo_url" in {col["name"] for col in inspector.get_columns("builds")}:
+    existing = {col["name"] for col in inspector.get_columns("builds")}
+    missing = [name for name in _BUILDS_NEW_COLUMNS if name not in existing]
+    if not missing:
         return
     with engine.begin() as conn:
-        conn.execute(text("ALTER TABLE builds ADD COLUMN repo_url VARCHAR(500)"))
+        for name in missing:
+            # quoted: "trigger" is an SQL keyword (names from the model only)
+            ddl = _column_ddl(engine, models.Build, name)
+            conn.execute(text(f'ALTER TABLE builds ADD COLUMN "{name}" {ddl}'))
+        if "repo_url" in missing:
+            conn.execute(
+                text(
+                    "UPDATE builds SET repo_url = "
+                    "(SELECT apps.repo_url FROM apps WHERE apps.id = builds.app_id) "
+                    "WHERE repo_url IS NULL"
+                )
+            )
+
+
+def _backfill_deployed_builds(engine) -> None:
+    """apps.deployed_build_id, deployed_commit and deployed_at (issue #399)
+    for apps deployed before them: the latest build whose image the app
+    runs, and when that build finished (when a rollback was applied wasn't
+    recorded). Only fills rows that lack them: a no-op once done."""
+    with engine.begin() as conn:
         conn.execute(
             text(
-                "UPDATE builds SET repo_url = "
-                "(SELECT apps.repo_url FROM apps WHERE apps.id = builds.app_id) "
-                "WHERE repo_url IS NULL"
+                "UPDATE apps SET deployed_build_id = (SELECT b.id FROM builds b "
+                "WHERE b.app_id = apps.id AND b.image = apps.current_image "
+                "ORDER BY b.created_at DESC LIMIT 1) "
+                "WHERE deployed_build_id IS NULL AND current_image IS NOT NULL"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE apps SET "
+                "deployed_commit = (SELECT b.commit_sha FROM builds b "
+                "WHERE b.id = apps.deployed_build_id), "
+                "deployed_at = (SELECT b.finished_at FROM builds b "
+                "WHERE b.id = apps.deployed_build_id) "
+                "WHERE deployed_build_id IS NOT NULL AND deployed_at IS NULL "
+                "AND deployed_commit IS NULL"
             )
         )
 
@@ -217,14 +295,17 @@ def _migrate_builds_table(engine) -> None:
 def _migrate_enum_values(engine, models) -> None:
     """Add the values new to an enum to its PostgreSQL type (create_all only
     creates missing types): AppType.python (issue #361),
-    PendingAction.rollback (issue #355). SQLite stores enums
+    PendingAction.rollback (issue #355), and values added later to the
+    enums of issue #399. SQLite stores enums
     as plain strings, with no list of values to update. ADD VALUE runs
     outside a transaction: a value added in one can't be used before it
     commits."""
     if engine.dialect.name != "postgresql":
         return
     apps = models.App.__table__.c
-    for column in (apps.app_type, apps.pending_action):
+    # (Build.trigger has App.deploy_trigger's type)
+    for column in (apps.app_type, apps.pending_action, apps.deploy_trigger,
+                   apps.last_webhook_outcome):  # fmt: skip
         enum_type = column.type
         with engine.connect() as conn:
             existing = set(
