@@ -150,6 +150,21 @@ def test_a_build_that_cannot_start_clears_the_trigger(backend):  # noqa: F811
     assert _builds(m, app) == []
 
 
+def test_a_build_waiting_for_its_base_image_clears_the_trigger(backend, monkeypatch):  # noqa: F811
+    from orbital.k8s import digests
+
+    def not_ready(*args):
+        raise digests.BaseImageNotReady("the base image is still being built")
+
+    monkeypatch.setattr(rec.digests, "base_image", not_ready)
+    m = _replay()
+    app = _streamlit(m)
+    m.tick()
+    assert m.api.get(f"/api/v1/apps/{app}").json()["state"] == "build_failed"
+    assert _row(app).deploy_trigger is None
+    assert _builds(m, app) == []
+
+
 # -- the commit's message and author ------------------------------------------------------
 
 

@@ -162,5 +162,6 @@ pytest_add_cli_args_test_selection = [
     "tests/test_git_credentials.py",
     "tests/test_python_apps.py",
     "tests/test_rollback.py",
+    "tests/test_deploy_metadata.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q"]

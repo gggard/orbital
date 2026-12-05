@@ -700,7 +700,7 @@ class Reconciler:
             return
         author, _, rest = self._redact(app, report).partition("\n")
         build.commit_author = _one_line(author, _COMMIT_AUTHOR_LENGTH)
-        build.commit_message = _one_line(rest.split("\n", 1)[0], _COMMIT_MESSAGE_LENGTH)
+        build.commit_message = _one_line(rest.partition("\n")[0], _COMMIT_MESSAGE_LENGTH)
 
     def _succeed_build(self, build: Build, app: App):
         build.phase = BuildPhase.succeeded

@@ -115,6 +115,11 @@ def _changeable(db: Session, app_id: str, user: User) -> App:
 
 def to_app_out(app: App, settings: Settings) -> AppOut:
     latest_scan = app.scan_results[-1] if app.scan_results else None
+    webhook = None
+    at, outcome = app.last_webhook_at, app.last_webhook_outcome
+    # (webhooks.record_delivery sets both or neither: `or` is the same)
+    if at is not None and outcome is not None:  # pragma: no mutate
+        webhook = WebhookDeliveryOut(at=at, outcome=outcome, commit=app.last_webhook_commit)
     return AppOut(
         id=app.id,
         slug=app.slug,
@@ -140,15 +145,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         deployed_build_id=app.deployed_build_id,
         current_commit=app.deployed_commit,
         deployed_at=app.deployed_at,
-        last_webhook=(
-            WebhookDeliveryOut(
-                at=app.last_webhook_at,
-                outcome=app.last_webhook_outcome,
-                commit=app.last_webhook_commit,
-            )
-            if app.last_webhook_at is not None and app.last_webhook_outcome is not None
-            else None
-        ),
+        last_webhook=webhook,
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,
         url=settings.app_url(app.slug),
         webhook_path=f"/webhooks/apps/{app.id}/{app.webhook_token}",
