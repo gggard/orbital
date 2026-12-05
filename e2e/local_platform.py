@@ -47,9 +47,11 @@ class SimulatedReconciler(threading.Thread):
     the same state transitions to the database:
 
     pending deploy -> building (new Build row, of the pinned commit if the
-    app has one) -> deploying -> running, or build_failed when the branch is
-    named "broken"; pending rollback (the API set the earlier build's image)
-    -> deploying -> running; pending reboot or
+    app has one, with the deploy's trigger) -> deploying (the build's commit
+    message and author recorded, the app's deployed build set) -> running,
+    or build_failed when the branch is named "broken"; pending rollback (the
+    API set the earlier build's image) -> deploying (deployed build: that
+    one) -> running; pending reboot or
     new secrets or storage (restart_pending) -> deploying -> running; wake request on
     a sleeping app -> deploying -> running; pending delete -> row removed.
     Apps whose slug starts with "frozen" are never touched (to exercise
@@ -80,7 +82,19 @@ class SimulatedReconciler(threading.Thread):
 
         from sqlalchemy import select
 
-        from orbital.models import App, AppState, Build, BuildPhase, PendingAction, ensure_aware
+        from orbital.models import (
+            App,
+            AppState,
+            Build,
+            BuildPhase,
+            BuildTrigger,
+            PendingAction,
+            ensure_aware,
+        )
+
+        # the builds a person queues (reconciler._PERSON_TRIGGERS)
+        person = {BuildTrigger.create, BuildTrigger.manual, BuildTrigger.settings,
+                  BuildTrigger.repo_change}  # fmt: skip
 
         with self.Session.begin() as session:
             for app in session.scalars(select(App)).all():
@@ -94,10 +108,13 @@ class SimulatedReconciler(threading.Thread):
                         commit_sha=self._commit(app),
                         phase=BuildPhase.running,
                         repo_url=app.repo_url,
+                        trigger=app.deploy_trigger,
+                        requested_by=app.requested_by if app.deploy_trigger in person else None,
                     )
                     session.add(build)
                     session.flush()
                     app.current_build_id = build.id
+                    app.deploy_trigger = None
                     app.state, app.pending_action, app.error = (
                         AppState.building,
                         PendingAction.none,
@@ -111,9 +128,14 @@ class SimulatedReconciler(threading.Thread):
                         None,
                     )
                     app.secrets_dirty = False
+                    rolled_back = session.get(Build, app.current_build_id)
+                    app.deployed_build_id = rolled_back.id
+                    app.deployed_commit = rolled_back.commit_sha
+                    app.deployed_at = datetime.now(UTC)
                 elif app.state == AppState.building:
                     build = session.get(Build, app.current_build_id)
                     build.finished_at = datetime.now(UTC)
+                    build.commit_author, build.commit_message = self._commit_text(build)
                     if self.demo:  # as long as a real build takes
                         build.finished_at = ensure_aware(build.created_at) + timedelta(
                             seconds=40 + int(self._commit(app)[:2], 16) % 60
@@ -130,6 +152,9 @@ class SimulatedReconciler(threading.Thread):
                     else:
                         build.phase = BuildPhase.succeeded
                         build.image = app.current_image = f"registry.local/app-{app.id}:{build.id}"
+                        app.deployed_build_id = build.id
+                        app.deployed_commit = build.commit_sha
+                        app.deployed_at = build.finished_at
                         app.state = AppState.deploying
                 elif app.state == AppState.deploying:
                     app.state = AppState.running
@@ -139,6 +164,21 @@ class SimulatedReconciler(threading.Thread):
                     app.state, app.secrets_dirty = AppState.deploying, False
                 elif app.state == AppState.sleeping and app.wake_requested_at is not None:
                     app.state, app.wake_requested_at = AppState.deploying, None
+
+    # what the demo's commits say (scripts.FETCH_SH reports it in a real build)
+    DEMO_COMMITS = (
+        ("Ada Lovelace", "Add regional breakdown to the Q4 chart"),
+        ("Grace Hopper", "Cache warehouse queries for 10 min"),
+        ("Alan Turing", "Pin plotly 6.2"),
+        ("Katherine Johnson", "Read sales from the warehouse"),
+        ("Edsger Dijkstra", "Weekly seasonality"),
+    )
+
+    def _commit_text(self, build) -> tuple[str, str]:
+        """The build's commit's author and subject."""
+        if not self.demo:
+            return "Orbital Tester", f"Simulated commit {(build.commit_sha or '')[:7]}"
+        return self.DEMO_COMMITS[int((build.commit_sha or "0")[:4], 16) % len(self.DEMO_COMMITS)]
 
     def _commit(self, app) -> str:
         if app.pinned_commit:  # a deploy of a given commit, or a pinned app

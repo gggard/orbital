@@ -72,6 +72,15 @@ if [ -n "${COMMIT_SHA:-}" ]; then
   fi
 fi
 echo "[fetch] at commit $(git rev-parse HEAD)"
+# The commit's author (the name, never the email) and subject, as this
+# container's termination message (issue #399): the control plane records
+# them on the build, redacted and cut to one line (reconciler._read_commit).
+# Repository content: printed with printf, never echo, and cut well below
+# the 4 KiB Kubernetes keeps. Not worth failing the build over.
+COMMIT_AUTHOR=$(git log -1 --format=%an 2>/dev/null) || COMMIT_AUTHOR=""
+COMMIT_SUBJECT=$(git log -1 --format=%s 2>/dev/null) || COMMIT_SUBJECT=""
+printf '%s\n%s\n' "$COMMIT_AUTHOR" "$COMMIT_SUBJECT" | head -c 2048 \
+  > "${TERMINATION_LOG:-/dev/termination-log}" 2>/dev/null || true
 """
 
 DETECT_SH = r"""#!/bin/sh

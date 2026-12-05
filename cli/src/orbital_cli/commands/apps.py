@@ -39,6 +39,21 @@ APP_COLUMNS = [
     Column("UPDATED", lambda a: ago(a.get("updated_at"))),
 ]
 
+
+def _deployed(app: dict) -> str | None:
+    """The commit the app serves and when it was rolled out (issue #399)."""
+    commit = app.get("current_commit")
+    return f"{commit[:10]} ({ago(app.get('deployed_at'))})" if commit else None
+
+
+def _delivery(last: dict | None) -> str | None:
+    """The app's last webhook delivery: "accepted f2777fb0a1 (2h ago)"."""
+    if not last:
+        return None
+    commit = (last.get("commit") or "")[:10]
+    return " ".join(p for p in (last.get("outcome"), commit, f"({ago(last.get('at'))})") if p)
+
+
 APP_FIELDS: list[tuple[str, Any]] = [
     ("slug", "slug"),
     ("id", "id"),
@@ -65,6 +80,8 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("owner groups", "owner_groups"),
     ("tags", "tags"),
     ("current build", "current_build_id"),
+    # what serves, and since when (issue #399): a failed build doesn't change it
+    ("deployed", _deployed),
     ("pinned to", "pinned_commit"),
     (
         "hibernate",
@@ -82,7 +99,9 @@ APP_FIELDS: list[tuple[str, Any]] = [
             else a.get("poll_enabled")
         ),
     ),
+    ("poll error", "last_poll_error"),
     ("webhook", "webhook_path"),
+    ("last delivery", lambda a: _delivery(a.get("last_webhook"))),
     ("updated", lambda a: ago(a.get("updated_at"))),
 ]
 
