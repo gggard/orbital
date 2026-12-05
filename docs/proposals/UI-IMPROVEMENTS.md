@@ -2,7 +2,8 @@
 
 **Status:** proposal · **Scope:** `ui/` (console), plus three small API additions
 called out below · **Mockups:**
-[design canvas](https://claude.ai/artifact/RN5gMRTZqp6tb3kLTAHGM2) (five screens)
+five screens in [`ui-mockups/`](ui-mockups/) (rendered from a design canvas;
+illustrative data)
 
 Based on a review of the current console as captured in `docs/images/`
 (`make docs-screenshots`) and the code in `ui/src/`. The console is calm and
@@ -17,6 +18,8 @@ to change, and what it needs from the API.
 ---
 
 ## 1. Apps overview: attention first (mockup 1)
+
+![mockup: Main](ui-mockups/Main.png)
 
 **Today** (`console-apps.png`)
 
@@ -60,6 +63,8 @@ progress needs the build's current stage (see §3).
 
 ## 2. App detail: status-first Overview (mockup 2)
 
+![mockup: AppDetail](ui-mockups/AppDetail.png)
+
 **Today** (`app-detail.png`)
 
 - Four header actions in the same red text style. *Reboot* and *Rescan* are
@@ -100,6 +105,8 @@ useful, but much less scannable.
 
 ## 3. Builds: stages and rollback in the row (mockup 3)
 
+![mockup: Builds](ui-mockups/Builds.png)
+
 **Today** (`user-app-builds.png`)
 
 - The selected row is tinted pink, which reads as an error.
@@ -128,6 +135,8 @@ build. Error highlighting can start with a client-side heuristic (`ERROR`,
 `×`, `error:` lines in the failing stage).
 
 ## 4. Settings: section nav and one save bar (mockup 4)
+
+![mockup: Settings](ui-mockups/Settings.png)
 
 **Today** (`user-app-settings.png`)
 
@@ -159,6 +168,8 @@ save can stay client-side (one PATCH with the changed fields, which the API
 already accepts).
 
 ## 5. New app: repository first (mockup 5)
+
+![mockup: NewApp](ui-mockups/NewApp.png)
 
 **Today** (`user-new-app-dialog.png`)
 
