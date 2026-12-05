@@ -146,6 +146,9 @@ def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform
     assert hook.status_code == 202 and "pinned" in hook.json()["status"], hook.text
     status = orbital("-o", "table", "status", "rollme").stdout
     assert "pinned to" in status and "0" * 40 in status
+    # the delivery is recorded, and the rollback says what's deployed (issue #399)
+    assert "last delivery   pinned (" in status
+    assert orbital("status", "rollme").json["deployed_build_id"] == good
     assert orbital("status", "rollme").json["pending_action"] == "none"
     # ... and so does a pipeline's `orbital apply`
     manifest = tmp_path / "orbital.toml"
@@ -164,7 +167,10 @@ def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform
     pinned = orbital("deploy", "rollme", "--commit", sha, "--wait", "--timeout", "60s")
     assert pinned.code == 0, pinned.stderr
     assert pinned.json["pinned_commit"] == sha
-    assert orbital("builds", "list", "rollme").json[0]["commit_sha"] == sha
+    newest = orbital("builds", "list", "rollme").json[0]
+    assert (newest["commit_sha"], newest["trigger"]) == (sha, "manual")
+    assert newest["commit_message"] == f"Simulated commit {sha[:7]}"
+    assert orbital("builds", "list", "rollme").json[-1]["trigger"] == "create"
     short = orbital("deploy", "rollme", "--commit", "c0ffee")
     assert short.code == 6 and "40-character" in short.error["message"]
 

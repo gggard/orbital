@@ -185,6 +185,11 @@ def test_streamlit_app_lifecycle(orbital, slug, tmp_path):
     assert orbital("builds", "logs", slug).stdout.strip()
     builds = orbital("builds", "list", slug).json
     assert builds[0]["phase"] == "succeeded" and builds[0]["commit_sha"]
+    # what queued it, and its commit's subject and author as the fetch
+    # container reported them in its termination message (issue #399)
+    assert builds[0]["trigger"] == "create", builds[0]
+    assert builds[0]["commit_message"] and builds[0]["commit_author"], builds[0]
+    assert app["current_commit"] == builds[0]["commit_sha"] and app["deployed_at"], app
     # deployed by the digest the build reported, built on a pinned base image
     assert "@sha256:" in builds[0]["image"], builds[0]
     assert "streamlit-base@sha256:" in orbital("builds", "logs", slug).stdout
