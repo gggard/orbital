@@ -18,6 +18,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useState } from "react";
+import Time from "@/components/Time";
 import { ChartStatHeader, SeriesChart } from "@/components/charts/SeriesChart";
 import { useAppMetrics } from "@/lib/api";
 import { fmtAgo, fmtCpu, fmtMem } from "@/lib/format";
@@ -69,10 +70,11 @@ export default function MetricsTab({ appId }: { readonly appId: string }) {
   const hasUsage = data.available && series.length > 0;
 
   const restartsSub =
-    restarts && restarts.count > 0 ? (
-      <Tooltip title={restarts.last_at ? new Date(restarts.last_at).toLocaleString() : ""}>
-        <span>{restartsSummary(restarts)}</span>
-      </Tooltip>
+    restarts && restarts.count > 0 && restarts.last_at ? (
+      <>
+        last <Time value={restarts.last_at} />
+        {restarts.last_reason && <> · {restarts.last_reason}</>}
+      </>
     ) : (
       restartsSummary(restarts)
     );
@@ -200,7 +202,9 @@ export default function MetricsTab({ appId }: { readonly appId: string }) {
             <TableBody>
               {[...series].reverse().map((p: MetricsPoint) => (
                 <TableRow key={p.t} hover>
-                  <TableCell>{new Date(p.t * 1000).toLocaleTimeString()}</TableCell>
+                  <TableCell>
+                    <Time value={new Date(p.t * 1000)} variant="absolute" />
+                  </TableCell>
                   <TableCell align="right" sx={{ fontFamily: mono }}>
                     {p.cpu.toFixed(3)}
                   </TableCell>

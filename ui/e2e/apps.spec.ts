@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { card, createAppViaApi, expectRunning, openTab, stateChip, uniqueSlug } from "./helpers";
+import {
+  appAction,
+  card,
+  createAppViaApi,
+  expectRunning,
+  openTab,
+  stateChip,
+  uniqueSlug,
+} from "./helpers";
 
 test.describe("New app dialog", () => {
   test("deploys a Streamlit app", async ({ page }) => {
@@ -143,6 +151,63 @@ test.describe("rollback", () => {
     await expect(rows).toHaveCount(3, { timeout: 30_000 });
     await expect(rows.first()).toContainText("current");
   });
+
+  test("rolls back from the Overview's recent deploys", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("rbo"),
+      repo_url: "https://github.com/acme/rollback-overview",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+    await page.getByRole("button", { name: "Redeploy", exact: true }).click();
+    const deploys = page.getByTestId("recent-deploy");
+    await expect(deploys).toHaveCount(2, { timeout: 30_000 });
+    await expectRunning(page);
+    await expect(deploys.first()).toContainText("serving", { timeout: 30_000 });
+    await expect(deploys.first()).toContainText("manual deploy");
+    await expect(deploys.last()).toContainText("created");
+
+    const builds: { id: string }[] = await (await request.get(`/api/v1/apps/${app.id}/builds`)).json();
+    const firstId = builds[0].id;
+    await deploys.last().getByRole("button", { name: `Roll back to build ${firstId}` }).click();
+    const dialog = page.getByRole("dialog", { name: `Roll back to build ${firstId}?` });
+    await expect(dialog).toContainText("pinned to that commit");
+    await dialog.getByRole("button", { name: "Roll back" }).click();
+    await expect(page.getByText(`rolling back to build ${firstId}`)).toBeVisible();
+
+    await expect(deploys.last()).toContainText("serving", { timeout: 30_000 });
+    await expect(deploys).toHaveCount(2);
+    await expectRunning(page);
+    await expect(page.getByTestId("pinned")).toBeVisible();
+    await expect(page.getByTestId("older-build")).toBeVisible();
+
+    // All builds opens the Builds tab, at its own URL, which survives a reload
+    await page.getByRole("link", { name: "All builds →" }).click();
+    await expect(page).toHaveURL(new RegExp(`/apps/${app.id}\\?tab=builds$`));
+    await expect(page.getByRole("tab", { name: "Builds", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await expect(page.getByRole("tab", { name: "Builds", exact: true })).toHaveAttribute("aria-selected", "true");
+    await openTab(page, "Overview");
+    await expect(page).toHaveURL(new RegExp(`/apps/${app.id}$`));
+  });
+
+  test("deploys a given commit from the overflow menu, which pins the app", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("dc"),
+      repo_url: "https://github.com/acme/deploy-commit",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+    await appAction(page, "Deploy a commit…");
+    const dialog = page.getByRole("dialog", { name: "Deploy a commit" });
+    await dialog.getByLabel("Commit").fill("abc123");
+    await expect(dialog.getByRole("button", { name: "Deploy" })).toBeDisabled();
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    await dialog.getByLabel("Commit").fill(sha);
+    await dialog.getByRole("button", { name: "Deploy" }).click();
+    await expect(page.getByText(`deploy of commit ${sha.slice(0, 12)} scheduled`)).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Pinned to commit" })).toContainText(sha.slice(0, 10));
+  });
 });
 
 test.describe("private repositories", () => {
@@ -262,7 +327,10 @@ test.describe("app settings", () => {
 
     await page.reload();
     await expectRunning(page);
-    await expect(page.getByText("sleeps after 2.0h idle")).toBeVisible();
+    // the reload stays on the Settings tab (it's in the URL)
+    await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    await openTab(page, "Overview");
+    await expect(page.getByText("Sleeps after 2 h idle", { exact: false })).toBeVisible();
     await openTab(page, "Settings");
     await expect(card(page, "Source").getByLabel("Branch")).toHaveValue("develop");
     await expect(card(page, "Source").getByLabel("Main file")).toHaveValue("src/app.py");
@@ -302,7 +370,7 @@ test.describe("app settings", () => {
       secrets_toml: 'api_key = "s3cret"\n',
     });
     await page.goto(`/apps/${app.id}`);
-    await page.getByRole("button", { name: "Clone", exact: true }).click();
+    await appAction(page, /^Clone/);
     const dialog = page.getByRole("dialog", { name: `Clone ${app.slug}` });
     await expect(dialog.getByLabel("Git repository URL")).toHaveValue("https://github.com/acme/orig");
     await expect(dialog.getByLabel("Branch")).toHaveValue("dev");
@@ -319,7 +387,7 @@ test.describe("app settings", () => {
 
     // a static clone: the type is selectable, the secrets stay behind
     await page.goto(`/apps/${app.id}`);
-    await page.getByRole("button", { name: "Clone", exact: true }).click();
+    await appAction(page, /^Clone/);
     const site = uniqueSlug("site");
     await dialog.getByLabel("Slug").fill(site);
     await dialog.getByRole("combobox", { name: "App type" }).click();
