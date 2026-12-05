@@ -28,9 +28,12 @@ def run_detect(src: Path, main_file: str = "streamlit_app.py", **env: str):
 
 
 STATIC_BASE = "registry.test:80/static-base:latest"
+NODE = "registry.test:80/mirror/node:24-alpine"
 
 
-def run_detect_static(src: Path, build_command: str = "", output_dir: str = "."):
+def run_detect_static(
+    src: Path, build_command: str = "", output_dir: str = ".", node_image: str = NODE
+):
     script = src.parent / "detect.sh"
     script.write_text(DETECT_SH)
     return subprocess.run(
@@ -42,6 +45,7 @@ def run_detect_static(src: Path, build_command: str = "", output_dir: str = ".")
             "BUILD_COMMAND": build_command,
             "OUTPUT_DIR": output_dir,
             "BASE_IMAGE": STATIC_BASE,
+            "NODE_IMAGE": node_image,
         },
         capture_output=True,
         text=True,
@@ -149,11 +153,21 @@ def test_static_npm_build_generates_multistage_dockerfile(static_repo: Path):
     r = run_detect_static(static_repo, build_command="npm run build", output_dir="dist")
     assert r.returncode == 0, r.stderr
     df = dockerfile(static_repo)
-    assert "FROM node:20-alpine AS build" in df
+    assert f"FROM {NODE} AS build" in df
     assert "RUN sh .orbital-build-command.sh" in df
     assert (static_repo / ".orbital-build-command.sh").read_text() == "npm run build\n"
     assert f"FROM {STATIC_BASE}" in df
     assert "COPY --from=build --chown=1000:1000 /src/dist /usr/share/nginx/html" in df
+
+
+def test_static_npm_build_without_a_node_image_fails(static_repo: Path):
+    """The control plane always passes ORBITAL_NODE_IMAGE (issue #395); a
+    build without one fails rather than guess an image."""
+    (static_repo / "package.json").write_text('{"name": "x"}\n')
+    r = run_detect_static(static_repo, build_command="npm run build", node_image="")
+    assert r.returncode == 1
+    assert "no Node.js image" in r.stdout
+    assert not (static_repo / "Dockerfile.orbital").exists()
 
 
 def test_static_build_command_injection_cannot_break_out_of_run_instruction(static_repo: Path):

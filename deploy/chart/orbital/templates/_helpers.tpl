@@ -45,6 +45,20 @@ the names reach the build's Dockerfile and apt-get's command line.
 {{- $sp.allowed | toJson -}}
 {{- end -}}
 
+{{- /*
+An image reference from the values (issue #395), checked at render time as
+the control plane checks its own (orbital.config: IMAGE_REF_RE): it reaches a
+Dockerfile's FROM and a build's command line. (list "<values key>" <value>)
+*/ -}}
+{{- define "orbital.imageRef" -}}
+{{- $key := index . 0 -}}
+{{- $ref := toString (index . 1) -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._/:-]*(@sha256:[0-9a-f]{64})?$" $ref) -}}
+{{- fail (printf "%s: %q is not an image reference (e.g. registry.example.com/team/image:tag, optionally @sha256:<digest>)" $key $ref) -}}
+{{- end -}}
+{{- $ref -}}
+{{- end -}}
+
 {{- define "orbital.authSecretName" -}}
 {{- if .Values.auth.console.existingSecret -}}
 {{ .Values.auth.console.existingSecret }}

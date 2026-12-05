@@ -311,6 +311,59 @@ Python base images. Its bundled `nginx.conf` listens on `ORBITAL_APP_PORT`
 (default `8501`) — if you change that setting, rebuild the static base image
 to match, or static apps will fail their readiness probe.
 
+The npm build stage of a static app with a `build_command` runs on
+`builds.nodeImage` (`ORBITAL_NODE_IMAGE`, default `node:24-alpine`).
+
+### Choosing the upstream images
+
+The base images are built on public images by default. To build them on
+hardened images instead (Docker Hardened Images, Chainguard, or the images
+your organization approves), or to pull everything from your own registry
+when builds can't reach Docker Hub, set:
+
+| Value | Default | Built into |
+|---|---|---|
+| `baseImages.pythonFrom` | `python:{version}-slim-bookworm` | `streamlit-base:py<version>`, once for each of `baseImages.pythonVersions`: `{version}` becomes the version |
+| `baseImages.staticFrom` | `nginx:1.30-alpine` | `static-base` (`baseImages.staticTag`) |
+| `builds.nodeImage` | `node:24-alpine` | not a base image: the build stage of static apps with a `build_command` |
+
+```yaml
+baseImages:
+  pythonFrom: registry.example.com/hardened/python:{version}-dev
+  staticFrom: registry.example.com/hardened/nginx:1.30
+builds:
+  nodeImage: registry.example.com/hardened/node:24-dev
+```
+
+Each value is an image reference (`registry[:port]/path:tag`, optionally
+`@sha256:<digest>`); the chart and the control plane refuse anything else.
+Pin a digest for base images that only change when you change it. The
+change takes effect at the next `helm upgrade`, which rebuilds the base
+images; apps pick them up at their next build.
+
+What each image must provide:
+
+- **Python** (`pythonFrom`): that Python version as `python`, with `pip`, and
+  a POSIX shell; glibc-based (Debian, Ubuntu, Wolfi…), since the base image
+  installs Streamlit and uv from wheels only and most packages have no musl
+  (Alpine) wheels. The base image runs its installs as root and leaves the
+  user as root, whatever the upstream's default user, because each app's
+  build installs its dependencies before switching to uid 1000. For
+  [system packages](#system-packages) the image must be Debian-based, with
+  `apt-get`: a "dev" or "builder" variant of a hardened image, not its
+  distroless runtime.
+- **Static** (`staticFrom`): nginx on `PATH`, `/etc/nginx/mime.types` and
+  `/usr/share/nginx/html`. Nothing else: the static base image has no `RUN`
+  step and starts nginx without a shell or entrypoint script, so a
+  distroless nginx image works.
+- **Node.js** (`nodeImage`): `npm` and a shell, as for `node:24-alpine`. It
+  runs the app's build only; nothing from it reaches the app's image but the
+  build output and the npm manifest (for the vulnerability scan).
+
+Either way, app pods run as uid 1000 on a read-only root filesystem with no
+service-account token, and the periodic vulnerability scans (Trivy)
+report what the images contain.
+
 ### System packages
 
 Many Python packages need a system library or tool (graphviz, poppler-utils
@@ -836,7 +889,7 @@ Who trusts them:
 | control plane | OIDC login and group lookup, oauth2-proxy, Prometheus | an SSL context with both |
 | control plane | `git ls-remote` (git poll, credential check) | `GIT_SSL_CAINFO` |
 | build pods | `git clone` (`fetch`) | `GIT_SSL_CAINFO` |
-| build pods | BuildKit's own pulls (base images, `node:20-alpine`) | `SSL_CERT_FILE` |
+| build pods | BuildKit's own pulls (base images, `builds.nodeImage`) | `SSL_CERT_FILE` |
 | build pods | the Dockerfile's `RUN` steps that download: `uv`, `npm`, `apt` (`packages.txt`, an `https://` `aptMirror`) | a BuildKit secret: `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `Acquire::https::CAInfo` |
 | scan pods | Trivy's vulnerability database download | `SSL_CERT_FILE` |
 | base-image Jobs | BuildKit's pulls, and `pip` (Python base images) | `SSL_CERT_FILE`, a BuildKit secret |
