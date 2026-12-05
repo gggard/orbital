@@ -136,7 +136,8 @@ export default function FleetHealthStrip({
                 fontFamily: mono,
                 fontSize: "0.9rem",
                 fontWeight: 600,
-                color: card.valueColor ?? "text.primary",
+                // a zero is never drawn in a status colour (theme.ts)
+                color: card.value === "0" ? "text.secondary" : (card.valueColor ?? "text.primary"),
               }}
               noWrap
             >
