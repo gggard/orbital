@@ -174,6 +174,12 @@ POLICY: dict[tuple[str, str], Rule] = {
         "relative to the credential's `owner_groups` (an app's credential: its app's); "
         "platform-wide ones: admins only; 409 while an app uses it",
     ),
+    # -- repositories ----------------------------------------------------------------
+    ("POST", f"{API}/repos/inspect"): Rule(
+        Access.CREATOR,
+        "whoever may create apps; contacts the git host (rate limited per user); "
+        "a `git_credential_id` must be one you may give an app, or your app's own",
+    ),
     # -- platform administration -------------------------------------------------------
     ("GET", f"{API}/admin/overview"): Rule(Access.ADMIN),
     ("GET", f"{API}/admin/activity"): Rule(Access.ADMIN),

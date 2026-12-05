@@ -209,6 +209,76 @@ credential again. `DELETE /git-credentials/{id}` answers
 409 while an app uses it. A credential is only sent to its own `host`, and
 tokens only over `https://` URLs.
 
+### Inspecting a repository first
+
+`POST /repos/inspect` reads a repository without creating anything and
+says what an app made from it would look like: whether the control plane
+can reach it, whether it needs a credential, its default branch, the app
+type it looks like, its likely main files and the dependency file a build
+would install from. The console's New app dialog calls it when a URL is
+pasted. Whoever may create apps may call it (viewers get 403).
+
+```bash
+curl -sX POST "$BASE/repos/inspect" -H 'Content-Type: application/json' \
+  -d '{"repo_url": "https://github.com/acme/forecast"}'
+```
+
+```json
+{
+  "reachable": true,
+  "needs_credential": false,
+  "default_branch": "main",
+  "branch": "main",
+  "detected_type": "streamlit",
+  "main_file_candidates": ["app.py"],
+  "dependency_file": "requirements.txt",
+  "files_found": ["requirements.txt"],
+  "warnings": [],
+  "error": null,
+  "error_code": null
+}
+```
+
+The request takes `repo_url` (validated as for an app), and optionally
+`branch` (the default branch otherwise) and `git_credential_id`.
+
+- **No checkout.** The control plane runs `git ls-remote --symref` for the
+  default branch, then fetches the branch head's file list (depth 1, no file
+  contents), then the start of a few files: the Python files at the root
+  and one directory down (for `import streamlit`), `requirements.txt` and
+  `pyproject.toml`. Nothing is kept.
+- **The build's rules.** `dependency_file`, `files_found` and `warnings`
+  follow the build's `detect` step: the main file's directory first, then
+  the root; `uv.lock` (with `pyproject.toml`) before `requirements.txt`
+  before `pyproject.toml`; a Pipfile or conda file alone fails the build
+  (a warning here); `packages.txt` is ignored where the platform allows no
+  Linux packages.
+- **The type** (`detected_type`): `streamlit` if a Python file imports
+  streamlit (`main_file_candidates`: those files, the likeliest first,
+  e.g. `streamlit_app.py`, `app.py`, never `pages/`); `static` for an
+  `index.html` or a `package.json` at the root without a Python dependency
+  file; `python` for Python files or a dependency file at the root
+  (`main_file_candidates`: the root's Python files, for a start command);
+  `null` when nothing fits.
+- **Credentials.** A `git_credential_id` must be one you could give a new
+  app (or your app's own), for the repository's host and transport
+  (`422` otherwise, before any git command runs). An HTTPS repository is
+  read without it first: the token is only sent if the host asks for one,
+  so `needs_credential: false` means the repository is public. SSH
+  repositories always need a deploy key, and are not tried without one.
+  The credential reaches git through files, as for a build, and never
+  appears in a response.
+- **Errors.** A repository git can't read is still a `200`, with
+  `reachable: false` (or `true` for a missing branch or an empty
+  repository), a message in `error` and its kind in `error_code`: `auth`
+  (private, or doesn't exist to the host: `needs_credential: true`),
+  `not_found`, `host` (can't be reached), `tls` (certificate not trusted:
+  see the admin's trusted CA certificates), `host_key`, `timeout`, `branch`,
+  `empty` or `other`. `422` is an invalid URL, branch or credential; `403`
+  a role that can't create apps or a credential you can't use; `429` the
+  per-user rate limit (default 20 a minute, with `Retry-After`) or too many
+  inspections at once.
+
 ### Changing the repository
 
 `PATCH /apps/{id}` with another `repo_url` (validated as on create) moves

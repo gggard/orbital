@@ -62,6 +62,8 @@ def _body(method: str, path: str, identity: str, ids: dict[str, str]) -> dict | 
         return {"build_id": ids["build_id"]}
     if (method, path) == ("PUT", f"{API}/apps/{{app_id}}/secrets"):
         return {"secrets_toml": 'KEY = "v"\n'}
+    if (method, path) == ("POST", f"{API}/repos/inspect"):
+        return {"repo_url": "https://github.com/x/y"}  # (git is stubbed: no network)
     if (method, path) == ("POST", f"{API}/me/tokens"):
         return {"name": f"t-{identity}"}
     if (method, path) == ("POST", f"{API}/git-credentials"):
@@ -112,7 +114,7 @@ def platform(tmp_path, monkeypatch):
     monkeypatch.setenv("ORBITAL_CREATOR_GROUPS", '["data-team", "other-team"]')
     monkeypatch.setenv("ORBITAL_VIEWER_GROUPS", '["analysts"]')
     get_settings.cache_clear()
-    from orbital import crypto, db
+    from orbital import crypto, db, gitutil
     from orbital.k8s import inspect
     from orbital.main import app
     from orbital.models import (
@@ -129,6 +131,11 @@ def platform(tmp_path, monkeypatch):
         Vulnerability,
     )
 
+    monkeypatch.setattr(
+        gitutil,
+        "inspect_remote",
+        lambda *a, **kw: gitutil.RemoteTree("main", "main", "a" * 40, frozenset({"app.py"})),
+    )
     monkeypatch.setattr(inspect, "build_log_tail", lambda *a, **kw: "log\n")
     monkeypatch.setattr(inspect, "app_log_tail", lambda *a, **kw: "log\n")
     db.init_engine(f"sqlite:///{tmp_path}/authz.db")

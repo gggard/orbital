@@ -104,6 +104,14 @@ And by habit:
   credential Secret is mounted into the `fetch` init container only (the
   build pod has `fetch`, then `detect`, then BuildKit). Check a credential's
   host (`gitcred.check_repo`) before every use.
+- **Repository inspection follows the build** (`POST /repos/inspect`,
+  issue #400): `detection.py` restates the `detect` step's dependency rules
+  (`k8s/scripts.py`) for the New app dialog, and
+  `tests/test_detection.py` runs the real script to check they agree:
+  change both together. It reads repositories with
+  `gitutil.inspect_remote` (no checkout, no ambient git configuration);
+  tests and the local platform fake git hosts (`tests/git_server.py`,
+  `e2e/simulated_git.py`), never the network.
 - **Outbound TLS trusts the admin's CAs** (`tls.py`, issue #386): an
   HTTPS call from the control plane passes
   `verify=tls.httpx_verify(settings.trusted_ca)`, a git command gets

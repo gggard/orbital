@@ -3,6 +3,9 @@ with Kubernetes replaced by `SimulatedReconciler`, which moves apps through
 the same state machine as the real reconciler (SPEC §6) by writing to the
 control plane's database.
 
+Git hosts are simulated too, for repository inspection (simulated_git.py:
+which made-up repository URLs give which answer).
+
 Used by the local e2e tier (`conftest.py`'s `local_platform` fixture) and,
 run as a script, by the console's browser tests (ui/playwright.config.ts):
 
@@ -194,6 +197,8 @@ def local_platform(
         "ORBITAL_SECRETS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         # persistent storage (issue #360), offered as a platform can
         "ORBITAL_APP_STORAGE_ENABLED": "true",
+        # the browser tests inspect a repository in many New app dialogs
+        "ORBITAL_REPO_INSPECT_RATE_LIMIT_PER_MINUTE": "10000",
     }
     if demo:  # what the screenshots show as the platform's addresses
         env |= {
@@ -203,9 +208,8 @@ def local_platform(
     env |= extra_env or {}
     log_path = workdir / "control-plane.log"
     log = log_path.open("w") if log_to_file else None
-    target = (
-        ["--app-dir", str(Path(__file__).parent), "demo_app:app"] if demo else ["orbital.main:app"]
-    )
+    # orbital.main's app with simulated git hosts (local_app.py), or the demo's
+    target = ["--app-dir", str(Path(__file__).parent), "demo_app:app" if demo else "local_app:app"]
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", *target, "--port", str(port)],
         env=env,
