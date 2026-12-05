@@ -145,6 +145,7 @@ def reconciler(db, monkeypatch):
     monkeypatch.setattr(r, "_deploy", MagicMock())
     monkeypatch.setattr(r, "_scale", MagicMock())
     monkeypatch.setattr(rec.digests, "build_digest", lambda *a: "sha256:" + "0" * 64)
+    monkeypatch.setattr(rec, "_fetch_report", lambda *a: None)  # the build pod's report (#399)
     deployment = SimpleNamespace(status=SimpleNamespace(ready_replicas=1, updated_replicas=1))
     apps_api = MagicMock()
     apps_api.read_namespaced_deployment.return_value = deployment
