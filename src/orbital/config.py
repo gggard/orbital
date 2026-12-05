@@ -137,6 +137,13 @@ class Settings(BaseSettings):
     # event at a time (rarely more than a couple in quick succession from a
     # force-push/rebase), so this can stay tight; see docs/ADMIN.md.
     webhook_rate_limit_per_minute: int = 5
+    # POST /api/v1/repos/inspect (issue #400), per user: each call makes the
+    # control plane contact a git host. The console calls it once per
+    # repository URL typed in the New app dialog.
+    repo_inspect_rate_limit_per_minute: int = 20
+    # ...and how long one inspection may take (ls-remote, then the fetch of
+    # the file list and a few files)
+    repo_inspect_timeout_seconds: int = 20
 
     # Build
     # Rootless BuildKit is the default (SPEC §5.2); some environments (nested

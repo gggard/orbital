@@ -611,6 +611,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/repos/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect Repository
+         * @description Reads a repository without a checkout and describes it as a build
+         *     would see it. A repository git can't read is still a 200, with
+         *     `reachable: false` and `error`; refusals of the request itself are 4xx.
+         */
+        post: operations["inspect_repository_api_v1_repos_inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/tokens": {
         parameters: {
             query?: never;
@@ -1388,6 +1410,53 @@ export interface components {
          * @enum {string}
          */
         PendingAction: "none" | "deploy" | "reboot" | "rollback" | "delete";
+        /**
+         * RemoteErrorKind
+         * @description Why git couldn't read a repository, as far as its output tells.
+         * @enum {string}
+         */
+        RemoteErrorKind: "auth" | "not_found" | "host" | "tls" | "host_key" | "timeout" | "branch" | "empty" | "other";
+        /** RepoInspectIn */
+        RepoInspectIn: {
+            /** Repo Url */
+            repo_url: string;
+            /** Branch */
+            branch?: string | null;
+            /** Git Credential Id */
+            git_credential_id?: string | null;
+        };
+        /** RepoInspectOut */
+        RepoInspectOut: {
+            /** Reachable */
+            reachable: boolean;
+            /** Needs Credential */
+            needs_credential: boolean;
+            /** Default Branch */
+            default_branch?: string | null;
+            /** Branch */
+            branch?: string | null;
+            detected_type?: components["schemas"]["AppType"] | null;
+            /**
+             * Main File Candidates
+             * @default []
+             */
+            main_file_candidates?: string[];
+            /** Dependency File */
+            dependency_file?: string | null;
+            /**
+             * Files Found
+             * @default []
+             */
+            files_found?: string[];
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings?: string[];
+            /** Error */
+            error?: string | null;
+            error_code?: components["schemas"]["RemoteErrorKind"] | null;
+        };
         /** RestartInfo */
         RestartInfo: {
             /** Count */
@@ -2776,6 +2845,51 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+        };
+    };
+    inspect_repository_api_v1_repos_inspect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepoInspectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoInspectOut"];
+                };
+            };
+            /** @description your role can't create apps, or can't use that credential */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not a remote git URL or branch name, an unknown git credential, or one that isn't for this repository's host */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rate limited (per user), or too many inspections at once */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

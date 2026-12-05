@@ -28,6 +28,13 @@ The simulated reconciler fails builds of the branch named `broken`, and
 ignores apps whose slug starts with `frozen` (for timeout and conflict
 scenarios).
 
+Git hosts are simulated for repository inspection (`POST
+/api/v1/repos/inspect`): `simulated_git.py` makes up a repository's files
+from the words of its name (e.g. `acme/forecast` is a Streamlit app,
+`acme/handbook` a static site, `acme/pricing-api` a Python web app, a
+`private` one or an `internal` host needs a credential); its docstring
+lists them all.
+
 The platform itself (control plane plus simulated reconciler) is in
 `local_platform.py`. The console's browser tests (`ui/e2e`, see
 docs/DEVELOPMENT.md, "Console end-to-end tests") run it as a script:

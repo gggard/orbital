@@ -8,7 +8,9 @@ detect.sh - branches on APP_TYPE: for streamlit and python apps, detects
             admin's allowlist per SPEC §4.3 (a python app runs its own start
             command, issue #361); for static apps, optionally runs an npm
             build. Either way, generates a Dockerfile (init container
-            "detect": it never sees the git credential).
+            "detect": it never sees the git credential). Its dependency
+            rules are restated in orbital/detection.py for repository
+            inspection: tests/test_detection.py checks they agree.
 build.sh  - builds and pushes the image with rootless BuildKit (daemonless)
 """
 

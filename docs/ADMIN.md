@@ -69,6 +69,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 | `GET /api/v1/git-credentials` | authenticated | lists only credentials you can see (platform-wide, your groups', your apps'), never their secret |
 | `POST /api/v1/apps` | creator | non-admins must keep one of their groups in `owner_groups`; a `git_credential_id` must be one you may use |
 | `POST /api/v1/git-credentials` | creator | group credentials must include one of your groups; platform-wide ones: admins only |
+| `POST /api/v1/repos/inspect` | creator | whoever may create apps; contacts the git host (rate limited per user); a `git_credential_id` must be one you may give an app, or your app's own |
 | `GET /api/v1/apps/{app_id}` | visible |  |
 | `POST /api/v1/apps/{app_id}/wake` | visible | anyone who can open the app may wake it (SPEC FR-8.3) |
 | `GET /api/v1/apps/{app_id}/builds` | visible |  |
@@ -1123,7 +1124,15 @@ An app deleted since the backup comes back with a new, empty volume.
   (per client IP, default 20/min, `ORBITAL_LOGIN_RATE_LIMIT_PER_MINUTE`) and
   the per-app git-push webhook (per `app_id`, default 5/min,
   `ORBITAL_WEBHOOK_RATE_LIMIT_PER_MINUTE`) are throttled in-process, returning
-  `429` with `Retry-After` once tripped. This is defense-in-depth, not an
+  `429` with `Retry-After` once tripped. So is repository inspection
+  (`POST /api/v1/repos/inspect`, the New app dialog's check of a pasted
+  URL), per user (default 20/min, `ORBITAL_REPO_INSPECT_RATE_LIMIT_PER_MINUTE`),
+  with at most 4 inspections at once and each limited to
+  `ORBITAL_REPO_INSPECT_TIMEOUT_SECONDS` (default 20): it makes the control
+  plane contact the git host a creator names, as the git poll does, so a
+  host reachable from the control plane but not from build pods answers it
+  (reachable or not, never its content beyond file names and the first
+  bytes of a few Python and dependency files). This is defense-in-depth, not an
   auth control — token/state entropy already makes brute force impractical
   on these routes — the goal is to stop a request flood from exhausting
   control-plane capacity or tripping the IdP's own rate limits (both

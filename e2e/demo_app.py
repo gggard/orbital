@@ -4,8 +4,9 @@ this instead of `orbital.main:app`; with no cluster behind it, it fills in
 what a real install would show:
 
 - a named signed-in user, instead of auth-disabled mode's `dev@localhost`;
-- the git hosts: `git ls-remote` (a git credential's access test) answers
-  for the demo's made-up repositories;
+- the git hosts: `git ls-remote` (a git credential's access test) and
+  repository inspection (simulated_git.py) answer for the demo's made-up
+  repositories;
 - build logs and app logs, as a real build and a Streamlit app print them;
 - CPU and memory samples for running apps, with their full history.
 
@@ -19,6 +20,7 @@ import math
 import threading
 import time
 
+import simulated_git
 from sqlalchemy import select
 
 from orbital import db, gitutil
@@ -137,6 +139,7 @@ def resolve_branch_head(repo_url: str, branch: str, timeout: int = 30, auth=None
 
 
 gitutil.resolve_branch_head = resolve_branch_head
+simulated_git.install()
 
 inspect.build_log_tail = build_log_tail
 inspect.app_log_tail = app_log_tail

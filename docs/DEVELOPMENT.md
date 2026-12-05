@@ -322,7 +322,10 @@ and the UI build's type-check when console code drifts from the API.
 [Playwright](https://playwright.dev), against a real control plane whose
 Kubernetes side is simulated: the same `SimulatedReconciler` as the CLI's
 local e2e tier ([`e2e/local_platform.py`](../e2e/local_platform.py)), so no
-cluster is needed. Playwright starts both servers itself
+cluster is needed. Repository inspection (the New app dialog's check of a
+pasted URL) answers from simulated git hosts
+([`e2e/simulated_git.py`](../e2e/simulated_git.py)): which made-up URLs give
+which answer is in its docstring. Playwright starts both servers itself
 (`ui/playwright.config.ts`): the control plane on port 8765 and the console's
 standalone server, as in its image, on port 3100.
 

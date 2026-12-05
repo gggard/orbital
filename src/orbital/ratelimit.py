@@ -96,6 +96,7 @@ WINDOW_SECONDS = 60.0
 # only imported/constructed once).
 login_limiter = RateLimiter()
 webhook_limiter = RateLimiter()
+repo_inspect_limiter = RateLimiter()
 
 
 def _reject(scope: str, key: str, limit: int) -> None:
@@ -152,3 +153,13 @@ def rate_limit_webhook(
     """
     if not webhook_limiter.check(app_id, settings.webhook_rate_limit_per_minute, WINDOW_SECONDS):
         _reject("webhook", app_id, settings.webhook_rate_limit_per_minute)
+
+
+def rate_limit_repo_inspect(user_key: str, settings: Settings) -> None:
+    """Per-user limiter for `POST /api/v1/repos/inspect` (issue #400), which
+    makes the control plane contact a git host on demand. Keyed by the
+    signed-in user (or token owner) rather than by IP: the caller is
+    authenticated, and everyone behind the ingress shares an IP."""
+    limit = settings.repo_inspect_rate_limit_per_minute
+    if not repo_inspect_limiter.check(user_key, limit, WINDOW_SECONDS):
+        _reject("repository inspection", user_key, limit)

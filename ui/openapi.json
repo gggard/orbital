@@ -1616,6 +1616,47 @@
         }
       }
     },
+    "/api/v1/repos/inspect": {
+      "post": {
+        "tags": [
+          "repos"
+        ],
+        "summary": "Inspect Repository",
+        "description": "Reads a repository without a checkout and describes it as a build\nwould see it. A repository git can't read is still a 200, with\n`reachable: false` and `error`; refusals of the request itself are 4xx.",
+        "operationId": "inspect_repository_api_v1_repos_inspect_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepoInspectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoInspectOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "your role can't create apps, or can't use that credential"
+          },
+          "422": {
+            "description": "not a remote git URL or branch name, an unknown git credential, or one that isn't for this repository's host"
+          },
+          "429": {
+            "description": "rate limited (per user), or too many inspections at once"
+          }
+        }
+      }
+    },
     "/api/v1/me/tokens": {
       "get": {
         "tags": [
@@ -4164,6 +4205,166 @@
           "delete"
         ],
         "title": "PendingAction"
+      },
+      "RemoteErrorKind": {
+        "type": "string",
+        "enum": [
+          "auth",
+          "not_found",
+          "host",
+          "tls",
+          "host_key",
+          "timeout",
+          "branch",
+          "empty",
+          "other"
+        ],
+        "title": "RemoteErrorKind",
+        "description": "Why git couldn't read a repository, as far as its output tells."
+      },
+      "RepoInspectIn": {
+        "properties": {
+          "repo_url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Repo Url"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "git_credential_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Credential Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo_url"
+        ],
+        "title": "RepoInspectIn"
+      },
+      "RepoInspectOut": {
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "title": "Reachable"
+          },
+          "needs_credential": {
+            "type": "boolean",
+            "title": "Needs Credential"
+          },
+          "default_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Branch"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "detected_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "main_file_candidates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Main File Candidates",
+            "default": []
+          },
+          "dependency_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency File"
+          },
+          "files_found": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files Found",
+            "default": []
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteErrorKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "reachable",
+          "needs_credential"
+        ],
+        "title": "RepoInspectOut"
       },
       "RestartInfo": {
         "properties": {
