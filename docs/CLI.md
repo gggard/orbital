@@ -391,7 +391,7 @@ Global options, accepted by every command:
 | Command | Description |
 |---|---|
 | `orbital apps list [--tag T] [--state S]` | List apps you can see |
-| `orbital apps get APP` | Show one app (alias: `orbital status APP`) |
+| `orbital apps get APP` | Show one app (alias: `orbital status APP`), including the commit it serves and since when, and its last webhook delivery |
 | `orbital apps create SLUG --repo URL [options] [--wait] [--follow]` | Create an app and start its first build |
 | `orbital apps clone APP NEW_SLUG [options] [--wait] [--follow]` | Create an app from APP's settings, secrets and git credential, and start its first build; each option replaces APP's value. `--type` changes the type: clone, then delete the original. `--no-secrets`, `--no-storage` and `--no-git-credential` leave those out (a static clone needs the first two if APP has secrets or storage) |
 | `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (repository with `--repo`, branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. A new `--repo` unpins the app, makes its earlier builds no longer redeployable and tests its credential again (pass `--git-credential NAME` or `--no-git-credential` with it if the credential doesn't fit). Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
@@ -448,7 +448,7 @@ orbital rollback sales --wait --timeout 5m   # exit 8 if it doesn't come up
 | Command | Description |
 |---|---|
 | `orbital logs APP [-f] [--tail N]` | Runtime logs (default last 500 lines); `-f` streams |
-| `orbital builds list APP` | Build history (id, phase, commit, timestamps, whether `rollback` can redeploy it) |
+| `orbital builds list APP` | Build history (id, phase, commit and its message, what triggered the build, timestamps, whether `rollback` can redeploy it) |
 | `orbital builds logs APP [BUILD] [-f]` | Build log. Without `BUILD`, the latest build. `-f` keeps printing until the build ends (exit 8 if it fails) |
 
 ### Secrets
