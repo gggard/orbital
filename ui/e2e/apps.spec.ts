@@ -352,6 +352,6 @@ test.describe("apps table", () => {
     const container = table.locator("xpath=..");
     const widths = await container.evaluate((el) => [el.scrollWidth, el.clientWidth]);
     expect(widths[0], "the table needs a sideways scroll").toBeLessThanOrEqual(widths[1]);
-    await expect(page.getByRole("columnheader", { name: "Updated" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("columnheader", { name: "Deployed" })).toBeInViewport({ ratio: 1 });
   });
 });
