@@ -6,7 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { generateKeyPairSync } from "node:crypto";
-import { card, createAppViaApi, openTab, stateChip } from "../e2e/helpers";
+import { createAppViaApi, openTab, settingsSection, stateChip } from "../e2e/helpers";
 import { CONSOLE_URL } from "../playwright.screenshots.config";
 
 // Screenshots for docs/USER.md, the README and the landing page
@@ -267,7 +267,7 @@ test("documentation screenshots", async ({ page, playwright }) => {
 
   // -- USER.md §2: moving to another repository (issue #384) ---------------------------
   await openApp(page, sales.id, "Settings");
-  const source = card(page, "Source");
+  const source = settingsSection(page, "Source");
   await source
     .getByLabel("Repository")
     .fill("https://gitlab.internal.example.com/finance/sales-dashboard");
