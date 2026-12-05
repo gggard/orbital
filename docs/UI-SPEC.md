@@ -34,9 +34,18 @@
 /admin                Reconciler logs (admins only)
 ```
 
-Top-level layout: slim AppBar (product name, theme toggle, *Credentials*
-link for every role, admin shield icon for admins) + content container
-(max-width `lg`). No side nav — two levels only.
+Top-level layout: slim, sticky AppBar + content container (max-width `lg`).
+No side nav — two levels only. The AppBar, left to right:
+
+- the logo and product name (links home);
+- the **main nav** (`<nav aria-label="main">`): *Apps* (`/`, also current on
+  `/apps/<id>`), *Credentials* (every signed-in role) and *Admin* (admins
+  only). The current page's item is marked with `aria-current="page"` and a
+  neutral selected background; no item is current on `/tokens`. Hidden
+  until the user is signed in;
+- free space, whose right end is reserved for the ⌘K jump box;
+- the theme toggle, then the user menu (avatar: email, role and groups,
+  *My tokens*, *Sign out*) when authentication is enabled.
 
 ## 3. Screens
 
@@ -206,6 +215,23 @@ resource totals live on the home page's table view (§3.1), not here.
   failed `error`, sleeping/deleting `default`, created `info`.
 - Feedback: global `Snackbar` (bottom-left) for action results; inline
   `Alert` for form/API errors.
+- **Colour rule** (`theme.ts`): red (`primary`) marks the one primary action
+  of a screen (a contained button), errors and destructive actions
+  (`color="error"`), never navigation or plain information. Links (MUI
+  `Link`, the app URL in `CopyField`, any `href` drawn as text) use the
+  neutral `link` palette colour (`linkColor` for `sx`), AA on both schemes
+  (`#2b5c8a` light, `#93b8df` dark). Text and outlined buttons of the
+  default colour are drawn in the text colour; nav items in
+  `text.secondary`, the current one in `text.primary` on `action.selected`.
+  A zero count is drawn in `text.secondary`, never in its status colour.
+- **Times**: every point in time goes through `<Time value={iso} />`
+  (`components/Time.tsx`): relative text from `fmtAgo` ("just now",
+  "12 min ago", "3 h ago", "yesterday", "4 days ago", then "Dec 2", with the
+  year when it differs; days follow the browser's calendar) in a
+  `<time dateTime>` element, with the absolute UTC time
+  (`2026-12-03 20:59:03 UTC`, `fmtUtc`) in a tooltip; it refreshes once a
+  minute. `variant="absolute"` swaps the two, and `fallback` (default "—")
+  covers a missing value. No `toLocaleString()` for times.
 
 ## 6. Data layer & integration
 

@@ -61,7 +61,7 @@ describe("CredentialsPage list", () => {
     const team = within(row("team-github"));
     expect(team.getByText("HTTPS token")).toBeInTheDocument();
     expect(team.getByText("Apps of team")).toBeInTheDocument();
-    expect(team.getByText("3 hours ago")).toBeInTheDocument();
+    expect(team.getByText("3 h ago")).toBeInTheDocument();
     expect(team.getByRole("link", { name: "sales" })).toHaveAttribute("href", "/apps/app-1");
     expect(team.getByText("hidden-from-list")).toBeInTheDocument(); // listed, no link
     expect(team.queryByRole("link", { name: "hidden-from-list" })).not.toBeInTheDocument();

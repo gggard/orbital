@@ -1,12 +1,10 @@
 "use client";
 
-import AdminPanelSettingsOutlinedIcon from "@mui/icons-material/AdminPanelSettingsOutlined";
 import DarkModeOutlinedIcon from "@mui/icons-material/DarkModeOutlined";
 import LightModeOutlinedIcon from "@mui/icons-material/LightModeOutlined";
 import KeyOutlinedIcon from "@mui/icons-material/KeyOutlined";
 import LoginIcon from "@mui/icons-material/Login";
 import LogoutIcon from "@mui/icons-material/Logout";
-import VpnKeyOutlinedIcon from "@mui/icons-material/VpnKeyOutlined";
 import Alert from "@mui/material/Alert";
 import AppBar from "@mui/material/AppBar";
 import Avatar from "@mui/material/Avatar";
@@ -27,61 +25,71 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import Logo from "@/components/Logo";
 import { loginUrl, logout, useMe } from "@/lib/api";
+import type { Me } from "@/lib/types";
 
-function AdminLink() {
-  const { data: me } = useMe();
-  if (me?.role !== "admin") return null;
-  return (
-    <Box
-      component={Link}
-      href="/admin"
-      aria-label="admin dashboard"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.75,
-        color: "text.secondary",
-        textDecoration: "none",
-        fontSize: 13,
-        fontWeight: 600,
-        px: 1.25,
-        py: 0.75,
-        borderRadius: 1,
-        "&:hover": { bgcolor: "action.hover" },
-      }}
-    >
-      <AdminPanelSettingsOutlinedIcon sx={{ fontSize: 17 }} />
-      Admin
-    </Box>
-  );
+interface NavItem {
+  readonly href: string;
+  readonly label: string;
+  /** Path prefixes (besides `href`) that mark this item as the current page. */
+  readonly matches: readonly string[];
+  readonly show: (me: Me) => boolean;
 }
 
-// the git credentials page (private repositories): for every signed-in role,
-// viewers see the credentials of their groups and apps (never a secret)
-function CredentialsLink() {
+// The top-level pages. Credentials (git credentials for private
+// repositories) is for every signed-in role: viewers see those of their
+// groups and apps, never a secret. Admin is for admins only. Tokens stay in
+// the user menu.
+const NAV_ITEMS: readonly NavItem[] = [
+  { href: "/", label: "Apps", matches: ["/apps/"], show: () => true },
+  { href: "/credentials", label: "Credentials", matches: ["/credentials/"], show: () => true },
+  { href: "/admin", label: "Admin", matches: ["/admin/"], show: (me) => me.role === "admin" },
+];
+
+function isActive(item: NavItem, pathname: string | null): boolean {
+  if (!pathname) return false;
+  return pathname === item.href || item.matches.some((prefix) => pathname.startsWith(prefix));
+}
+
+function MainNav() {
   const { data: me } = useMe();
+  const pathname = usePathname();
   if (!me) return null;
   return (
     <Box
-      component={Link}
-      href="/credentials"
-      aria-label="git credentials"
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.75,
-        color: "text.secondary",
-        textDecoration: "none",
-        fontSize: 13,
-        fontWeight: 600,
-        px: 1.25,
-        py: 0.75,
-        borderRadius: 1,
-        "&:hover": { bgcolor: "action.hover" },
-      }}
+      component="nav"
+      aria-label="main"
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, ml: { xs: 0.5, sm: 2 }, minWidth: 0 }}
     >
-      <VpnKeyOutlinedIcon sx={{ fontSize: 17 }} />
-      Credentials
+      {NAV_ITEMS.filter((item) => item.show(me)).map((item) => {
+        const active = isActive(item, pathname);
+        return (
+          <Box
+            key={item.href}
+            component={Link}
+            href={item.href}
+            aria-current={active ? "page" : undefined}
+            sx={{
+              color: active ? "text.primary" : "text.secondary",
+              bgcolor: active ? "action.selected" : "transparent",
+              textDecoration: "none",
+              fontSize: 14,
+              fontWeight: active ? 650 : 550,
+              whiteSpace: "nowrap",
+              px: { xs: 1, sm: 1.5 },
+              py: 0.75,
+              borderRadius: 1,
+              "&:hover": { bgcolor: active ? "action.selected" : "action.hover", color: "text.primary" },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "link.main",
+                outlineOffset: 1,
+              },
+            }}
+          >
+            {item.label}
+          </Box>
+        );
+      })}
     </Box>
   );
 }
@@ -225,6 +233,9 @@ export default function AppShell({ children }: { readonly children: React.ReactN
             href="/"
             variant="subtitle1"
             sx={{
+              // the nav's "Apps" leads home too: on a phone, the logo alone
+              // leaves room for the nav and the user menu
+              display: { xs: "none", sm: "inline" },
               fontWeight: 750,
               letterSpacing: "-0.01em",
               textDecoration: "none",
@@ -236,10 +247,10 @@ export default function AppShell({ children }: { readonly children: React.ReactN
           >
             Orbital
           </Typography>
+          <MainNav />
+          {/* free space; the ⌘K jump box goes at its right end */}
           <Box sx={{ flexGrow: 1 }} />
           <ThemeToggle />
-          <CredentialsLink />
-          <AdminLink />
           <UserMenuDivider />
           <UserMenu />
         </Toolbar>

@@ -37,6 +37,23 @@ describe("FleetHealthStrip", () => {
     expect(screen.getAllByText("1")).toHaveLength(3);
   });
 
+  it("draws a zero count in the secondary text colour, not its status colour", () => {
+    render(
+      <FleetHealthStrip
+        apps={[app("running"), app("running", { id: "r2", slug: "r2" })]}
+        totals={null}
+        filter={EMPTY_FILTER}
+        onChange={vi.fn()}
+      />,
+    );
+    const color = (el: HTMLElement) => getComputedStyle(el).color;
+    const zeros = screen.getAllByText("0"); // in progress, failed, sleeping
+    expect(zeros).toHaveLength(3);
+    const secondary = color(zeros[2]); // sleeping: never had a status colour
+    expect(zeros.map(color)).toEqual([secondary, secondary, secondary]);
+    expect(color(screen.getByText("2"))).not.toBe(secondary); // running keeps green
+  });
+
   it("shows totals as em-dash when not provided (non-admin)", () => {
     render(
       <FleetHealthStrip apps={APPS} totals={null} filter={EMPTY_FILTER} onChange={vi.fn()} />,
