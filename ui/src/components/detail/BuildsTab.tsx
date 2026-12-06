@@ -160,6 +160,7 @@ export default function BuildsTab({
     mutate();
   };
 
+  const rollbackTarget = short(confirm?.commit_sha) ?? `build ${confirm?.id ?? ""}`;
   return (
     <Stack spacing={3}>
       <TableContainer component={Paper} variant="outlined">
@@ -188,6 +189,7 @@ export default function BuildsTab({
               const serving = b.id === servingId;
               const isOpen = open === b.id;
               const canRollBack = b.redeployable && !serving && b.id !== app.current_build_id;
+              const commitNote = b.commit_sha ? ` (commit ${short(b.commit_sha)})` : "";
               return (
                 <TableRow
                   key={b.id}
@@ -208,7 +210,7 @@ export default function BuildsTab({
                     <Stack direction="row" spacing={1} sx={{ alignItems: "center", minWidth: 0 }}>
                       <ButtonBase
                         aria-expanded={isOpen}
-                        aria-label={`Log of build ${b.id}${b.commit_sha ? ` (commit ${short(b.commit_sha)})` : ""}`}
+                        aria-label={`Log of build ${b.id}${commitNote}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           toggle(b.id);
@@ -361,7 +363,7 @@ export default function BuildsTab({
       </Collapse>
       <ConfirmDialog
         open={!!confirm}
-        title={`Roll back to ${short(confirm?.commit_sha) ?? `build ${confirm?.id ?? ""}`}?`}
+        title={`Roll back to ${rollbackTarget}?`}
         text={
           `${app.slug} goes back to build ${confirm?.id ?? ""}` +
           (confirm?.commit_sha ? ` (commit ${confirm.commit_sha.slice(0, 10)})` : "") +

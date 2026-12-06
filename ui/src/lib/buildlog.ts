@@ -64,7 +64,7 @@ const LABELS: Record<string, string> = {
 export function collapseProgress(line: string): string {
   if (!line.includes("\r")) return line;
   const parts = line.split("\r").filter((p) => p !== "");
-  return parts.length ? parts[parts.length - 1] : "";
+  return parts.at(-1) ?? "";
 }
 
 /**
@@ -78,10 +78,10 @@ export function isErrorLine(line: string): boolean {
     /\bERROR\b/.test(s) ||
     /\berror(?:\[[\w-]+\])?:/i.test(s) || // "error:", "Error:", "error[E0425]:"
     /^npm (?:ERR!|error)/.test(s) ||
-    /^fatal:/.test(s) ||
+    s.startsWith("fatal:") ||
     /(?:^|\s)×(?:\s|$)/.test(s) || // uv's diagnostics
     s.includes("╰─▶") ||
-    /^Traceback \(most recent call last\)/.test(s) ||
+    s.startsWith("Traceback (most recent call last)") ||
     /\bexit (?:code|status):? *\d+/i.test(s) ||
     /\bexited with (?:code )?[1-9]\d*/.test(s)
   );
@@ -97,11 +97,11 @@ export function markErrors(texts: readonly string[]): boolean[] {
     const body = text.replace(BUILDKIT_PREFIX, "");
     if (flags[i]) {
       if (/(?:^|\s)×(?:\s|$)/.test(body) || body.includes("╰─▶")) block = { kind: "uv", step };
-      else if (/^Traceback /.test(body)) block = { kind: "traceback", step };
-      else if (!block || block.step !== step) block = null;
+      else if (body.startsWith("Traceback ")) block = { kind: "traceback", step };
+      else if (block?.step !== step) block = null;
       return;
     }
-    if (!block || block.step !== step || body === "") {
+    if (block?.step !== step || body === "") {
       block = null;
       return;
     }
@@ -127,7 +127,7 @@ interface RawSection {
 
 function splitSections(text: string): RawSection[] {
   const lines = text === "" ? [] : text.split("\n");
-  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop(); // the final newline
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop(); // the final newline
   const sections: RawSection[] = [];
   let current: RawSection = { name: "", raw: [] };
   for (const line of lines) {
@@ -202,57 +202,81 @@ function firstError(lines: readonly LogLine[]): string | null {
   return l ? ellipsis(stripPrefix(l.text)) : null;
 }
 
-function summarize(name: string, lines: readonly LogLine[], status: StageStatus): string {
+/** The last match of `re` among the texts, searching from the end. */
+function lastMatch(texts: readonly string[], re: RegExp): RegExpExecArray | null {
+  for (let i = texts.length - 1; i >= 0; i--) {
+    const m = re.exec(texts[i]);
+    if (m) return m;
+  }
+  return null;
+}
+
+function summarizeFetch(texts: readonly string[]): string | null {
+  const clone = lastMatch(texts, /^\[fetch\] cloning (\S+)(?: \(branch (.+)\))?/);
+  const at = lastMatch(texts, /^\[fetch\] at commit ([0-9a-f]{7,})/);
+  if (clone && at) return `cloned ${repoName(clone[1])} @ ${at[1].slice(0, 7)}`;
+  if (!clone) return null;
+  const branch = clone[2] ? ` (${clone[2]})` : "";
+  return `cloning ${repoName(clone[1])}${branch}`;
+}
+
+function summarizeDetect(texts: readonly string[]): string | null {
+  const parts: string[] = [];
+  const using = lastMatch(texts, /^\[detect\] using (?:\.\/)?(.+)$/);
+  if (using) parts.push(using[1]);
+  const npm = lastMatch(texts, /^\[detect\] npm build: (.+?)(?: \(output: .*\))?$/);
+  if (npm) parts.push(`npm build: ${npm[1]}`);
+  const asIs = lastMatch(texts, /^\[detect\] serving (.+) as-is/);
+  if (asIs) parts.push(`static files from ${asIs[1]}`);
+  const sys = lastMatch(texts, /^\[detect\] installing system packages from \S+: (.+)$/);
+  if (sys) parts.push(`apt: ${sys[1].trim()}`);
+  if (!using && lastMatch(texts, /^\[detect\] WARNING: no dependency file found/)) parts.push("no dependency file");
+  return parts.length ? ellipsis(parts.join(" · ")) : null;
+}
+
+/** The last BuildKit step header ("#7 [4/5] RUN …") as "step 4/5 · command". */
+function lastStep(texts: readonly string[]): string | null {
+  const step = lastMatch(texts, /^#\d+ \[(?:[\w.-]+ )?(\d+\/\d+)\] (.+)$/);
+  return step ? `step ${step[1]} · ${ellipsis(stepCommand(step[2]), 70)}` : null;
+}
+
+function summarizeBuildkit(texts: readonly string[], lines: readonly LogLine[], status: StageStatus): string | null {
+  const stepText = lastStep(texts);
+  if (status === "failed") {
+    const code = lastMatch(texts, /exit code:? *(\d+)/);
+    if (stepText && code) return `${stepText} exited with ${code[1]}`;
+    return firstError(lines) ?? stepText ?? "failed";
+  }
+  if (status === "done") {
+    const pushed = lastMatch(texts, /^\[build\] pushed (\S+)/);
+    if (pushed) return `pushed ${ellipsis(pushed[1].replace(/@sha256:.*/, ""), 70)}`;
+  }
+  return stepText;
+}
+
+/** What a known stage did, from its own lines; null when they don't say. */
+function stageSummary(name: string, lines: readonly LogLine[], status: StageStatus): string | null {
   const texts = lines.map((l) => l.text);
-  const find = (re: RegExp): RegExpExecArray | null => {
-    for (let i = texts.length - 1; i >= 0; i--) {
-      const m = re.exec(texts[i]);
-      if (m) return m;
-    }
-    return null;
-  };
+  switch (name) {
+    case "fetch":
+      return summarizeFetch(texts);
+    case "detect":
+      return summarizeDetect(texts);
+    case "buildkit":
+      return summarizeBuildkit(texts, lines, status);
+    default:
+      return null;
+  }
+}
+
+function summarize(name: string, lines: readonly LogLine[], status: StageStatus): string {
   if (status === "failed" && name !== "buildkit") {
     const e = firstError(lines);
     if (e) return e;
   }
-  if (name === "fetch") {
-    const clone = find(/^\[fetch\] cloning (\S+)(?: \(branch (.+)\))?/);
-    const at = find(/^\[fetch\] at commit ([0-9a-f]{7,})/);
-    if (clone && at) return `cloned ${repoName(clone[1])} @ ${at[1].slice(0, 7)}`;
-    if (clone) return `cloning ${repoName(clone[1])}${clone[2] ? ` (${clone[2]})` : ""}`;
-  }
-  if (name === "detect") {
-    const parts: string[] = [];
-    const using = find(/^\[detect\] using (?:\.\/)?(.+)$/);
-    if (using) parts.push(using[1]);
-    const npm = find(/^\[detect\] npm build: (.+?)(?: \(output: .*\))?$/);
-    if (npm) parts.push(`npm build: ${npm[1]}`);
-    const asIs = find(/^\[detect\] serving (.+) as-is/);
-    if (asIs) parts.push(`static files from ${asIs[1]}`);
-    const sys = find(/^\[detect\] installing system packages from \S+: (.+)$/);
-    if (sys) parts.push(`apt: ${sys[1].trim()}`);
-    if (!using && find(/^\[detect\] WARNING: no dependency file found/)) parts.push("no dependency file");
-    if (parts.length) return ellipsis(parts.join(" · "));
-  }
-  if (name === "buildkit") {
-    let step: RegExpExecArray | null = null;
-    for (let i = texts.length - 1; i >= 0 && !step; i--) {
-      step = /^#\d+ \[(?:[\w.-]+ )?(\d+\/\d+)\] (.+)$/.exec(texts[i]);
-    }
-    const stepText = step ? `step ${step[1]} · ${ellipsis(stepCommand(step[2]), 70)}` : null;
-    if (status === "failed") {
-      const code = find(/exit code:? *(\d+)/);
-      if (stepText && code) return `${stepText} exited with ${code[1]}`;
-      return firstError(lines) ?? stepText ?? "failed";
-    }
-    if (status === "done") {
-      const pushed = find(/^\[build\] pushed (\S+)/);
-      if (pushed) return `pushed ${ellipsis(pushed[1].replace(/@sha256:.*/, ""), 70)}`;
-    }
-    if (stepText) return stepText;
-  }
-  if (status === "failed") return firstError(lines) ?? "";
-  return "";
+  const summary = stageSummary(name, lines, status);
+  if (summary !== null) return summary;
+  return status === "failed" ? (firstError(lines) ?? "") : "";
 }
 
 function duration(lines: readonly LogLine[]): number | undefined {
@@ -268,51 +292,75 @@ function duration(lines: readonly LogLine[]): number | undefined {
  * skipped (failed build).
  */
 export function parseBuildLog(text: string, phase: BuildPhase): LogSection[] {
-  const raw = splitSections(text);
-  const parsed = raw.map((r) => ({ ...r, lines: toLines(r.raw) }));
-  const hasOutput = (s: (typeof parsed)[number]) => s.lines.some((l) => l.text.trim() !== "");
-  // the stage the build reached: the last marked one with output; unmarked
-  // text alone (a stored error, an old log) counts when there is no other
-  let reached = -1;
-  parsed.forEach((s, i) => {
-    if (s.name !== "" && hasOutput(s)) reached = i;
-  });
-  if (reached === -1) {
-    parsed.forEach((s, i) => {
-      if (hasOutput(s)) reached = i;
-    });
-  }
-  return parsed.map((s, i) => {
-    let status: StageStatus;
-    if (s.name === "" && i < reached) {
-      // the failure message the reconciler put before the log tail
-      status = phase === "failed" && s.lines.some((l) => l.error || l.text.trim()) ? "failed" : "done";
-    } else if (i < reached) status = "done";
-    else if (i === reached || reached === -1) {
-      status =
-        phase === "failed" ? "failed" : phase === "succeeded" ? "done" : "running";
-    } else status = phase === "failed" ? "skipped" : phase === "succeeded" ? "done" : "pending";
-    const section: LogSection = {
+  const parsed = splitSections(text).map((r) => ({ ...r, lines: toLines(r.raw) }));
+  const reached = reachedStage(parsed);
+  return parsed.map((s, i): LogSection => {
+    const status = stageStatus(s, i, reached, phase);
+    return {
       key: `${i}-${s.name || "log"}`,
       name: s.name,
-      label:
-        s.name === "" && parsed.length > 1
-          ? "Message" // the stored failure message, before the log tail
-          : (LABELS[s.name] ?? s.name.charAt(0).toUpperCase() + s.name.slice(1)),
+      label: sectionLabel(s.name, parsed.length),
       lines: s.lines,
       status,
-      summary: s.unavailable && !hasOutput(s)
-        ? status === "skipped"
-          ? "skipped"
-          : status === "pending"
-            ? "waiting"
-            : `no log (${s.unavailable})`
-        : summarize(s.name, s.lines, status),
+      summary:
+        s.unavailable && !hasOutput(s)
+          ? unavailableSummary(status, s.unavailable)
+          : summarize(s.name, s.lines, status),
       durationMs: duration(s.lines),
       ...(s.unavailable === undefined ? {} : { unavailable: s.unavailable }),
     };
-    return section;
   });
+}
+
+interface ParsedSection extends RawSection {
+  lines: LogLine[];
+}
+
+const hasOutput = (s: ParsedSection) => s.lines.some((l) => l.text.trim() !== "");
+
+/** The stage the build reached: the last marked one with output; unmarked
+ * text alone (a stored error, an old log) counts when there is no other. */
+function reachedStage(sections: readonly ParsedSection[]): number {
+  let reached = -1;
+  sections.forEach((s, i) => {
+    if (s.name !== "" && hasOutput(s)) reached = i;
+  });
+  if (reached === -1) {
+    sections.forEach((s, i) => {
+      if (hasOutput(s)) reached = i;
+    });
+  }
+  return reached;
+}
+
+/** A stage's status by the build's phase: `ifFailed` for a failed build,
+ * done for a succeeded one, `ifRunning` otherwise. */
+function byPhase(phase: BuildPhase, ifFailed: StageStatus, ifRunning: StageStatus): StageStatus {
+  if (phase === "failed") return ifFailed;
+  if (phase === "succeeded") return "done";
+  return ifRunning;
+}
+
+function stageStatus(s: ParsedSection, i: number, reached: number, phase: BuildPhase): StageStatus {
+  if (i < reached) {
+    if (s.name !== "") return "done";
+    // the failure message the reconciler put before the log tail
+    return phase === "failed" && s.lines.some((l) => l.error || l.text.trim()) ? "failed" : "done";
+  }
+  if (i === reached || reached === -1) return byPhase(phase, "failed", "running");
+  return byPhase(phase, "skipped", "pending");
+}
+
+function sectionLabel(name: string, sectionCount: number): string {
+  // the stored failure message, before the log tail
+  if (name === "" && sectionCount > 1) return "Message";
+  return LABELS[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function unavailableSummary(status: StageStatus, reason: string): string {
+  if (status === "skipped") return "skipped";
+  if (status === "pending") return "waiting";
+  return `no log (${reason})`;
 }
 
 /** The section to open by default: the failed one, else the running one,

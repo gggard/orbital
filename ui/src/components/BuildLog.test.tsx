@@ -127,6 +127,13 @@ describe("BuildLog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the log: HTTP 500");
   });
 
+  it("shows an error that isn't an Error as text, never [object Object]", () => {
+    const { rerender } = renderLog({ text: undefined, error: "timed out" });
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the log: timed out");
+    rerender(<BuildLog text={undefined} error={{ status: 502 }} phase="failed" title="t" fileName="b.log" />);
+    expect(screen.getByRole("alert")).toHaveTextContent('Couldn\'t load the log: {"status":502}');
+  });
+
   it("renders a 20k-line log capped to its last lines", () => {
     const lines = ["--- buildkit ---"];
     for (let i = 0; i < 20000; i++) lines.push(`#7 ${i} line ${i}`);
