@@ -377,8 +377,13 @@ describe("the apps page layout", () => {
     );
     expect(screen.getByText("finance")).toBeInTheDocument();
     const cells = screen.getAllByRole("cell");
-    // CPU, memory, restarts and the date: the row's last four cells
-    for (const cell of cells.slice(-4)) expect(cell).toHaveStyle({ whiteSpace: "nowrap" });
+    // CPU, memory and restarts: the cells before the last
+    for (const cell of cells.slice(-4, -1)) expect(cell).toHaveStyle({ whiteSpace: "nowrap" });
+    // the date may go to a second line (a long branch name), but neither
+    // "branch · sha" nor the time breaks
+    const parts = [...cells.at(-1)!.querySelectorAll("p > span")];
+    expect(parts.length).toBeGreaterThan(0);
+    for (const part of parts) expect(part).toHaveStyle({ whiteSpace: "nowrap" });
   });
 });
 

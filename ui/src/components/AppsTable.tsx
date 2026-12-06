@@ -6,6 +6,7 @@ import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
+import Box from "@mui/material/Box";
 import TableCell from "@mui/material/TableCell";
 import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
@@ -55,7 +56,14 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
                 <AppTypeIcon appType={app.app_type} />
               </TableCell>
               <TableCell sx={{ whiteSpace: "nowrap" }}>
-                <Link component={NextLink} href={`/apps/${app.id}`} underline="hover">
+                {/* a long slug (up to 63 characters) mustn't widen the table */}
+                <Link
+                  component={NextLink}
+                  href={`/apps/${app.id}`}
+                  underline="hover"
+                  title={app.slug}
+                  sx={{ display: "inline-block", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", verticalAlign: "bottom" }}
+                >
                   {app.slug}
                 </Link>
               </TableCell>
@@ -106,14 +114,20 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
                   app.restarts
                 )}
               </TableCell>
-              <TableCell sx={{ whiteSpace: "nowrap" }}>
+              <TableCell>
+                {/* breaks before the time rather than widen the table (a long
+                    branch name, "12 min ago") */}
                 <Typography variant="body2" color="text.secondary" sx={{ fontFamily: mono, fontSize: "0.8rem" }}>
-                  {app.branch}
-                  {app.current_commit && ` · ${shortSha(app.current_commit)}`}
+                  <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                    {app.branch}
+                    {app.current_commit && ` · ${shortSha(app.current_commit)}`}
+                  </Box>
                   {app.deployed_at && (
                     <>
                       {" · "}
-                      <Time value={app.deployed_at} />
+                      <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                        <Time value={app.deployed_at} />
+                      </Box>
                     </>
                   )}
                 </Typography>
