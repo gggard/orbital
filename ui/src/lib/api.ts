@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import type { components } from "./api-schema";
 import type {
   ActivityEvent,
   AdminOverviewOut,
@@ -262,3 +263,18 @@ export const createGitCredential = (body: GitCredentialCreate) =>
 
 export const deleteGitCredential = (id: string) =>
   api(`/api/v1/git-credentials/${id}`, { method: "DELETE" });
+
+// -- repository inspection (issue #400) ------------------------------------
+
+export type RepoInspectIn = components["schemas"]["RepoInspectIn"];
+export type RepoInspectOut = components["schemas"]["RepoInspectOut"];
+
+// what's in a repository before an app is made from it: reachable, public or
+// private, default branch, detected type; a repository git can't read is a
+// 200 with `reachable: false` and `error_code`. 429 when rate limited.
+export const inspectRepo = (body: RepoInspectIn, signal?: AbortSignal) =>
+  api<RepoInspectOut>("/api/v1/repos/inspect", {
+    method: "POST",
+    body: JSON.stringify(body),
+    signal,
+  });
