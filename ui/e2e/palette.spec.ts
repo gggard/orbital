@@ -76,6 +76,35 @@ test.describe("Jump palette", () => {
 });
 
 test.describe("Keyboard shortcuts", () => {
+  test("/ focuses the apps search, from the apps page and from elsewhere", async ({ page, request }) => {
+    await createAppViaApi(request, {
+      slug: uniqueSlug("slash"),
+      repo_url: "https://github.com/acme/dashboard",
+      main_file: "app.py",
+    });
+    const search = page.getByRole("textbox", { name: "Filter apps by name, repository or tag" });
+
+    await page.goto("/");
+    await expect(search).toBeVisible();
+    await page.locator("body").click({ position: { x: 5, y: 300 } });
+    await page.keyboard.press("/");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(""); // the "/" isn't typed into it
+
+    // while typing, "/" is just a character
+    await search.pressSequentially("a/b");
+    await expect(search).toHaveValue("a/b");
+    await expect(search).toBeFocused();
+    await search.fill("");
+
+    // from another page: back to the apps, search focused
+    await page.goto("/credentials");
+    await expect(page.getByRole("navigation", { name: "main" })).toBeVisible();
+    await page.keyboard.press("/");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(search).toBeFocused();
+  });
+
   test("g c, g a and ? work, but not while typing", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByRole("navigation", { name: "main" })).toBeVisible();

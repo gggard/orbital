@@ -208,7 +208,12 @@ export default function AppsFilterBar({
         onChange={(e) => onSearch(e.target.value)}
         sx={{ flex: "1 1 160px", maxWidth: { md: 300 } }}
         slotProps={{
-          htmlInput: { "aria-label": "Filter apps by name, repository or tag" },
+          htmlInput: {
+            "aria-label": "Filter apps by name, repository or tag",
+            // the `/` shortcut focuses it (lib/shortcuts.ts)
+            "data-shortcut": "apps-search",
+            "aria-keyshortcuts": "/",
+          },
           input: {
             sx: { height: 40 },
             startAdornment: (
