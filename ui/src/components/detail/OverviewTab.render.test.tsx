@@ -152,7 +152,8 @@ describe("OverviewTab: Source", () => {
     expect(source).toHaveTextContent("Main filedashboard.py");
     expect(within(source).getByText("finance")).toBeInTheDocument();
     expect(source).toHaveTextContent("id ed21d9cba3e1");
-    expect(source).toHaveTextContent("Deploys onmanual redeploys only");
+    // every app has a push webhook URL: no delivery yet, not "manual only"
+    expect(source).toHaveTextContent("Deploys onpush webhook · no delivery yet");
     expect(within(source).getByRole("link", { name: "Edit in Settings →" })).toHaveAttribute(
       "href",
       "/apps/ed21d9cba3e1?tab=settings",

@@ -334,7 +334,7 @@ function DefinitionFacts({ app }: Readonly<{ app: AppOut }>) {
 function DeploysOn({ app }: Readonly<{ app: AppOut }>) {
   const webhook = app.last_webhook;
   const lines: ReactNode[] = [];
-  if (webhook || app.webhook_secret_set) {
+  if (app.webhook_path || webhook || app.webhook_secret_set) {
     const outcome = webhook && webhookOutcome(webhook.outcome);
     lines.push(
       <div key="webhook">
