@@ -142,8 +142,11 @@ function MenuButton({
   );
 }
 
-const summarize = (selected: string[]) =>
-  selected.length === 0 ? "any" : selected.length === 1 ? selected[0] : `${selected.length} selected`;
+function summarize(selected: string[]): string {
+  if (selected.length === 0) return "any";
+  if (selected.length === 1) return selected[0];
+  return `${selected.length} selected`;
+}
 
 const toggled = (list: string[], value: string) =>
   list.includes(value) ? list.filter((v) => v !== value) : [...list, value];

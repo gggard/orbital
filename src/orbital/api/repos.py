@@ -157,6 +157,53 @@ def _read(
     )
 
 
+class _ReadFailed(Exception):
+    def __init__(self, error: RemoteError, used_credential: bool) -> None:
+        super().__init__(str(error))
+        self.error, self.used_credential = error, used_credential
+
+
+def _read_as_needed(
+    repo_url: str, branch: str | None, auth: gitcred.GitAuth | None, settings: Settings
+) -> tuple[gitutil.RemoteTree, bool]:
+    """The repository's tree, and whether the credential was used: an HTTPS
+    token is only sent if the repository asks for it (anonymously first).
+    Raises _ReadFailed."""
+    start = time.monotonic()
+    timeout = settings.repo_inspect_timeout_seconds
+    anonymous_first = auth is not None and auth.kind is GitCredentialKind.https_token
+    try:
+        return _read(repo_url, branch, timeout, None if anonymous_first else auth, settings), (
+            auth is not None and not anonymous_first
+        )
+    except RemoteError as e:
+        asks = e.kind in (RemoteErrorKind.AUTH, RemoteErrorKind.NOT_FOUND)
+        if not (anonymous_first and asks):
+            raise _ReadFailed(e, auth is not None and not anonymous_first) from e
+        left = timeout - (time.monotonic() - start)
+        if left <= 0:
+            timed_out = RemoteError(RemoteErrorKind.TIMEOUT, "the git host didn't answer in time")
+            raise _ReadFailed(timed_out, False) from e
+    try:
+        return _read(repo_url, branch, left, auth, settings), True
+    except RemoteError as e:
+        raise _ReadFailed(e, True) from e
+
+
+def _worded(e: RemoteError, used_credential: bool, credential_name: str) -> RemoteError:
+    """An authentication failure, said for what was tried."""
+    if e.kind is not RemoteErrorKind.AUTH:
+        return e
+    if used_credential:
+        return RemoteError(
+            e.kind,
+            f"git credential {credential_name!r} was refused, or has no access to this repository",
+        )
+    return RemoteError(
+        e.kind, "the repository is private (or doesn't exist): choose a git credential for it"
+    )
+
+
 def inspect(
     repo_url: str,
     branch: str | None,
@@ -175,39 +222,11 @@ def inspect(
             "or use its https:// URL",
             error_code=RemoteErrorKind.AUTH,
         )
-    start = time.monotonic()
-    timeout = settings.repo_inspect_timeout_seconds
-    # an HTTPS token is only sent if the repository asks for it
-    anonymous_first = auth is not None and auth.kind is GitCredentialKind.https_token
-    used_credential = auth is not None and not anonymous_first
     try:
-        try:
-            tree = _read(repo_url, branch, timeout, None if anonymous_first else auth, settings)
-        except RemoteError as e:
-            asks = e.kind in (RemoteErrorKind.AUTH, RemoteErrorKind.NOT_FOUND)
-            if not (anonymous_first and asks):
-                raise
-            left = timeout - (time.monotonic() - start)
-            if left <= 0:
-                raise RemoteError(
-                    RemoteErrorKind.TIMEOUT, "the git host didn't answer in time"
-                ) from e
-            used_credential = True
-            tree = _read(repo_url, branch, left, auth, settings)
-    except RemoteError as e:
-        if e.kind is RemoteErrorKind.AUTH and used_credential:
-            e = RemoteError(
-                e.kind,
-                f"git credential {credential_name!r} was refused, or has no access to "
-                "this repository",
-            )
-        elif e.kind is RemoteErrorKind.AUTH:
-            e = RemoteError(
-                e.kind,
-                "the repository is private (or doesn't exist): choose a git credential for it",
-            )
-        needs = used_credential or e.kind is RemoteErrorKind.AUTH
-        return _unreachable(e, needs)
+        tree, used_credential = _read_as_needed(repo_url, branch, auth, settings)
+    except _ReadFailed as failed:
+        e = _worded(failed.error, failed.used_credential, credential_name)
+        return _unreachable(e, failed.used_credential or e.kind is RemoteErrorKind.AUTH)
 
     found = detection.detect(
         tree.paths, tree.contents, system_packages_allowed=bool(settings.system_packages_allowed)
@@ -234,7 +253,6 @@ def inspect(
 
 @router.post(
     "/inspect",
-    response_model=RepoInspectOut,
     responses={
         403: {"description": "your role can't create apps, or can't use that credential"},
         422: {

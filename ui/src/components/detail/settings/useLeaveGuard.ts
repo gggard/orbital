@@ -12,9 +12,8 @@ export function useLeaveGuard(dirty: boolean, discard: () => void) {
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      // asks the browser to confirm leaving (every current browser honours it)
       e.preventDefault();
-      // older browsers want a returnValue to show their dialog
-      e.returnValue = "";
     };
     const onClick = (e: MouseEvent) => {
       // a modified click opens a new tab or window: nothing is lost

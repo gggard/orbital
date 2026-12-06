@@ -61,7 +61,8 @@ function subsequence(q: string, t: string, preferWordStarts: boolean): number[] 
     for (let i = from; i < t.length; i++) {
       if (t[i] !== ch) continue;
       if (found < 0) found = i;
-      if (!preferWordStarts || isWordStart(t, i) || i === positions[positions.length - 1] + 1) {
+      // (-2: with no position yet, nothing follows the last one)
+      if (!preferWordStarts || isWordStart(t, i) || i === (positions.at(-1) ?? -2) + 1) {
         found = i;
         break;
       }
@@ -100,17 +101,22 @@ export function fuzzyScore(query: string, fields: readonly FuzzyField[]): number
   if (words.length === 0) return 0;
   let total = 0;
   for (const word of words) {
-    let best: number | null = null;
-    for (const field of fields) {
-      const m = fuzzyMatch(word, field.text);
-      if (m === null) continue;
-      if (field.substringOnly && !isContiguous(m.positions)) continue;
-      // keep every match above zero so a weak weighted one still counts
-      const s = Math.max(m.score, 1) * field.weight;
-      if (best === null || s > best) best = s;
-    }
+    const best = bestFieldScore(word, fields);
     if (best === null) return null;
     total += best;
   }
   return total;
+}
+
+/** One word's best weighted match among the fields; null if none matches. */
+function bestFieldScore(word: string, fields: readonly FuzzyField[]): number | null {
+  let best: number | null = null;
+  for (const field of fields) {
+    const m = fuzzyMatch(word, field.text);
+    if (m === null || (field.substringOnly && !isContiguous(m.positions))) continue;
+    // keep every match above zero so a weak weighted one still counts
+    const s = Math.max(m.score, 1) * field.weight;
+    if (best === null || s > best) best = s;
+  }
+  return best;
 }

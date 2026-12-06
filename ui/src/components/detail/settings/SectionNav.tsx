@@ -36,6 +36,13 @@ export function useActiveSection(ids: readonly SectionId[]): [SectionId, (id: Se
 }
 
 /** The sticky list of sections at the left (a row above them on phones). */
+/** A nav item's text colour: the danger zone's is red, the current one's
+ * the text colour, the others' secondary. */
+function navColor(danger: boolean, current: boolean): string {
+  if (danger) return "error.main";
+  return current ? "text.primary" : "text.secondary";
+}
+
 export default function SectionNav({ ids }: Readonly<{ ids: readonly SectionId[] }>) {
   const [active, setActive] = useActiveSection(ids);
   const go = (id: SectionId) => {
@@ -95,7 +102,7 @@ export default function SectionNav({ ids }: Readonly<{ ids: readonly SectionId[]
                   borderRadius: 1,
                   typography: "body2",
                   fontWeight: current ? 600 : 400,
-                  color: s.id === "danger" ? "error.main" : current ? "text.primary" : "text.secondary",
+                  color: navColor(s.id === "danger", current),
                   bgcolor: current ? "action.selected" : "transparent",
                   "&:hover": { bgcolor: "action.hover" },
                   "&.Mui-focusVisible": { outline: 2, outlineColor: "primary.main", outlineOffset: 1 },

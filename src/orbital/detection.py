@@ -35,6 +35,10 @@ from . import schemas
 # at the root
 UNSUPPORTED_ENV_FILES = ("Pipfile", "environment.yml", "environment.yaml")
 PACKAGES_FILE = "packages.txt"
+UV_LOCK = "uv.lock"
+PYPROJECT = "pyproject.toml"
+REQUIREMENTS = "requirements.txt"
+INDEX_HTML = "index.html"
 
 
 def _join(directory: str, name: str) -> str:
@@ -76,11 +80,11 @@ def python_dependencies(paths: Collection[str], directory: str = ".") -> Depende
     dirs = (directory, ".")
     kind = file = None
     for d in dirs:
-        if (lock := _join(d, "uv.lock")) in paths and _join(d, "pyproject.toml") in paths:
+        if (lock := _join(d, UV_LOCK)) in paths and _join(d, PYPROJECT) in paths:
             kind, file = "uvlock", lock
-        elif (req := _join(d, "requirements.txt")) in paths:
+        elif (req := _join(d, REQUIREMENTS)) in paths:
             kind, file = "requirements", req
-        elif (pyproject := _join(d, "pyproject.toml")) in paths:
+        elif (pyproject := _join(d, PYPROJECT)) in paths:
             kind, file = "pyproject", pyproject
         if kind:
             break
@@ -115,11 +119,11 @@ _SKIPPED_DIRS = {
     "build", "dist", "migrations",
 }  # fmt: skip
 _SKIPPED_FILES = {"setup.py", "conftest.py", "__init__.py", "noxfile.py", "fabfile.py"}
-PYTHON_PROJECT_FILES = ("requirements.txt", "pyproject.toml", "uv.lock", "setup.py")
+PYTHON_PROJECT_FILES = (REQUIREMENTS, PYPROJECT, UV_LOCK, "setup.py")
 # files worth naming in the dialog ("found app.py and requirements.txt")
 NOTABLE_FILES = (
-    "requirements.txt", "pyproject.toml", "uv.lock", "packages.txt", *UNSUPPORTED_ENV_FILES,
-    "package.json", "index.html", "Dockerfile",
+    REQUIREMENTS, PYPROJECT, UV_LOCK, PACKAGES_FILE, *UNSUPPORTED_ENV_FILES,
+    "package.json", INDEX_HTML, "Dockerfile",
 )  # fmt: skip
 MAX_CANDIDATES = 10
 # at most this many Python files are read for their imports
@@ -157,7 +161,7 @@ def files_to_read(paths: Iterable[str]) -> list[str]:
     """The files whose start `detect` needs: the likeliest entry points (for
     their imports) and the root's dependency files."""
     paths = list(paths)
-    deps = [p for p in ("requirements.txt", "pyproject.toml") if p in paths]
+    deps = [p for p in (REQUIREMENTS, PYPROJECT) if p in paths]
     return ranked_entry_points(paths)[:MAX_PYTHON_FILES_READ] + deps
 
 
@@ -174,6 +178,37 @@ def _imports_streamlit(content: bytes) -> bool:
     return bool(_STREAMLIT_IMPORT.search(content))
 
 
+def _streamlit_mains(entry_points: list[str], contents: Mapping[str, bytes]) -> list[str]:
+    """The entry points that import Streamlit; when none could be read, the
+    usual names if a dependency file mentions it."""
+    streamlit = [p for p in entry_points if _imports_streamlit(contents.get(p, b""))]
+    if streamlit or any(p in contents for p in entry_points):
+        return streamlit
+    # nothing could be read: the dependency file may still say
+    if not any(_MENTIONS_STREAMLIT.search(contents.get(p, b"")) for p in PYTHON_PROJECT_FILES):
+        return []
+    usual = [p for p in entry_points if p.rsplit("/", 1)[-1].lower() in PREFERRED_MAIN_FILES]
+    return usual or ["streamlit_app.py"]  # (the API's default)
+
+
+def _app_type(
+    paths: Collection[str], entry_points: list[str], contents: Mapping[str, bytes]
+) -> tuple[str | None, list[str]]:
+    """The app type, and its main file candidates."""
+    streamlit = _streamlit_mains(entry_points, contents)
+    if streamlit:
+        return "streamlit", streamlit
+    has_python_project = any(p in paths for p in (*PYTHON_PROJECT_FILES, *UNSUPPORTED_ENV_FILES))
+    if (INDEX_HTML in paths or "package.json" in paths) and not has_python_project:
+        return "static", []
+    root_python = [p for p in entry_points if "/" not in p]
+    if has_python_project or root_python:
+        return "python", root_python
+    if any(p.count("/") == 1 and p.endswith("/" + INDEX_HTML) for p in paths):
+        return "static", []
+    return None, []
+
+
 def detect(
     paths: Collection[str],
     contents: Mapping[str, bytes],
@@ -185,29 +220,9 @@ def detect(
     `system_packages_allowed`: whether the platform allows any Linux
     package (Settings.system_packages_allowed), as the build checks."""
     entry_points = ranked_entry_points(paths)
-    streamlit = [p for p in entry_points if _imports_streamlit(contents.get(p, b""))]
-    if not streamlit and not any(p in contents for p in entry_points):
-        # nothing could be read: the dependency file may still say
-        listed = any(_MENTIONS_STREAMLIT.search(contents.get(p, b"")) for p in PYTHON_PROJECT_FILES)
-        if listed:
-            streamlit = [
-                p for p in entry_points if p.rsplit("/", 1)[-1].lower() in PREFERRED_MAIN_FILES
-            ]
-            streamlit = streamlit or ["streamlit_app.py"]  # (the API's default)
-    has_python_project = any(p in paths for p in (*PYTHON_PROJECT_FILES, *UNSUPPORTED_ENV_FILES))
-    root_python = [p for p in entry_points if "/" not in p]
-    web_root = "index.html" in paths or "package.json" in paths
-    web_below = any(p.count("/") == 1 and p.endswith("/index.html") for p in paths)
-
     result = Detection()
-    if streamlit:
-        result.app_type, result.main_file_candidates = "streamlit", streamlit[:MAX_CANDIDATES]
-    elif web_root and not has_python_project:
-        result.app_type = "static"
-    elif has_python_project or root_python:
-        result.app_type, result.main_file_candidates = "python", root_python[:MAX_CANDIDATES]
-    elif web_below:
-        result.app_type = "static"
+    result.app_type, candidates = _app_type(paths, entry_points, contents)
+    result.main_file_candidates = candidates[:MAX_CANDIDATES]
 
     directory = "."
     if result.app_type == "streamlit":
@@ -221,7 +236,7 @@ def detect(
             result.warnings.append(
                 "the repository's Dockerfile isn't used: Orbital builds its own image"
             )
-    elif result.app_type == "static" and "index.html" not in paths:
+    elif result.app_type == "static" and INDEX_HTML not in paths:
         result.warnings.append(
             "no index.html at the root: set a build command (an npm build) "
             "or the directory to serve"

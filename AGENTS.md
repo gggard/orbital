@@ -134,6 +134,15 @@ And by habit:
 - Workflow steps run under `bash -e`. A function or `&&` chain whose last
   command fails ends the step silently; use `if`, or add `|| true` where a
   failure is expected.
+- **Leave no new SonarCloud issue open**, maintainability ones included:
+  the quality gate passes with code smells, but the maintainer wants none.
+  Before handing a PR over, list them (public API, no login:
+  `curl -s "https://sonarcloud.io/api/issues/search?componentKeys=gggard_orbital&pullRequest=<n>&issueStatuses=OPEN,CONFIRMED&ps=100"`)
+  and fix each one. Write new code to pass from the start: cognitive
+  complexity at most 15 per function (split helpers and sub-components),
+  no nested ternaries or nested template literals, `.at(-1)`, `startsWith`,
+  optional chaining, no array index as a React key, a constant for a
+  literal repeated 3 times.
 - SonarCloud treats CLI arguments as untrusted ("agentic workflows" rules)
   and can lag behind new library parameters. Fix real findings; explain the
   others on the PR and let the maintainer decide. Don't silence them

@@ -122,6 +122,30 @@ export interface ShortcutHandlers {
 }
 
 /** Listen for the console's shortcuts on `window` while `enabled`. */
+/** The key after `g`: `a` goes to Apps, `c` to Credentials. */
+function secondKey(e: KeyboardEvent, handlers: ShortcutHandlers): void {
+  const target = GO_KEYS.get(e.key);
+  if (!target) return;
+  e.preventDefault();
+  handlers.onGo(target);
+}
+
+const GO_KEYS = new Map<string, "apps" | "credentials">([
+  ["a", "apps"],
+  ["c", "credentials"],
+]);
+
+/** `/` focuses the apps search, `?` opens the shortcuts sheet. */
+function singleKey(e: KeyboardEvent, handlers: ShortcutHandlers): void {
+  if (e.key === "/" && !e.shiftKey) {
+    e.preventDefault();
+    handlers.onSearch();
+  } else if (e.key === "?") {
+    e.preventDefault();
+    handlers.onHelp();
+  }
+}
+
 export function useShortcuts(enabled: boolean, handlers: ShortcutHandlers): void {
   const ref = useRef(handlers);
   useEffect(() => {
@@ -145,23 +169,14 @@ export function useShortcuts(enabled: boolean, handlers: ShortcutHandlers): void
         return;
       }
       const now = Date.now();
-      if (pendingG && now - pendingG <= SEQUENCE_TIMEOUT_MS) {
-        pendingG = 0;
-        if (e.key === "a" || e.key === "c") {
-          e.preventDefault();
-          ref.current.onGo(e.key === "a" ? "apps" : "credentials");
-        }
-        return;
-      }
+      const inSequence = pendingG > 0 && now - pendingG <= SEQUENCE_TIMEOUT_MS;
       pendingG = 0;
-      if (e.key === "g" && !e.shiftKey) {
+      if (inSequence) {
+        secondKey(e, ref.current);
+      } else if (e.key === "g" && !e.shiftKey) {
         pendingG = now;
-      } else if (e.key === "/" && !e.shiftKey) {
-        e.preventDefault();
-        ref.current.onSearch();
-      } else if (e.key === "?") {
-        e.preventDefault();
-        ref.current.onHelp();
+      } else {
+        singleKey(e, ref.current);
       }
     };
     window.addEventListener("keydown", onKeyDown);

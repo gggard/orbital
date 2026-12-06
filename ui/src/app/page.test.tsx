@@ -455,7 +455,7 @@ describe("AppsOverview", () => {
     fireEvent.change(field, { target: { value: "doc" } });
     fireEvent.change(field, { target: { value: "docs" } });
     expect(window.location.search).toBe("?q=docs");
-    expect(window.history.length).toBe(length);
+    expect(window.history).toHaveLength(length);
     expect(cardHeadings()).toEqual(["handbook"]);
     fireEvent.change(field, { target: { value: "nothing-matches" } });
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));

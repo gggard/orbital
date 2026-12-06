@@ -173,6 +173,30 @@ function UsageFacts({ metrics, awake }: Readonly<{ metrics: MetricsOut | undefin
   );
 }
 
+function RestartsFact({ restarts }: Readonly<{ restarts: MetricsOut["restarts"] | undefined }>) {
+  let note: ReactNode = "not reported";
+  if (restarts && restarts.count > 0) {
+    note = (
+      <>
+        last <Time value={restarts.last_at} fallback="at an unknown time" />
+        {restarts.last_reason && <> · {restarts.last_reason}</>}
+      </>
+    );
+  } else if (restarts) {
+    note = "since the last deploy";
+  }
+  return (
+    <Fact label="Restarts">
+      <Box sx={{ fontWeight: 600, color: restarts?.count ? "warning.main" : undefined }}>
+        {restarts ? restarts.count.toLocaleString() : "—"}
+      </Box>
+      <Typography variant="body2" color="text.secondary" component="div">
+        {note}
+      </Typography>
+    </Fact>
+  );
+}
+
 function LiveCard({ app, builds }: Readonly<{ app: AppOut; builds: BuildOut[] | undefined }>) {
   const { data: me } = useMe();
   const { data: metrics } = useAppMetrics(app.id);
@@ -223,23 +247,7 @@ function LiveCard({ app, builds }: Readonly<{ app: AppOut; builds: BuildOut[] | 
                 </Typography>
               )}
             </Fact>
-            <Fact label="Restarts">
-              <Box sx={{ fontWeight: 600, color: restarts?.count ? "warning.main" : undefined }}>
-                {restarts ? restarts.count.toLocaleString() : "—"}
-              </Box>
-              <Typography variant="body2" color="text.secondary" component="div">
-                {restarts && restarts.count > 0 ? (
-                  <>
-                    last <Time value={restarts.last_at} fallback="at an unknown time" />
-                    {restarts.last_reason && <> · {restarts.last_reason}</>}
-                  </>
-                ) : restarts ? (
-                  "since the last deploy"
-                ) : (
-                  "not reported"
-                )}
-              </Typography>
-            </Fact>
+            <RestartsFact restarts={restarts} />
             <UsageFacts metrics={metrics} awake={awake} />
           </Box>
         )}

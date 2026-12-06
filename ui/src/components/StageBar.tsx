@@ -19,6 +19,13 @@ const STATUS_TEXT: Record<StageStatus, string> = {
   unknown: "status unknown",
 };
 
+const STAGE_COLOR: Record<StageStatus, string> = {
+  done: "success.main",
+  active: "warning.main",
+  pending: "action.disabledBackground",
+  unknown: "action.disabledBackground",
+};
+
 const pulse = keyframes`
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
@@ -53,12 +60,7 @@ export default function StageBar({ statuses }: { readonly statuses: Record<Stage
               sx={{
                 height: 4,
                 borderRadius: 2,
-                bgcolor:
-                  status === "done"
-                    ? "success.main"
-                    : status === "active"
-                      ? "warning.main"
-                      : "action.disabledBackground",
+                bgcolor: STAGE_COLOR[status],
                 ...(status === "active" && {
                   animation: `${pulse} 1.6s ease-in-out infinite`,
                   "@media (prefers-reduced-motion: reduce)": { animation: "none" },

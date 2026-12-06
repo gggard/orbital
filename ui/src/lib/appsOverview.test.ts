@@ -128,11 +128,11 @@ describe("useOverviewQuery", () => {
     act(() => result.current[1]({ category: "failed", sort: "name" }));
     expect(window.location.search).toBe("?state=failed&sort=name");
     expect(result.current[0]).toMatchObject({ category: "failed", sort: "name" });
-    expect(window.history.length).toBe(length + 1);
+    expect(window.history).toHaveLength(length + 1);
 
     act(() => result.current[1]({ search: "x" }, { replace: true }));
     expect(window.location.search).toBe("?q=x&state=failed&sort=name");
-    expect(window.history.length).toBe(length + 1);
+    expect(window.history).toHaveLength(length + 1);
 
     // what the browser does on Back
     act(() => {
@@ -147,7 +147,7 @@ describe("useOverviewQuery", () => {
     const { result } = renderHook(() => useOverviewQuery());
     const length = window.history.length;
     act(() => result.current[1]({ view: "cards" }));
-    expect(window.history.length).toBe(length);
+    expect(window.history).toHaveLength(length);
     expect(window.location.href).toMatch(/\/$/);
   });
 });

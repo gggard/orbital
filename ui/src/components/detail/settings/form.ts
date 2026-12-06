@@ -252,13 +252,18 @@ const API_FIELDS: [RegExp, FieldKey][] = [
 /** Which field an API error is about, if it names one: FastAPI's validation
  *  errors (detail: [{loc: ["body", field], msg}], as ApiError stringifies
  *  them) or the API's own 422 messages, which name the field. */
+/** The field a FastAPI error's `loc` ends with: a name or a list index. */
+function locField(last: unknown): string {
+  return typeof last === "string" || typeof last === "number" ? String(last) : "";
+}
+
 export function errorFields(message: string, changed: readonly FieldKey[]): FieldErrors | null {
   let items: { field: string; msg: string }[] = [];
   try {
     const detail: unknown = JSON.parse(message);
     if (Array.isArray(detail)) {
       items = detail.map((d: { loc?: unknown[]; msg?: string }) => ({
-        field: String(d.loc?.[d.loc.length - 1] ?? ""),
+        field: locField(d.loc?.at(-1)),
         msg: String(d.msg ?? message).replace(/^Value error, /, ""),
       }));
     }

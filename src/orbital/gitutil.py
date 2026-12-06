@@ -336,6 +336,52 @@ def _batch_contents(out: bytes) -> dict[str, bytes]:
     return found
 
 
+def _target(ls_remote: str, branch: str | None) -> tuple[str | None, str, str]:
+    """The default branch, the branch to read and its head commit, from
+    `ls-remote --symref`'s output. Raises RemoteError."""
+    default_branch = _default_branch(ls_remote)
+    target = branch or default_branch
+    if target is None:
+        if not ls_remote.strip():
+            raise RemoteError(RemoteErrorKind.EMPTY, "the repository is empty (no commit yet)")
+        raise RemoteError(RemoteErrorKind.OTHER, "the host doesn't say which branch is the default")
+    commit = _head(ls_remote, f"refs/heads/{branch}" if branch else "HEAD")
+    if commit is None:
+        if branch is None:
+            raise RemoteError(
+                RemoteErrorKind.EMPTY, "the repository is empty (no commit yet)", default_branch
+            )
+        raise RemoteError(RemoteErrorKind.BRANCH, f"branch {branch!r} not found", default_branch)
+    return default_branch, target, commit
+
+
+def _read_blobs(
+    git: list[str],
+    repo_url: str,
+    blobs: dict[str, str],
+    wanted: list[str],
+    env: dict[str, str],
+    deadline: _Deadline,
+) -> dict[str, bytes]:
+    """The start of the `wanted` files: their blobs by id, as a partial clone
+    fetches them lazily; a host that won't send them leaves them unread (not
+    an error)."""
+    if not wanted:
+        return {}
+    ids = "".join(f"{blobs[p]}\n" for p in wanted).encode()
+    _run(
+        [*git, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+         "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
+         "--stdin", "--", repo_url],
+        env,
+        deadline,
+        stdin=ids,
+    )  # fmt: skip
+    batch = _run([*git, "cat-file", "--batch"], env, deadline, stdin=ids)
+    by_id = _batch_contents(batch.stdout) if batch.returncode == 0 else {}
+    return {p: by_id[blobs[p]] for p in wanted if blobs[p] in by_id}
+
+
 def inspect_remote(
     repo_url: str,
     branch: str | None = None,
@@ -367,23 +413,7 @@ def inspect_remote(
         if listed.returncode != 0:
             raise fail(listed)
         refs = listed.stdout.decode(errors="replace")
-        default_branch = _default_branch(refs)
-        target = branch or default_branch
-        if target is None:
-            if not refs.strip():
-                raise RemoteError(RemoteErrorKind.EMPTY, "the repository is empty (no commit yet)")
-            raise RemoteError(
-                RemoteErrorKind.OTHER, "the host doesn't say which branch is the default"
-            )
-        commit = _head(refs, f"refs/heads/{branch}" if branch else "HEAD")
-        if commit is None:
-            if branch is None:
-                raise RemoteError(
-                    RemoteErrorKind.EMPTY, "the repository is empty (no commit yet)", default_branch
-                )
-            raise RemoteError(
-                RemoteErrorKind.BRANCH, f"branch {branch!r} not found", default_branch
-            )
+        default_branch, target, commit = _target(refs, branch)
 
         git = ["git", "-C", tmp]
         init = _run([*git, "init", "-q", "--bare"], env, deadline)
@@ -404,23 +434,8 @@ def inspect_remote(
             raise fail(listing)
         blobs, truncated = _tree(listing.stdout)
 
-        contents: dict[str, bytes] = {}
         wanted = [p for p in read(blobs) if p in blobs][:MAX_READ_FILES]
-        if wanted:
-            ids = "".join(f"{blobs[p]}\n" for p in wanted).encode()
-            # the blobs by id, as a partial clone fetches them lazily; a host
-            # that won't send them leaves the contents unread (not an error)
-            _run(
-                [*git, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
-                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
-                 "--stdin", "--", repo_url],
-                env,
-                deadline,
-                stdin=ids,
-            )  # fmt: skip
-            batch = _run([*git, "cat-file", "--batch"], env, deadline, stdin=ids)
-            by_id = _batch_contents(batch.stdout) if batch.returncode == 0 else {}
-            contents = {p: by_id[blobs[p]] for p in wanted if blobs[p] in by_id}
+        contents = _read_blobs(git, repo_url, blobs, wanted, env, deadline)
         return RemoteTree(
             default_branch=default_branch,
             branch=target,

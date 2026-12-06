@@ -140,6 +140,7 @@ def encrypt_legacy_secrets(engine, key: str) -> int:
 # mapped_column's Python-side `default=` entirely (that's ORM-insert-time
 # only, not a DDL-level DEFAULT) and would otherwise violate NOT NULL on
 # any column not already present in the old table.
+_COMMIT_SHA = "VARCHAR(40)"  # a full commit id
 _APPS_NEW_COLUMNS = [
     ("app_type", "VARCHAR(20) NOT NULL DEFAULT 'streamlit'", "'streamlit'"),
     ("build_command", "VARCHAR(500)", None),
@@ -154,16 +155,16 @@ _APPS_NEW_COLUMNS = [
     ("storage_size", "VARCHAR(20)", None),
     ("start_command", "VARCHAR(500)", None),
     ("health_path", "VARCHAR(200)", None),
-    ("pinned_commit", "VARCHAR(40)", None),
+    ("pinned_commit", _COMMIT_SHA, None),
     # issue #399. A None DDL type: the model column's, compiled for the
     # database (an enum is a PostgreSQL type, created by _create_enum_types)
     ("deploy_trigger", None, None),
     ("deployed_build_id", "VARCHAR(12)", None),
-    ("deployed_commit", "VARCHAR(40)", None),
+    ("deployed_commit", _COMMIT_SHA, None),
     ("deployed_at", None, None),
     ("last_webhook_at", None, None),
     ("last_webhook_outcome", None, None),
-    ("last_webhook_commit", "VARCHAR(40)", None),
+    ("last_webhook_commit", _COMMIT_SHA, None),
     ("last_poll_error", "TEXT", None),
 ]
 # Columns that used to be NOT NULL (streamlit-only fields, now optional so

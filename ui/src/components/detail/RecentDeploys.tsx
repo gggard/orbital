@@ -163,6 +163,37 @@ function Row({
   );
 }
 
+/** The list, or a skeleton while the builds load, or why it's empty. */
+function RecentRows({
+  app,
+  builds,
+  rows,
+  readOnly,
+  onRollback,
+}: Readonly<{
+  app: AppOut;
+  builds: BuildOut[] | undefined;
+  rows: BuildOut[];
+  readOnly: boolean;
+  onRollback: (build: BuildOut) => void;
+}>) {
+  if (!builds) return <Skeleton variant="rounded" height={120} />;
+  if (rows.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        No builds yet: the first one starts in a few seconds.
+      </Typography>
+    );
+  }
+  return (
+    <Box component="ul" aria-label="Recent deploys" sx={{ listStyle: "none", m: 0, p: 0 }}>
+      {rows.map((b) => (
+        <Row key={b.id} app={app} build={b} readOnly={readOnly} onRollback={onRollback} />
+      ))}
+    </Box>
+  );
+}
+
 export default function RecentDeploys({
   app,
   readOnly = false,
@@ -202,19 +233,7 @@ export default function RecentDeploys({
             </MuiLink>
           )}
         </Stack>
-        {!builds ? (
-          <Skeleton variant="rounded" height={120} />
-        ) : rows.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            No builds yet: the first one starts in a few seconds.
-          </Typography>
-        ) : (
-          <Box component="ul" aria-label="Recent deploys" sx={{ listStyle: "none", m: 0, p: 0 }}>
-            {rows.map((b) => (
-              <Row key={b.id} app={app} build={b} readOnly={readOnly} onRollback={setConfirm} />
-            ))}
-          </Box>
-        )}
+        <RecentRows app={app} builds={builds} rows={rows} readOnly={readOnly} onRollback={setConfirm} />
       </CardContent>
       <ConfirmDialog
         open={!!confirm}

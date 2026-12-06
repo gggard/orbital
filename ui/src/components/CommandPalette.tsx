@@ -90,17 +90,44 @@ function Kbd({ children }: { readonly children: React.ReactNode }) {
   );
 }
 
+/** `text` in runs of matched and unmatched characters, each keyed by
+ * where it starts in the text. */
+function runs(text: string, positions: Set<number>): { start: number; text: string; matched: boolean }[] {
+  const out: { start: number; text: string; matched: boolean }[] = [];
+  Array.from(text).forEach((ch, i) => {
+    const matched = positions.has(i);
+    const last = out.at(-1);
+    if (last?.matched === matched) last.text += ch;
+    else out.push({ start: i, text: ch, matched });
+  });
+  return out;
+}
+
+/** What the live region says: "No results", "12 results", or "80 results,
+ * showing the first 50". */
+export function resultsStatus(total: number, shown: number): string {
+  if (shown === 0) return "No results";
+  const count = `${total} ${total === 1 ? "result" : "results"}`;
+  return total > shown ? `${count}, showing the first ${shown}` : count;
+}
+
+/** A key as the shortcuts sheet shows it: the modifier per platform. */
+function keyLabel(key: string, isMac: boolean): string {
+  if (key !== "mod") return key;
+  return isMac ? "⌘" : "Ctrl";
+}
+
 function Highlighted({ text, positions }: { readonly text: string; readonly positions: Set<number> }) {
   if (positions.size === 0) return <>{text}</>;
   return (
     <>
-      {Array.from(text).map((ch, i) =>
-        positions.has(i) ? (
-          <Box key={i} component="mark" sx={{ bgcolor: "transparent", color: "inherit", fontWeight: 800, textDecoration: "underline", textUnderlineOffset: 2 }}>
-            {ch}
+      {runs(text, positions).map((run) =>
+        run.matched ? (
+          <Box key={run.start} component="mark" sx={{ bgcolor: "transparent", color: "inherit", fontWeight: 800, textDecoration: "underline", textUnderlineOffset: 2 }}>
+            {run.text}
           </Box>
         ) : (
-          <Fragment key={i}>{ch}</Fragment>
+          <Fragment key={run.start}>{run.text}</Fragment>
         ),
       )}
     </>
@@ -219,12 +246,7 @@ function PaletteBody({ me, onClose }: { readonly me: Me; readonly onClose: () =>
     }
   };
 
-  const status =
-    items.length === 0
-      ? "No results"
-      : `${ranked.total} ${ranked.total === 1 ? "result" : "results"}${
-          ranked.total > items.length ? `, showing the first ${items.length}` : ""
-        }`;
+  const status = resultsStatus(ranked.total, items.length);
 
   // headed groups: "Recent" then the rest while the query is empty
   const groups: { label: string; start: number; end: number }[] =
@@ -404,7 +426,7 @@ function ShortcutsHelp({ open, onClose }: { readonly open: boolean; readonly onC
                           {k === "K" ? "+" : "then"}
                         </Typography>
                       )}
-                      <Kbd>{k === "mod" ? (isMac ? "⌘" : "Ctrl") : k}</Kbd>
+                      <Kbd>{keyLabel(k, isMac)}</Kbd>
                     </Fragment>
                   ))}
                 </Box>
