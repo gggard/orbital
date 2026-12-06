@@ -43,9 +43,45 @@ No side nav — two levels only. The AppBar, left to right:
   only). The current page's item is marked with `aria-current="page"` and a
   neutral selected background; no item is current on `/tokens`. Hidden
   until the user is signed in;
-- free space, whose right end is reserved for the ⌘K jump box;
+- free space, then the **jump box** at its right end: a button reading
+  "Jump to an app or page… ⌘K" (Ctrl K off Apple platforms), an icon button
+  on phones. Hidden until the user is signed in;
 - the theme toggle, then the user menu (avatar: email, role and groups,
   *My tokens*, *Sign out*) when authentication is enabled.
+
+**Jump palette** (`CommandPalette.tsx`, issue #402). The jump box, ⌘K or
+Ctrl+K opens (and ⌘K closes) a dialog near the top of the screen: an input
+(`role="combobox"`, `aria-controls` its listbox, `aria-activedescendant` the
+highlighted option) over a listbox of results. It fuzzy-matches
+(`lib/fuzzy.ts`: the letters in order; exact, then prefix, then word-start
+matches rank first) the app slugs from the cached apps list, their tags,
+owner groups and type (contiguous matches only for these), and the pages:
+*Apps*, *Credentials*, *My tokens*, and *Admin* for admins. An app row shows
+a state dot, the slug (matched letters underlined), its type, tags and
+owners, and the state in words; at most 50 rows, and a polite live region
+announces the count ("12 results"). With an empty query the last five picks
+come first under *Recent* (`localStorage`, `orbital.palette.recent`; bad data
+is ignored), then the pages, then the apps by slug. Up/Down move (wrapping),
+Enter opens the app's page, ⌘/Ctrl+Enter (or ⌘/Ctrl-click) opens the app's
+URL in a new tab, Esc or a click outside closes and focus returns where it
+was. The pages stay usable while the apps load or fail.
+
+**Keyboard shortcuts** (`lib/shortcuts.ts`), only for a signed-in user:
+
+| Keys | Action |
+|---|---|
+| ⌘K / Ctrl+K | open or close the jump palette (never over another dialog) |
+| `/` | focus the apps search (going to `/` first from another page) |
+| `g` then `a` | go to Apps |
+| `g` then `c` | go to Credentials |
+| `?` | the *Keyboard shortcuts* dialog |
+
+The single-key shortcuts never fire while focus is in an input, textarea,
+select or contenteditable element, with Ctrl, ⌘ or Alt held, or while a
+dialog, menu or popover is open. `/` first dispatches a cancelable
+`orbital:focus-apps-search` event on `window` (a page that handles it calls
+`preventDefault()`); otherwise it focuses the element marked
+`data-shortcut="apps-search"`.
 
 ## 3. Screens
 

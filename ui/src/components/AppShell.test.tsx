@@ -7,6 +7,7 @@ const mockUseMe = vi.fn();
 const mockLogout = vi.fn();
 vi.mock("@/lib/api", () => ({
   useMe: () => mockUseMe(),
+  useApps: () => ({ data: [], error: undefined, isLoading: false }),
   loginUrl: (next: string) => `/api/auth/login?next=${encodeURIComponent(next)}`,
   logout: () => mockLogout(),
 }));
@@ -19,8 +20,10 @@ vi.mock("@mui/material/styles", async (importOriginal) => {
 });
 
 let mockPathname = "/";
+const mockPush = vi.fn();
 vi.mock("next/navigation", () => ({
   usePathname: () => mockPathname,
+  useRouter: () => ({ push: mockPush }),
 }));
 
 function me(overrides: Partial<Me> = {}): Me {
@@ -189,12 +192,39 @@ describe("AppShell", () => {
       "Apps",
       "Credentials",
       "Admin",
+      "Jump to an app or page",
       "toggle color scheme",
       "account",
     ]);
     const admin = screen.getByRole("link", { name: "Admin" });
     admin.focus();
     expect(admin).toHaveFocus();
+  });
+
+  it("offers the jump box and its shortcuts once signed in", () => {
+    mockUseMe.mockReturnValue({ data: me({ role: "viewer" }), error: undefined, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Jump to an app or page" }));
+    expect(screen.getByRole("combobox", { name: "Jump to an app or page" })).toHaveFocus();
+  });
+
+  it("has no jump box or shortcuts before sign-in", () => {
+    mockUseMe.mockReturnValue({ data: undefined, error: { status: 401 }, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    expect(screen.queryByRole("button", { name: "Jump to an app or page" })).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: "g" });
+    fireEvent.keyDown(document.body, { key: "c" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("hides the user menu entirely when auth is disabled", () => {
