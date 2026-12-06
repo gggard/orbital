@@ -56,7 +56,18 @@ class SimulatedReconciler(threading.Thread):
     a sleeping app -> deploying -> running; pending delete -> row removed.
     Apps whose slug starts with "frozen" are never touched (to exercise
     --wait timeouts).
+
+    In demo mode (the documentation screenshots), builds take as long as
+    real ones do (their recorded durations), and two branch names stand for
+    what a real fleet has at any time: a branch in `DEMO_FAILING_BRANCHES`
+    fails like "broken" (a dependency that doesn't resolve: demo_app.py
+    prints its log), and a build of a branch in `DEMO_SLOW_BRANCHES` never
+    finishes (a build in progress, for the "Needs attention" section).
     """
+
+    FAILING_BRANCHES = frozenset({"broken"})
+    DEMO_FAILING_BRANCHES = frozenset({"pandas-3"})
+    DEMO_SLOW_BRANCHES = frozenset({"prophet"})
 
     def __init__(self, db_url: str, tick: float = 0.3, demo: bool = False):
         super().__init__(daemon=True)
@@ -133,14 +144,24 @@ class SimulatedReconciler(threading.Thread):
                     app.deployed_commit = rolled_back.commit_sha
                     app.deployed_at = datetime.now(UTC)
                 elif app.state == AppState.building:
+                    if self.demo and app.branch in self.DEMO_SLOW_BRANCHES:
+                        continue  # still building
                     build = session.get(Build, app.current_build_id)
                     build.finished_at = datetime.now(UTC)
-                    build.commit_author, build.commit_message = self._commit_text(build)
+                    build.commit_author, build.commit_message = self._commit_text(build, app.branch)
                     if self.demo:  # as long as a real build takes
                         build.finished_at = ensure_aware(build.created_at) + timedelta(
                             seconds=40 + int(self._commit(app)[:2], 16) % 60
                         )
-                    if app.branch == "broken":
+                    failing = self.FAILING_BRANCHES | (
+                        self.DEMO_FAILING_BRANCHES if self.demo else frozenset()
+                    )
+                    if app.branch in failing and self.demo:
+                        # what the real reconciler records when the build Job fails
+                        message = "Job has reached the specified backoff limit"
+                        build.phase, build.error = BuildPhase.failed, message
+                        app.state, app.error = AppState.build_failed, message
+                    elif app.branch in failing:
                         build.phase, build.error = (
                             BuildPhase.failed,
                             "simulated: pip install failed",
@@ -174,10 +195,12 @@ class SimulatedReconciler(threading.Thread):
         ("Edsger Dijkstra", "Weekly seasonality"),
     )
 
-    def _commit_text(self, build) -> tuple[str, str]:
+    def _commit_text(self, build, branch: str) -> tuple[str, str]:
         """The build's commit's author and subject."""
         if not self.demo:
             return "Orbital Tester", f"Simulated commit {(build.commit_sha or '')[:7]}"
+        if branch in self.DEMO_FAILING_BRANCHES:
+            return "Grace Hopper", "Upgrade to pandas 3"
         return self.DEMO_COMMITS[int((build.commit_sha or "0")[:4], 16) % len(self.DEMO_COMMITS)]
 
     def _commit(self, app) -> str:
