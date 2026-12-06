@@ -22,10 +22,12 @@
 ```
 /                     Apps overview (home)
 /apps/<id>            App detail
-  ├─ tab: Overview    state, URL, repo info, current build, quick actions
+  ├─ tab: Overview    Live card, recent deploys (rollback), Source sidebar
   ├─ tab: Metrics     CPU/memory usage charts vs. limits
+  ├─ tab: Analytics   visits and viewers
   ├─ tab: Logs        live runtime logs
-  ├─ tab: Builds      build history + per-build logs
+  ├─ tab: Builds      build table + stage-grouped build log
+  ├─ tab: Security    image vulnerability scans
   ├─ tab: Secrets     TOML editor
   ├─ tab: Sharing     public/private + allowed groups
   └─ tab: Settings    source, automatic deploys, runtime & storage, tags, danger zone
@@ -293,8 +295,8 @@ user can't see, shows the overview). The Security tab carries an
   with *Show N earlier lines*. *Copy* and *Download*. The log surface is
   dark in both colour schemes (`logColors` in `theme.ts`, AA contrast).
   A pinned app (`pinned_commit`) shows an info alert under the header, and
-  the overview's *Current build* card says when the app runs an older build
-  than the latest. A build of another repository than the app's
+  the overview's *Live* card says when the app runs an older build than the
+  latest. A build of another repository than the app's
   (`repo_url`) has an *other repository* chip (its URL in a tooltip), and
   no rollback button.
 - **Secrets**: monospace `TextField multiline` with the current TOML
@@ -383,10 +385,18 @@ resource totals live on the home page's table view (§3.1), not here.
 | Component | Purpose |
 |---|---|
 | `StateChip` | app/build state → color, label, spinner for transient states |
-| `AppCard` | overview grid item (owner + CPU/memory line included) |
-| `AppsTable` | overview table-view rows (slug, state, owner, CPU, memory, updated) |
-| `AppsFilterBar` | search + State/Owner `Autocomplete` filters, shared by both overview views |
-| `CreateAppDialog` | new app form |
+| `AppCard` | overview compact card (state dot, `branch · sha · deployed`, sparklines, tags, owners) |
+| `AttentionCard` | *Needs attention* card: failed (error, View build log, Redeploy, still serving) or in progress (`StageBar`) |
+| `StageBar` / `StateDot` | build stages fetch → detect → build → deploy; a labelled state dot |
+| `FleetHealthStrip` | the segmented state filter (counts per category) |
+| `AppsTable` | overview table-view rows (slug, state, owner, tags, vulnerabilities, CPU, memory, restarts, deployed) |
+| `AppsFilterBar` | always-visible search, Owner and Tags menus, Sort, shared by both overview views |
+| `CommandPalette` | the ⌘K jump palette (apps and pages) |
+| `Time` | relative time with the absolute UTC time in a tooltip |
+| `CreateAppDialog` (+ `create-app/`) | repository-first new app form: `RepoCheck`, `ChoiceCards`, `SettingsRow`, `TomlPreview` |
+| `RecentDeploys` | the Overview's last builds with inline rollback |
+| `BuildLog` | the build log grouped by stage (dark surface, error highlighting, Copy, Download) |
+| `detail/settings/*` | Settings sections, section nav, unsaved-changes bar and leave guard |
 | `LogPane` | scrollable monospace log viewer w/ follow + download |
 | `ConfirmDialog` | generic destructive-action confirmation |
 | `CopyField` | read-only value + copy-to-clipboard button |
@@ -395,9 +405,10 @@ resource totals live on the home page's table view (§3.1), not here.
 
 ## 5. Design system
 
-- MUI default theme, customized: primary `#e74c3c`, shape.borderRadius 10,
-  `CssBaseline`; typography: default Roboto stack, `JetBrains Mono, ui-monospace`
-  for code/ids/logs.
+- MUI default theme, customized (`theme.ts`): primary `#d93b2b` (light) /
+  `#ff6b5e` (dark), shape.borderRadius 10, `CssBaseline`; typography: Geist
+  (`next/font`, Roboto fallback), Geist Mono (`mono` in `theme.ts`) for
+  code, ids, shas and logs.
 - **Color scheme**: light + dark via MUI CSS variables
   (`colorSchemes: { light, dark }`), toggle in AppBar, persisted.
 - State colors: running `success`, building/deploying `warning`,

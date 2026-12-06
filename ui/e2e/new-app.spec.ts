@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { card, openTab, uniqueSlug } from "./helpers";
+import { openTab, settingsSection, uniqueSlug } from "./helpers";
 
 // The New app dialog, repository first (issue #406), against the simulated
 // git hosts of the local platform (e2e/simulated_git.py): the words of a
@@ -41,7 +41,7 @@ test.describe("New app dialog: the repository check", () => {
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("heading", { name: slug })).toBeVisible();
     await openTab(page, "Settings");
-    await expect(card(page, "Source").getByLabel("Main file")).toHaveValue("app.py");
+    await expect(settingsSection(page, "Source").getByLabel("Main file")).toHaveValue("app.py");
   });
 
   test("detects a static site and a Python web app", async ({ page }) => {

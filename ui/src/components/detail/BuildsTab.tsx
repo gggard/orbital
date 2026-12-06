@@ -118,7 +118,11 @@ export default function BuildsTab({
   const rows = [...(builds ?? [])].reverse();
   if (selected === undefined && builds) {
     const latest = rows[0];
-    setSelected(latest && latest.phase !== "succeeded" ? latest.id : null);
+    // a cached list (the Overview's) can still say "running" for a build that
+    // has finished: open a running build only while the app builds, and
+    // otherwise wait for the list to catch up
+    const stale = latest?.phase === "running" && app.state !== "building";
+    if (!stale) setSelected(latest && latest.phase !== "succeeded" ? latest.id : null);
   }
   const open = selected ?? null;
   const { data: buildLogs, error: logError } = useBuildLogs(app.id, open);
