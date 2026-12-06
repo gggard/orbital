@@ -146,7 +146,7 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await shot(page, "app-detail");
 
   await openApp(page, sales.id, "Builds");
-  await page.getByRole("row").filter({ hasText: "succeeded" }).first().click();
+  await page.locator("tr[data-build-id]").first().click();
   await expect(page.locator(".MuiCollapse-entered")).toBeVisible(); // fully expanded
   await expect(page.getByText("[build] pushed")).toBeInViewport();
   await shot(page, "user-app-builds");
@@ -247,18 +247,16 @@ test("documentation screenshots", async ({ page, playwright }) => {
     .toBe(2);
   await allRunning(request);
   await openApp(page, sales.id, "Builds");
-  const previous = page
-    .getByRole("row")
-    .filter({ hasText: "succeeded" })
-    .last();
-  await previous.getByRole("button", { name: "Redeploy this build" }).click();
+  const previousId = await page.locator("tr[data-build-id]").last().getAttribute("data-build-id");
+  const previous = page.locator(`tr[data-build-id="${previousId}"]`);
+  await previous.getByRole("button", { name: "Roll back to this" }).click();
   await expect(page.getByRole("dialog")).toContainText("pinned to that commit");
   await shot(page, "user-app-rollback");
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Redeploy" })
+    .getByRole("button", { name: "Roll back" })
     .click();
-  await expect(previous).toContainText("current");
+  await expect(previous).toContainText("Serving");
   await allRunning(request);
   await openApp(page, sales.id);
   await expect(page.getByTestId("older-build")).toBeVisible();

@@ -23,6 +23,36 @@ export const chartColors = {
  */
 export const linkColor = "var(--mui-palette-link-main)";
 
+/**
+ * The build log surface (BuildLog, issue #404): dark in both colour schemes,
+ * as CSS variables like `chartColors`. Text pairs meet WCAG AA on their
+ * backgrounds in both schemes: fg 13.5:1 on bg; muted 6.3:1 on bg and header,
+ * 5.9:1 on errorBg; errorFg 9:1 on errorBg; ok and fail 6.7:1 on header.
+ */
+export const logColors = {
+  bg: "var(--mui-palette-log-bg)",
+  header: "var(--mui-palette-log-header)",
+  border: "var(--mui-palette-log-border)",
+  fg: "var(--mui-palette-log-fg)",
+  muted: "var(--mui-palette-log-muted)",
+  errorBg: "var(--mui-palette-log-errorBg)",
+  errorFg: "var(--mui-palette-log-errorFg)",
+  ok: "var(--mui-palette-log-ok)",
+  fail: "var(--mui-palette-log-fail)",
+};
+
+interface LogPalette {
+  bg: string;
+  header: string;
+  border: string;
+  fg: string;
+  muted: string;
+  errorBg: string;
+  errorFg: string;
+  ok: string;
+  fail: string;
+}
+
 interface ChartPalette {
   cpu: string;
   mem: string;
@@ -38,10 +68,12 @@ declare module "@mui/material/styles" {
   interface Palette {
     chart: ChartPalette;
     link: LinkPalette;
+    log: LogPalette;
   }
   interface PaletteOptions {
     chart?: ChartPalette;
     link?: LinkPalette;
+    log?: LogPalette;
   }
 }
 
@@ -60,6 +92,10 @@ const theme = createTheme({
         link: { main: "#2b5c8a" },
         background: { default: "#fafafa" },
         chart: { cpu: "#2a78d6", mem: "#4a3aa7", views: "#1baf7a", viewers: "#eb6834" },
+        log: {
+          bg: "#1b1f23", header: "#23282d", border: "#30363d", fg: "#e6e8eb",
+          muted: "#a2abb5", errorBg: "#4a1f1f", errorFg: "#ffc1ba", ok: "#6fdc8c", fail: "#ff8f85",
+        },
       },
     },
     dark: {
@@ -68,6 +104,10 @@ const theme = createTheme({
         link: { main: "#93b8df" },
         background: { default: "#0f1214", paper: "#16191c" },
         chart: { cpu: "#3987e5", mem: "#9085e9", views: "#1baf7a", viewers: "#eb6834" },
+        log: {
+          bg: "#0b0d0f", header: "#14181b", border: "#262b31", fg: "#e6e8eb",
+          muted: "#9ba4ae", errorBg: "#43191a", errorFg: "#ffc1ba", ok: "#6fdc8c", fail: "#ff8f85",
+        },
       },
     },
   },

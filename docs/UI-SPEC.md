@@ -131,16 +131,40 @@ Below: MUI `Tabs`.
 - **Logs**: monospace scrollable pane (`tail=500`), auto-refresh 3 s toggle
   ("Follow"), manual refresh, download button. Auto-scroll to bottom when
   following.
-- **Builds**: table (id, with a "current" chip on the app's current build,
-  commit, phase chip, started, duration); row click opens build logs in a
-  collapsible panel below. `GET .../builds`, `GET .../builds/<bid>/logs`.
-  Builds with `redeployable` (but the current one) have *Redeploy this
-  build* (not for viewers; disabled while building or deleting): a
-  confirmation, then `POST .../rollback`. A pinned app (`pinned_commit`)
-  shows an info alert under the header, and the overview's *Current build*
-  card says when the app runs an older build than the latest. A build of
-  another repository than the app's (`repo_url`) has an *other repository*
-  chip (its URL in a tooltip), and no redeploy button.
+- **Builds** (issue #404): table, newest first, horizontally scrollable on
+  phones: *Commit* (short sha + `commit_message`; the sha is a button that
+  opens the log, `aria-expanded`), *Triggered by* (`trigger` in words:
+  created, push webhook, git poll, settings change, repository change;
+  `requested_by` for a manual deploy), *Result* (phase chip; *Serving* for
+  the app's `deployed_build_id`), *When* (`<Time>`), *Duration*, *Actions*
+  (not for viewers; disabled while building or deleting): *Roll back to
+  this* on `redeployable` builds but the serving one (a confirmation, then
+  `POST .../rollback`), *Retry* on the latest build when it failed
+  (`POST .../deploy`, with the pinned commit if the app is pinned). A row
+  click opens the build's log below (selected row: a left accent bar on a
+  neutral tint); a failed or running latest build opens by itself.
+  `GET .../builds`, `GET .../builds/<bid>/logs`.
+  The log (`BuildLog`, parser in `lib/buildlog.ts`) is grouped by the
+  stage markers the API writes (`--- fetch ---`, `--- detect ---`,
+  `--- buildkit ---`, optionally `[unavailable: …]`) into collapsible
+  sections with a status (done, failed, running, skipped, waiting), a
+  one-line summary (fetch: repository @ sha; detect: dependency file;
+  build: the last step, its exit code, or the image pushed) and a duration
+  only when the lines carry timestamps. The failed stage (else the running
+  one, else the last) opens by default; error lines are highlighted by a
+  heuristic (`ERROR`, `error:`, `×`, `╰─▶`, tracebacks, npm errors, exit
+  codes). A last *Deploy* row says what became of the image ("skipped · the
+  previous build keeps serving" when a newer build failed). Text before the
+  first marker (the stored failure message) and logs without markers keep a
+  plain section: no line is dropped. A running build's log follows its end
+  unless the reader scrolled up. Sections over 1,000 lines show their end,
+  with *Show N earlier lines*. *Copy* and *Download*. The log surface is
+  dark in both colour schemes (`logColors` in `theme.ts`, AA contrast).
+  A pinned app (`pinned_commit`) shows an info alert under the header, and
+  the overview's *Current build* card says when the app runs an older build
+  than the latest. A build of another repository than the app's
+  (`repo_url`) has an *other repository* chip (its URL in a tooltip), and
+  no rollback button.
 - **Secrets**: monospace `TextField multiline` with the current TOML
   (`GET .../secrets`), Save → `PUT .../secrets` (202 → snackbar "saved —
   app restarting"), client-side hint that saving restarts the app.
