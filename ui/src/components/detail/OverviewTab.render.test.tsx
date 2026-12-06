@@ -88,8 +88,8 @@ describe("OverviewTab: Live", () => {
   it("shows dashes while no usage samples exist", () => {
     metrics = usage({ available: false, current: null, series: [], restarts: null });
     render(<OverviewTab app={serving()} />);
-    expect(screen.getByRole("img", { name: "no CPU samples" })).toBeInTheDocument();
-    expect(card("Live")).toHaveTextContent("Restarts—");
+    expect(screen.getByRole("img", { name: "no CPU samples" })).toHaveTextContent("no samples yet");
+    expect(card("Live")).toHaveTextContent("Restarts—not reported");
   });
 
   it("says a never-built app is building, failed, or waits", () => {

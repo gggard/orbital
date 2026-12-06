@@ -86,6 +86,13 @@ function highFindings(app: AppOut): number {
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
+/** Whether the app's URL answers: running, asleep (a visit wakes it), or an
+ * earlier deploy still serving while a new build runs or failed. */
+function reachable(app: AppOut): boolean {
+  if (app.state === "running" || app.state === "sleeping") return true;
+  return !!app.current_commit && ["building", "deploying", "build_failed"].includes(app.state);
+}
+
 function DeployCommitDialog({
   app,
   onClose,
@@ -135,7 +142,6 @@ function DeployCommitDialog({
 }
 
 function Facts({ app }: Readonly<{ app: AppOut }>) {
-  const reachable = app.state === "running" || app.state === "sleeping";
   const quiet = { color: "text.secondary" } as const;
   const host = app.url.replace(/^https?:\/\//, "");
   return (
@@ -144,7 +150,7 @@ function Facts({ app }: Readonly<{ app: AppOut }>) {
       sx={{ flexWrap: "wrap", columnGap: 2.5, rowGap: 0.5, alignItems: "center", mb: 2 }}
       data-testid="app-facts"
     >
-      {reachable ? (
+      {reachable(app) ? (
         <MuiLink
           href={app.url}
           target="_blank"
@@ -265,7 +271,7 @@ function AppDetail() {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
-  const canOpen = app.state === "running" || app.state === "sleeping";
+  const canOpen = reachable(app);
   const scanBusy = app.latest_scan?.status === "pending" || app.latest_scan?.status === "running";
 
   return (
@@ -286,8 +292,8 @@ function AppDetail() {
       >
         <Stack
           direction="row"
-          spacing={1.5}
-          sx={{ alignItems: "center", minWidth: 0, flexWrap: "wrap", rowGap: 1 }}
+          useFlexGap
+          sx={{ alignItems: "center", minWidth: 0, flexWrap: "wrap", columnGap: 1.5, rowGap: 1 }}
         >
           <Typography variant="h4" component="h1" sx={{ fontWeight: 700, wordBreak: "break-word" }}>
             {app.slug}
@@ -295,7 +301,7 @@ function AppDetail() {
           <StateChip state={app.state} testId="app-state" />
         </Stack>
         <Box sx={{ flexGrow: 1 }} />
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 1 }}>
+        <Stack direction="row" useFlexGap sx={{ alignItems: "center", flexWrap: "wrap", gap: 1 }}>
           {canOpen && (
             <Button
               variant="contained"

@@ -151,7 +151,7 @@ function Row({
                 disabled={!!blocked}
                 onClick={() => onRollback(build)}
                 aria-label={`Roll back to build ${build.id}`}
-                sx={{ fontWeight: 600, minWidth: 0 }}
+                sx={{ fontWeight: 600, minWidth: 0, mr: "-5px" }}
               >
                 Roll back
               </Button>

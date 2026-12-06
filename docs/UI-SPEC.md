@@ -116,13 +116,39 @@ MUI `Dialog` from the overview:
 
 ### 3.3 App detail (`/apps/<id>`)
 
-Header: slug + StateChip + private badge · URL as copyable link · action
-buttons: **Open**, **Redeploy**, **Reboot**, overflow (Delete).
-Below: MUI `Tabs`.
+Header: breadcrumb *Apps / slug* · slug (`h1`) + StateChip · a quiet facts
+line: the URL (a link, in the link colour, while the app answers: running,
+asleep, or an earlier deploy still serving while a build runs or failed),
+type · Python version (none for static sites), *public* or *private ·
+groups*, *owned by* groups. Actions: **Open app** (contained, only while the
+URL answers), **Wake now** (asleep), **Redeploy** (outlined; its tooltip says
+it unpins a pinned app) and a *More actions* menu: *Reboot*, *Rescan*,
+*Deploy a commit…* (a full 40-character commit id; `POST .../deploy` with
+`commit`, which pins the app) and *Clone*. Viewers see *Open app* only.
+Error alert when `*_failed` with the stored message; info alert while pinned.
+Below: MUI `Tabs`, in the URL as `?tab=<name in lower case>`
+(`/apps/<id>?tab=builds`; none for Overview; an unknown tab, or one the
+user can't see, shows the overview). The Security tab carries an
+*N high* badge when the latest finished scan has high or critical findings.
 
-- **Overview**: definition list (repo, branch, main file, python, created,
-  updated) · current build card (id, commit sha, phase, started/finished,
-  link to logs) · error alert when `*_failed` with the stored message.
+- **Overview** (status first): a *Live* card: deployed `<Time>` and the
+  short `current_commit`, restarts (count, last `<Time>` and reason), CPU and
+  memory against their limits with sparklines (the Metrics tab's
+  `GET .../metrics`), and hibernation in words with the last visit. It says
+  when the app was never deployed (first build running, or failed with a
+  link to the Builds tab), when a newer build failed or runs while an older
+  one serves (*still serving <sha>*, *View build log →*), and shows the pin
+  of a pinned app (pushes and the git poll don't redeploy it). *Recent
+  deploys*: the last 4 builds (phase dot, short sha, commit message's first
+  line, trigger, `<Time>`) with *serving* on `deployed_build_id`, *build
+  failed*, *building…*, or *Roll back* for a redeployable build (not for
+  viewers; the Builds tab's confirmation and `POST .../rollback`); *All
+  builds →* opens the Builds tab. A *Source* sidebar: repository (and git
+  credential), branch, main file / start command and health check / output
+  directory and build command, *Deploys on* (push webhook with the last
+  delivery's outcome in words and `<Time>`, git poll with its interval and
+  last error, or manual redeploys only), tags, created `<Time>` and id, and
+  *Edit in Settings →* (not for viewers).
 - **Metrics**: two single-series area charts (CPU, memory — never dual-axis)
   with current value and % of the platform limit, crosshair tooltips, and a
   table view toggle; polls `GET .../metrics` every 10 s (last ~30 min of

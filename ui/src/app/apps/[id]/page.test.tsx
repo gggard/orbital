@@ -149,6 +149,19 @@ describe("AppDetail states", () => {
     expect(screen.queryByRole("link", { name: /open app/i })).not.toBeInTheDocument();
   });
 
+  it("can still open an app whose new build failed or runs while an earlier one serves", () => {
+    for (const state of ["build_failed", "building", "deploying"] as const) {
+      appState = { isLoading: false, data: makeApp({ state, current_commit: "a".repeat(40) }) };
+      const { unmount } = render(<AppDetail />);
+      expect(screen.getByRole("link", { name: /open app/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "my-app.example.com" })).toBeInTheDocument();
+      unmount();
+    }
+    appState = { isLoading: false, data: makeApp({ state: "build_failed", current_commit: null }) };
+    render(<AppDetail />);
+    expect(screen.queryByRole("link", { name: /open app/i })).not.toBeInTheDocument();
+  });
+
   it("says when the app is pinned, and what a redeploy does then", () => {
     appState = {
       isLoading: false,

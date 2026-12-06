@@ -130,17 +130,23 @@ function Usage({
       <Typography variant="h6" component="div" sx={{ fontFamily: mono, lineHeight: 1.4 }}>
         {value}
       </Typography>
-      <Box role="img" aria-label={ariaLabel} sx={{ mt: 0.5 }}>
-        <Sparkline values={values} color={color} width={120} height={20} />
-      </Box>
+      {values.length > 1 ? (
+        <Box role="img" aria-label={ariaLabel} sx={{ mt: 0.5, lineHeight: 0 }}>
+          <Sparkline values={values} color={color} width={120} height={20} />
+        </Box>
+      ) : (
+        <Typography variant="body2" color="text.secondary" role="img" aria-label={ariaLabel}>
+          no samples yet
+        </Typography>
+      )}
     </Box>
   );
 }
 
-function UsageFacts({ metrics, running }: Readonly<{ metrics: MetricsOut | undefined; running: boolean }>) {
+function UsageFacts({ metrics, awake }: Readonly<{ metrics: MetricsOut | undefined; awake: boolean }>) {
   const limits = metrics?.limits;
-  const current = running && metrics?.available ? metrics.current : null;
-  const series = running && metrics?.available ? metrics.series : [];
+  const current = awake && metrics?.available ? metrics.current : null;
+  const series = awake && metrics?.available ? metrics.series : [];
   const cpuTitle = limits ? `CPU · limit ${fmtCpu(limits.cpu)}` : "CPU";
   const memTitle = limits ? `Memory · limit ${fmtMem(limits.mem)}` : "Memory";
   const cpuPct = current && limits ? Math.round((current.cpu / limits.cpu) * 100) : null;
@@ -173,7 +179,8 @@ function LiveCard({ app, builds }: Readonly<{ app: AppOut; builds: BuildOut[] | 
   const status = liveStatus(app);
   const serving = app.deployed_build_id ?? app.current_build_id;
   const newer = newerBuild(builds, serving);
-  const running = app.state === "running";
+  // a sleeping app has no pods; any other serves, or has no samples yet
+  const awake = app.state !== "sleeping";
   const restarts = metrics?.restarts;
   const platformHours = me ? me.hibernation_timeout_seconds / 3600 : null;
   const buildsLink = (
@@ -226,12 +233,14 @@ function LiveCard({ app, builds }: Readonly<{ app: AppOut; builds: BuildOut[] | 
                     last <Time value={restarts.last_at} fallback="at an unknown time" />
                     {restarts.last_reason && <> · {restarts.last_reason}</>}
                   </>
-                ) : (
+                ) : restarts ? (
                   "since the last deploy"
+                ) : (
+                  "not reported"
                 )}
               </Typography>
             </Fact>
-            <UsageFacts metrics={metrics} running={running} />
+            <UsageFacts metrics={metrics} awake={awake} />
           </Box>
         )}
 
@@ -278,7 +287,7 @@ function LiveCard({ app, builds }: Readonly<{ app: AppOut; builds: BuildOut[] | 
               ) : (
                 hibernationLabel(app, platformHours)
               )}
-              {app.last_active_at && (
+              {app.last_active_at && status.kind === "serving" && (
                 <>
                   {" "}
                   · last visit <Time value={app.last_active_at} />
