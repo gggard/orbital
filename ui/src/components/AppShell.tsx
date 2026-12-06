@@ -23,6 +23,7 @@ import { useColorScheme } from "@mui/material/styles";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import CommandPalette from "@/components/CommandPalette";
 import Logo from "@/components/Logo";
 import { loginUrl, logout, useMe } from "@/lib/api";
 import type { Me } from "@/lib/types";
@@ -248,8 +249,9 @@ export default function AppShell({ children }: { readonly children: React.ReactN
             Orbital
           </Typography>
           <MainNav />
-          {/* free space; the ⌘K jump box goes at its right end */}
+          {/* free space, then the ⌘K jump box at its right end */}
           <Box sx={{ flexGrow: 1 }} />
+          <CommandPalette />
           <ThemeToggle />
           <UserMenuDivider />
           <UserMenu />

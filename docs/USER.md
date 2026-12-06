@@ -932,6 +932,24 @@ belong to — transferring an app entirely to another team is done by an admin.
 
 ![The Logs tab: the app's runtime log](images/user-app-logs.png)
 
+### Keyboard shortcuts
+
+In the console, the **Jump to an app or page** box in the top bar (or
+**⌘K** on a Mac, **Ctrl+K** elsewhere) finds an app by part of its name, a
+tag or an owner group, or a page (Apps, Credentials, My tokens, Admin).
+**Enter** opens the app's page; **⌘Enter** / **Ctrl+Enter** opens the app
+itself in a new tab. Your recent picks are listed first.
+
+| Keys | Action |
+|---|---|
+| ⌘K / Ctrl+K | jump to an app or page |
+| `/` | search the apps list |
+| `g` then `a` | go to Apps |
+| `g` then `c` | go to Credentials |
+| `?` | list the shortcuts |
+
+The single-key shortcuts don't fire while you type in a field.
+
 ## 7. Hibernation
 
 Apps with no traffic for 12 hours (platform default) scale to zero and show
