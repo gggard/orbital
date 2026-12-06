@@ -104,14 +104,16 @@ test("documentation screenshots", async ({ page, playwright }) => {
   // -- USER.md §1: deploying ---------------------------------------------------------
   await page.getByRole("button", { name: "New app", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-  await dialog.getByLabel("Slug").fill("forecast");
-  await dialog
-    .getByLabel("Git repository URL")
-    .fill("https://github.com/acme/forecast");
-  await dialog.getByLabel("Main file").fill("app.py");
-  await dialog.getByLabel("Main file").blur(); // no field highlighted in the picture
+  // repository first (issue #406): the check fills in the name, type and main file
+  const repoUrl = dialog.getByLabel("Git repository URL");
+  const repoCheck = dialog.locator("#new-app-repo-check");
+  await repoUrl.fill("https://github.com/acme/forecast");
+  await repoUrl.blur(); // no field highlighted in the picture
+  await expect(repoCheck).toContainText("found app.py");
   await shot(dialog, "user-new-app-dialog");
   // a private repository: a new token for this app (the field shows no secret)
+  const accessRow = dialog.getByRole("button", { name: /^Repository access/ });
+  await accessRow.click();
   await dialog.getByRole("combobox", { name: "Repository access" }).click();
   await page.getByRole("option", { name: "New credential…" }).click();
   await dialog.getByLabel("Token").fill("github_pat_11ABCDEFG0example");
@@ -119,23 +121,25 @@ test("documentation screenshots", async ({ page, playwright }) => {
   await shot(dialog, "user-private-repo");
   await dialog.getByRole("combobox", { name: "Repository access" }).click();
   await page.getByRole("option", { name: "None — public repository" }).click();
-  await dialog.getByRole("combobox", { name: "App type" }).click();
-  await page.getByRole("option", { name: "Static site" }).click();
-  await dialog.getByLabel("Slug").fill("handbook-v2");
-  await dialog
-    .getByLabel("Git repository URL")
-    .fill("https://github.com/acme/handbook");
+  await accessRow.click(); // collapsed again
+  // a static site: detected from the repository
+  await repoUrl.fill("https://github.com/acme/handbook");
+  await repoUrl.blur();
+  await expect(
+    dialog.getByRole("radio", { name: "Static site (detected)" }),
+  ).toBeChecked();
+  await dialog.getByLabel(/^Name/).fill("handbook-v2");
   await dialog.getByLabel("Build command (optional)").fill("npm run build");
   await dialog.getByLabel("Output directory").fill("dist");
   await dialog.getByLabel("Output directory").blur();
   await shot(page, "static-app-create-dialog");
   // a Python web app (issue #361): a framework template fills in the command
-  await dialog.getByRole("combobox", { name: "App type" }).click();
-  await page.getByRole("option", { name: "Python web app" }).click();
-  await dialog.getByLabel("Slug").fill("pricing-api");
-  await dialog
-    .getByLabel("Git repository URL")
-    .fill("https://github.com/acme/pricing-api");
+  await repoUrl.fill("https://github.com/acme/pricing-api");
+  await repoUrl.blur();
+  await expect(
+    dialog.getByRole("radio", { name: "Python web app (detected)" }),
+  ).toBeChecked();
+  await dialog.getByLabel(/^Name/).fill("pricing-api");
   await dialog.getByRole("combobox", { name: "Framework" }).click();
   await page.getByRole("option", { name: "FastAPI" }).click();
   await dialog.getByRole("combobox", { name: "Framework" }).blur();

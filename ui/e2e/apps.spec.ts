@@ -8,9 +8,9 @@ test.describe("New app dialog", () => {
     await page.getByRole("button", { name: "New app", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel(/^Name/).fill(slug);
     await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/dashboard");
-    await expect(dialog.getByRole("combobox", { name: "App type" })).toHaveText("Streamlit");
+    await expect(dialog.getByRole("radio", { name: /^Streamlit/ })).toBeChecked();
     await dialog.getByLabel("Main file").fill("app.py");
     await dialog.getByRole("button", { name: "Deploy" }).click();
 
@@ -35,13 +35,12 @@ test.describe("New app dialog", () => {
     await page.getByRole("button", { name: "New app", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel(/^Name/).fill(slug);
     await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/site");
-    await dialog.getByRole("combobox", { name: "App type" }).click();
-    await page.getByRole("option", { name: "Static site" }).click();
+    await dialog.getByRole("radio", { name: /^Static site/ }).check();
     // static sites have no Python or secrets, but a build command and output dir
     await expect(dialog.getByLabel("Main file")).toBeHidden();
-    await expect(dialog.getByText("Secrets (optional)")).toBeHidden();
+    await expect(dialog.getByRole("button", { name: /^Secrets/ })).toBeHidden();
     await dialog.getByLabel("Build command (optional)").fill("npm run build");
     await dialog.getByLabel("Output directory").fill("dist");
     await dialog.getByRole("button", { name: "Deploy" }).click();
@@ -66,14 +65,13 @@ test.describe("New app dialog", () => {
     await page.getByRole("button", { name: "New app", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel(/^Name/).fill(slug);
     await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/api");
-    await dialog.getByRole("combobox", { name: "App type" }).click();
-    await page.getByRole("option", { name: "Python web app" }).click();
+    await dialog.getByRole("radio", { name: /^Python web app/ }).check();
     await expect(dialog.getByLabel("Main file")).toBeHidden();
     await dialog.getByRole("combobox", { name: "Framework" }).click();
     await page.getByRole("option", { name: "FastAPI" }).click();
-    await expect(dialog.getByLabel("Start command")).toHaveValue(
+    await expect(dialog.getByRole("textbox", { name: "Start command" })).toHaveValue(
       "uvicorn main:app --host 0.0.0.0 --port $PORT",
     );
     await expect(dialog.getByLabel("Health check path")).toHaveValue("/docs");
@@ -152,8 +150,9 @@ test.describe("private repositories", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "New app", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel(/^Name/).fill(slug);
     await dialog.getByLabel("Git repository URL").fill("https://git.invalid/acme/private");
+    await dialog.getByRole("button", { name: /^Repository access/ }).click();
     await dialog.getByRole("combobox", { name: "Repository access" }).click();
     await page.getByRole("option", { name: "New credential…" }).click();
     await expect(dialog.getByLabel("Credential name")).toHaveValue(slug);
@@ -179,8 +178,9 @@ test.describe("persistent storage", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "New app", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Deploy a new app" });
-    await dialog.getByLabel("Slug").fill(slug);
+    await dialog.getByLabel(/^Name/).fill(slug);
     await dialog.getByLabel("Git repository URL").fill("https://github.com/acme/notes");
+    await dialog.getByRole("button", { name: /^Branch, tags & storage/ }).click();
     await dialog.getByLabel("Persistent storage (optional)").fill("1Gi");
     await dialog.getByRole("button", { name: "Deploy" }).click();
     await expect(dialog).toBeHidden();
@@ -305,11 +305,12 @@ test.describe("app settings", () => {
     await page.getByRole("button", { name: "Clone", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: `Clone ${app.slug}` });
     await expect(dialog.getByLabel("Git repository URL")).toHaveValue("https://github.com/acme/orig");
-    await expect(dialog.getByLabel("Branch")).toHaveValue("dev");
+    await dialog.getByRole("button", { name: /^Branch, tags & storage/ }).click();
+    await expect(dialog.getByRole("textbox", { name: "Branch" })).toHaveValue("dev");
     await expect(dialog.getByLabel(`Copy the secrets of ${app.slug}`)).toBeChecked();
     const copy = uniqueSlug("copy");
-    await dialog.getByLabel("Slug").fill(copy);
-    await dialog.getByRole("button", { name: "Clone", exact: true }).click();
+    await dialog.getByLabel(/^Name/).fill(copy);
+    await dialog.getByRole("button", { name: `Clone as ${copy}` }).click();
 
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("heading", { name: copy })).toBeVisible();
@@ -321,11 +322,10 @@ test.describe("app settings", () => {
     await page.goto(`/apps/${app.id}`);
     await page.getByRole("button", { name: "Clone", exact: true }).click();
     const site = uniqueSlug("site");
-    await dialog.getByLabel("Slug").fill(site);
-    await dialog.getByRole("combobox", { name: "App type" }).click();
-    await page.getByRole("option", { name: "Static site" }).click();
+    await dialog.getByLabel(/^Name/).fill(site);
+    await dialog.getByRole("radio", { name: /^Static site/ }).check();
     await expect(dialog.getByText(/A static site has no secrets/)).toBeVisible();
-    await dialog.getByRole("button", { name: "Clone", exact: true }).click();
+    await dialog.getByRole("button", { name: `Clone as ${site}` }).click();
     await expect(dialog).toBeHidden();
     await expect(page.getByRole("heading", { name: site })).toBeVisible();
     await expectRunning(page);

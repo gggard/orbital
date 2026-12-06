@@ -87,32 +87,66 @@ No side nav — two levels only. The AppBar, left to right:
 
 ### 3.2 New app dialog
 
-MUI `Dialog` from the overview:
-- Fields: slug*, repo URL*, branch (default `main`), main file (default
-  `streamlit_app.py`), Python version (`Select`, from `GET /platform` config —
-  v1: static "3.12"), visibility (`public` switch), allowed groups
-  (`Autocomplete freeSolo multiple` chips, shown only when private),
-  secrets TOML (optional, collapsible, monospace multiline).
-- **Repository access** (`RepositoryAccess`): none (public repository), one
-  of the listed credentials that fit the repository URL (same host; a token
-  for `https://`, a deploy key for SSH; an app's own credential only while
-  unattached), or *New credential…* (token + optional username, or private
-  key + known hosts; "Share with my groups" switch when the user has
-  groups). A new one is created first and deleted again if the app can't
-  be created (its access test failed, say).
-- **App type** (`Select`): Streamlit, Python web app, Static site. A
-  Python web app (SPEC §4.3b) shows a **Framework** `Select` whose templates
-  (Gradio, Dash, Panel, Shiny for Python, FastAPI, Flask, or a custom
-  command; `lib/pythonApps.ts`) fill in the **start command** (monospace)
-  and **health check path**, with a one-line hint of what the app's code
-  must do; picking a template replaces the command, editing the command to
-  something else shows "Other". Static sites show the build command and
-  output directory instead of the main file.
-- Client-side validation: slug pattern `[a-z0-9-]`, required fields; a
-  python app's start command (non-empty, one line, not an option, ≤500
-  characters) and health path (a URL path), as the API checks them.
+MUI `Dialog` from the overview (full screen on phones), repository first
+(issue #406; `components/CreateAppDialog.tsx`, its parts in
+`components/create-app/`):
+- **Git repository URL** first, with the focus. As it's typed it's
+  inspected (`POST /api/v1/repos/inspect`, issue #400): after a paste, on
+  blur, or once typing pauses 600 ms; a newer request cancels the one in
+  flight, and a URL the API would refuse (`schemas.REPO_URL_RE`, mirrored in
+  `create-app/repo.ts`) is never sent. The line under the field
+  (`role="status"`) shows a spinner, then *Reachable · public|private ·
+  branch `main` · found `app.py` and `requirements.txt`* (a static site:
+  the files found), the warnings, or why the repository couldn't be read,
+  in plain words by `error_code`. A 429 or an outage says "couldn't check
+  right now". The check informs, it never blocks Deploy.
+- **App type** as three radio cards (Streamlit, Python web app, Static
+  site); the detected one is marked *detected* and preselected unless the
+  user chose a type. The fields below follow the type (`schemas.TYPE_FIELDS`):
+  Streamlit: name, **main file** (the first `main_file_candidates`, default
+  `streamlit_app.py`), **Python** (`Select`, v1: "3.12"). Python web app
+  (SPEC §4.3b): name, **Framework** `Select` whose templates (Gradio, Dash,
+  Panel, Shiny for Python, FastAPI, Flask, or a custom command;
+  `lib/pythonApps.ts`) fill in the **start command** (monospace) and
+  **health check path**, with a hint of what the app's code must do;
+  editing the command to something else shows "Other". Static site: name,
+  build command, output directory.
+- **Name** (the slug) pre-filled from the repository name with the slug
+  rules (lowercase, other characters as dashes, ≤63), editable; once edited,
+  never overwritten. Under it, *Will be served at
+  `forecast.apps.example.com`*: the API has no apps-domain field, so the
+  preview follows the URL of a listed app (host or path routing), else says
+  `<name>.<apps domain>`.
+- **Who can open it**: two radio cards, *Anyone with the link* or *Only
+  some groups*, which shows `GroupPicker` (empty: any signed-in user).
+  Where `me.can_publish` is false the first is disabled and says why.
+- Secondary settings as summary rows (`Accordion`s) that show their value:
+  **Secrets** (*secrets.toml, none yet*; TOML, monospace; not for static
+  sites), **Branch, tags & storage** (*main · no tags · no volume*; the
+  branch follows the repository's default branch until edited; storage
+  where `me.storage_enabled`, its error shown in the row, which then stays
+  open), **Repository access** (*not needed: public repository*;
+  `RepositoryAccess`: none, one of the listed credentials that fit the
+  repository URL, or *New credential…*, created first and deleted again if
+  the app can't be created). The access row opens itself when the
+  repository asks for a credential, with a hint; choosing a credential
+  re-runs the check with it.
+- Footer: *Same as `orbital apply` with this `orbital.toml`*: the link
+  shows the equivalent manifest (the keys of `cli/.../manifest.py`, only
+  those whose value isn't the default; never secrets), with a Copy button.
+  The primary button names the result, **Deploy `<name>`**; while it's
+  disabled, the first reason shows beside it ("Enter the repository URL",
+  "Finish the new credential under Repository access"…).
+- Client-side validation as the API checks: repository URL, name pattern,
+  a python app's start command (non-empty, one line, not an option, ≤500
+  characters) and health path, the storage size. Enter in a one-line field
+  submits a valid form (not in a picker, where it adds the chip).
 - Submit → `POST /api/v1/apps` → close + navigate to the new app's detail.
-- API errors shown inline (409 slug taken, 422 validation).
+  API errors shown inline (409 slug taken, 422 validation).
+- **Clone** (issue #385): the same dialog from an app's settings, name
+  empty, the source's type, files, branch and credential kept (the check
+  runs with the source's credential but changes nothing); *Copy the secrets
+  of `<source>`* switch; button *Clone as `<name>`*.
 
 ### 3.3 App detail (`/apps/<id>`)
 

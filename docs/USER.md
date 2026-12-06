@@ -11,28 +11,41 @@ Settings tab), your role doesn't include it — see your platform admin.
 ## 1. Deploying an app
 
 1. Open the console and sign in with your organization account.
-2. Click **New app** and fill in:
-   - **Slug** — becomes your URL: `<slug>.<apps-domain>` (or
-     `<apps-domain>/app/<slug>` on platforms configured for path routing).
-     Lowercase letters, digits, dashes.
-   - **Git repository URL** — any reachable git host: `https://host/org/repo`,
-     or for SSH `git@host:org/repo`.
-   - **Repository access** — *None* for a public repository; for a private
-     one, a credential (see [Private repositories](#private-repositories)).
-   - **Branch** (default `main`) and **app type**: *Streamlit*, *Python web
-     app* (see [Python web apps](#python-web-apps-gradio-dash-fastapi)) or
-     *Static site*.
-   - For a Streamlit app, the **main file** (default `streamlit_app.py`), the
-     path of the Streamlit script relative to the repository root.
-   - **Python version**.
-   - **Public / Private** and, for private apps, the viewer groups.
-   - Optional **persistent storage**, e.g. `1Gi`, if your platform offers it
-     (see [Persistent storage](#persistent-storage)).
-   - Optional **secrets** (TOML).
+2. Click **New app** and paste your repository's URL first — any reachable
+   git host: `https://host/org/repo`, or for SSH `git@host:org/repo`. The
+   platform looks into the repository right away and says what it found,
+   e.g. *Reachable · public · branch main · found app.py and
+   requirements.txt*, or why it couldn't read it (not found, private, host
+   unreachable…). That check only helps: you can deploy whatever it says.
+   It fills in the rest, and you can change any of it (what you change
+   stays as you set it):
+   - **App type**: *Streamlit*, *Python web app* (see
+     [Python web apps](#python-web-apps-gradio-dash-fastapi)) or *Static
+     site*; the one the repository looks like is marked *detected*.
+   - **Name** — from the repository's name; it becomes your URL, shown
+     below the field (`<name>.<apps-domain>`, or `<apps-domain>/app/<name>`
+     on platforms configured for path routing). Lowercase letters, digits,
+     dashes.
+   - For a Streamlit app, the **main file** (the Streamlit script the
+     repository has, else `streamlit_app.py`), relative to the repository
+     root, and the **Python version**.
+   - **Who can open it**: *Anyone with the link*, or *Only some groups*
+     (then pick the viewer groups).
+   - Under the collapsed rows: optional **secrets** (TOML); the **branch**
+     (the repository's default branch), **tags** and optional **persistent
+     storage**, e.g. `1Gi`, if your platform offers it (see
+     [Persistent storage](#persistent-storage)); **repository access** —
+     *None* for a public repository; for a private one, a credential (see
+     [Private repositories](#private-repositories)). This row opens by
+     itself when the repository asks for a credential.
 
-   ![The New app dialog with a slug, repository, branch, main file and Python version filled in](images/user-new-app-dialog.png)
+   ![The New app dialog: the repository check found a Streamlit app and filled in its name and main file](images/user-new-app-dialog.png)
 
-3. Click **Deploy**. You land on the app page; the state chip walks through
+   The *orbital.toml* link at the bottom shows the same app as an
+   [`orbital.toml`](CLI.md#declarative-apps-orbitaltoml) for `orbital apply`,
+   ready to copy (secrets are never in it).
+
+3. Click **Deploy *name***. You land on the app page; the state chip walks through
    *queued → building → deploying → running*. The Builds tab streams the
    build log. First builds typically take 1–3 minutes.
 
@@ -806,7 +819,7 @@ everything at once (its settings, secrets, storage, probes and image).
 To change it, or to try a change without touching the running app (a
 staging copy, another branch or repository), **clone** the app: in the
 app's menu, *Clone* opens the *New app* dialog filled in from the app,
-with an empty slug and the type selectable.
+with an empty name and the type selectable.
 
 The clone gets the app's repository, branch, type settings, access,
 tags, hibernation and poll settings, its secrets (unless you untick
