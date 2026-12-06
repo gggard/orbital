@@ -150,12 +150,14 @@ the private→public transition.
 
 - Console home shows every app (admins see all) with live states, owner
   groups and CPU/memory (cards and table both), and lets you filter by
-  name, state or owner — built for fleets in the hundreds, not just a
-  handful of apps. Failure states carry the error message; the Builds tab
-  has per-build logs. The card/table view toggle in the header switches to
-  a table (slug, state, owner groups, CPU, memory, last updated); for
-  admins this is fleet-wide (every app, backed by `GET /api/v1/admin/overview`)
-  and adds a stat row above the filters — app/running counts and total
+  name, repository, tag, state or owner — built for fleets in the hundreds,
+  not just a handful of apps. Failed and in-progress apps come first, under
+  *Needs attention*: a failed one with its error, what still serves, its
+  build log and *Redeploy*. The filters, sort and view are kept in the
+  page's URL. The card/table view toggle in the header switches to a table
+  (slug, state, owner groups, CPU, memory, deployed); for admins this is
+  fleet-wide (every app, backed by `GET /api/v1/admin/overview`) and the
+  page's subtitle gives the fleet's total
   CPU/memory consumption (latest **metrics-server** samples, same source as
   the per-app Metrics tab; a plain sum, not measured against a platform
   total — apps have per-app limits, not a shared pool). Other roles see the

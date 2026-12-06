@@ -16,6 +16,8 @@ import NextLink from "next/link";
 import AppTypeIcon from "@/components/AppTypeIcon";
 import SeverityChip from "@/components/SeverityChip";
 import StateChip from "@/components/StateChip";
+import Time from "@/components/Time";
+import { shortSha } from "@/lib/appsOverview";
 import { fmtCpu, fmtMem } from "@/lib/format";
 import type { AdminAppOut } from "@/lib/types";
 import { mono } from "@/theme";
@@ -24,6 +26,9 @@ import { mono } from "@/theme";
  * Table alternative to the card grid. `cpu`/`mem`/`restarts` are only
  * populated for admins (from GET /api/v1/admin/overview); other roles pass
  * apps with those fields set to null and the columns render "—".
+ * Deployed: the branch, the commit the app serves and when it was rolled
+ * out (`current_commit`, `deployed_at`); a failed app's error is the state
+ * chip's tooltip.
  */
 export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
   return (
@@ -40,7 +45,7 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
             <TableCell align="right">CPU</TableCell>
             <TableCell align="right">Memory</TableCell>
             <TableCell align="right">Restarts</TableCell>
-            <TableCell>Updated</TableCell>
+            <TableCell>Deployed</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -49,13 +54,17 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
               <TableCell padding="checkbox">
                 <AppTypeIcon appType={app.app_type} />
               </TableCell>
-              <TableCell>
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
                 <Link component={NextLink} href={`/apps/${app.id}`} underline="hover">
                   {app.slug}
                 </Link>
               </TableCell>
               <TableCell>
-                <StateChip state={app.state} />
+                <Tooltip title={app.error ?? ""}>
+                  <span>
+                    <StateChip state={app.state} />
+                  </span>
+                </Tooltip>
               </TableCell>
               <TableCell>
                 <Typography variant="body2" color="text.secondary">
@@ -98,8 +107,15 @@ export default function AppsTable({ apps }: { readonly apps: AdminAppOut[] }) {
                 )}
               </TableCell>
               <TableCell sx={{ whiteSpace: "nowrap" }}>
-                <Typography variant="body2" color="text.secondary">
-                  {new Date(app.updated_at).toLocaleString()}
+                <Typography variant="body2" color="text.secondary" sx={{ fontFamily: mono, fontSize: "0.8rem" }}>
+                  {app.branch}
+                  {app.current_commit && ` · ${shortSha(app.current_commit)}`}
+                  {app.deployed_at && (
+                    <>
+                      {" · "}
+                      <Time value={app.deployed_at} />
+                    </>
+                  )}
                 </Typography>
               </TableCell>
             </TableRow>

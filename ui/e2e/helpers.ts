@@ -33,3 +33,13 @@ export async function createAppViaApi(
   expect(res.status(), await res.text()).toBe(201);
   return res.json();
 }
+
+/** Waits until the API reports the app in `state` (the simulated reconciler
+ * moves on every 0.3 s). */
+export async function waitForAppState(request: APIRequestContext, id: string, state: string) {
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/apps/${id}`)).json()).state, {
+      timeout: 30_000,
+    })
+    .toBe(state);
+}

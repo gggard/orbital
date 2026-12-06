@@ -51,39 +51,75 @@ No side nav — two levels only. The AppBar, left to right:
 
 ### 3.1 Apps overview (`/`)
 
-- **Header row**: "Apps" title + card/table view toggle + primary button
-  **New app**.
-- **Stat row** (admins only, above the filter bar): app count, running
-  count, total CPU consumption, total memory consumption — plain sums of
-  the latest per-app metrics-server samples, *not* against a platform
-  total: apps have per-app resource limits, not a shared/mutualized pool,
-  so an "of N allocated" figure would misrepresent capacity. Fed by
-  `GET /api/v1/admin/overview`, polled every 5s.
-- **Filter bar**: search-by-name text field + State and Owner multi-select
-  `Autocomplete`s, options derived from the currently loaded apps (not a
-  fixed list) so they never show a state/owner nothing matches. Filters
-  apply identically to both views; "Clear filters" appears once any filter
-  is active. Built for fleets in the hundreds — an admin can have far more
-  apps than fit a single screen.
-- **App grid** (default view): one MUI `Card` per app:
-  - Slug (title) + lock icon when private, app id (caption, monospace).
-  - **StateChip** (color-coded: running=green, building/deploying=amber with
-    spinner, failed=red, sleeping/deleting=grey).
-  - Repo (shortened), branch · main file.
-  - Owner groups + CPU/memory (admins: live usage across every app; other
-    roles: "—", no bulk metrics endpoint outside the admin role).
-  - Error preview line when failed (truncated, tooltip with full text).
-  - Actions: **Open** (external link, disabled unless running), **Redeploy**,
-    overflow menu (Reboot, Delete).
-  - Card click → app detail.
-- **Table view**: alternative to the grid — slug (link), state, owner
-  groups, CPU, memory, last updated. Same admin/other-role data split as
-  the card grid, same filters.
-- Empty state: centered illustration-ish box + "Deploy your first app" CTA
-  when there are no apps at all; "No apps match these filters" + Clear when
-  filters exclude everything.
+Attention first: what's broken or busy sits on top, the rest in compact
+cards. Built for fleets in the hundreds.
+
+- **Header**: "Apps" (h1) with a subtitle, `7 apps · fleet using 700m CPU
+  and 1.17 GiB memory`: the fleet's figures for admins only (plain sums of
+  the latest per-app metrics-server samples from `GET
+  /api/v1/admin/overview`, *not* against a platform total: apps have
+  per-app limits, not a shared pool); other roles see the count alone. On
+  the right, the card/table view toggle and **New app** (creators).
+- **Filter row**, always visible:
+  - search (slug, repository or tag);
+  - the **segmented state filter** `All 7 · Failed 1 · In progress 1 ·
+    Running 5 · Sleeping 0`: one click shows a category, All shows every
+    app. The counts follow the other filters, so a count is what a click
+    shows. A zero is greyed (never in its status colour) and stays
+    clickable. Categories come from one table over the API's `AppState`
+    enum (`CATEGORY_OF`, `lib/appsOverview.ts`), so a new state fails
+    `tsc` until it has one: Failed = `build_failed`, `deploy_failed`; In
+    progress = `created` (queued), `building`, `deploying`, `deleting`;
+  - **Owner** and **Tags** dropdown buttons (`Owner: any ▾`), multi-select
+    menus over the loaded apps' values, with *Any* to clear;
+  - **Sort**: *Needs attention first* (default), *Name*, *Recently
+    deployed*, and for admins *CPU usage* and *Memory usage*.
+- **The URL keeps** the search (`q`), state (`state`), owners (`owner`,
+  repeated), tags (`tag`, repeated), sort (`sort`) and view (`view`),
+  defaults left out, so a reload, a shared link and back/forward restore
+  them. Each change is a history entry, except typing in the search, which
+  replaces the current one.
+- **Needs attention** section (cards view; failed and in-progress apps,
+  failed first), two cards per row on a laptop:
+  - *Failed*: type icon, slug, state chip, `repo @ branch`, the error in a
+    code box (3 lines, full text in its tooltip), **View build log** (the
+    app's page, `?tab=builds`), **Redeploy** (not for viewers; a pinned app
+    rebuilds its pinned commit, so a retry doesn't unpin it) and, for a
+    failed build, **"still serving `<sha>`"** (`current_commit`) with the
+    open icon. A failed rollout (`deploy_failed`) links **View logs**
+    (`?tab=logs`) instead and claims nothing serves.
+  - *In progress*: the **stage bar** fetch → detect → build → deploy, from
+    what is known only: queued = nothing started; building = the stage
+    the build log's container markers (`--- fetch ---`, `--- detect ---`,
+    `--- buildkit ---`) say runs, "unknown" (hatched) until they do;
+    deploying = image built, deploy running. No durations (the API has no
+    stage times). **Follow build log**, and "still serving `<sha>`" during
+    a rebuild. Each building card reads its build log (polled every 4 s);
+    past 6 building apps on screen they stop and show "unknown".
+- **Then the rest**, compact cards in sections *Running · N* and
+  *Sleeping · N* (with another sort: one *Running and sleeping* section in
+  that order). Three per row on a laptop, two on a tablet, one on a phone
+  (`auto-fill` columns of at least 300 px). A card: state dot (labelled
+  for screen readers), slug (the card's link to the app's page), type and
+  *private*/*pinned* marks, open icon (running or sleeping apps);
+  `branch · short sha · deployed <Time>` (`current_commit`, `deployed_at`;
+  missing parts hidden, "not deployed yet" when neither); CPU and memory
+  sparklines with the latest figure (admins only: no bulk metrics outside
+  the admin role); restarts when any; tags and owner groups. No action
+  buttons: Reboot, Redeploy and Delete are on the app's page.
+- **Table view**: the same filters and sort, one row per app: slug (link),
+  state (error in its tooltip), owner groups, tags, vulnerabilities, CPU,
+  memory, restarts, deployed (`branch · sha · <Time>`). Fits 1280 px wide
+  without a sideways scroll.
+- **Viewers** get the same layout without Redeploy and New app.
+- **Empty states**: centred logo + "Deploy your first app" (creators) or
+  "No apps are shared with your groups yet." when there are none; "No apps
+  match these filters." + *Clear filters* when filters exclude everything.
+- Admins see the recent-activity rail beside the apps on wide screens
+  (`xl`), below them otherwise.
 - Data: `GET /api/v1/apps`, SWR `refreshInterval: 4s`; admins additionally
-  poll `GET /api/v1/admin/overview` every 5s.
+  poll `GET /api/v1/admin/overview` every 5s. No request per card, except
+  the build logs of (at most 6) building apps.
 
 ### 3.2 New app dialog
 

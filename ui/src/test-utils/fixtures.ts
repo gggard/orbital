@@ -1,4 +1,5 @@
 import type {
+  AdminAppOut,
   AppOut,
   BuildOut,
   GitCredentialOut,
@@ -153,6 +154,19 @@ export function makeCredential(overrides: Partial<GitCredentialOut> = {}): GitCr
     created_at: "2026-11-01T10:00:00Z",
     last_used_at: null,
     apps: [],
+    ...overrides,
+  };
+}
+
+/** An app as the admin overview lists it (AppOut plus live metrics). */
+export function makeAdminApp(overrides: Partial<AdminAppOut> = {}): AdminAppOut {
+  return {
+    ...makeApp(),
+    cpu: null,
+    mem: null,
+    restarts: null,
+    cpu_series: [],
+    mem_series: [],
     ...overrides,
   };
 }
