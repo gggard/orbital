@@ -5,8 +5,8 @@ import type { RepoInspectOut } from "@/lib/api";
 import type { AppType } from "@/lib/types";
 
 // orbital.schemas.REPO_URL_RE and MAX_REPO_URL_LENGTH: remote git URLs only
-const HOST = String.raw`[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?`;
-const USER = String.raw`[A-Za-z0-9_][A-Za-z0-9_.+-]*`;
+const HOST = "[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?";
+const USER = "[A-Za-z0-9_][A-Za-z0-9_.+-]*";
 const REPO_URL_RE = new RegExp(
   String.raw`^(?:(?:https?|ssh)://(?:${USER}(?::[^@/\s]*)?@)?${HOST}(?::[0-9]{1,5})?/` +
     String.raw`|${USER}@${HOST}:(?!-))[^\s]+$`,
@@ -142,16 +142,10 @@ export interface ManifestFields {
 const str = (v: string) => JSON.stringify(v);
 const list = (v: string[]) => `[${v.map(str).join(", ")}]`;
 
-/** The orbital.toml that `orbital apply` would make this app from: the
- * keys of cli/src/orbital_cli/manifest.py whose values aren't the API's
- * defaults; secrets never (a manifest is committed). */
-export function orbitalToml(f: ManifestFields): string {
-  const lines: string[] = [`slug = ${str(f.slug || "my-app")}`, `repo_url = ${str(f.repoUrl)}`];
-  const add = (key: string, value: string | false) => {
-    if (value !== false) lines.push(`${key} = ${value}`);
-  };
-  add("branch", f.branch !== "main" && str(f.branch));
-  add("app_type", f.appType !== "streamlit" && str(f.appType));
+type AddKey = (key: string, value: string | false) => void;
+
+// the keys that apply to some app types only (TYPE_KEYS in manifest.py)
+function addTypeKeys(f: ManifestFields, add: AddKey) {
   if (f.appType === "streamlit")
     add("main_file", f.mainFile !== "streamlit_app.py" && str(f.mainFile));
   if (f.appType !== "static") add("python_version", f.python !== f.defaultPython && str(f.python));
@@ -163,6 +157,19 @@ export function orbitalToml(f: ManifestFields): string {
     add("start_command", str(f.startCommand));
     add("health_path", f.healthPath !== "/" && str(f.healthPath));
   }
+}
+
+/** The orbital.toml that `orbital apply` would make this app from: the
+ * keys of cli/src/orbital_cli/manifest.py whose values aren't the API's
+ * defaults; secrets never (a manifest is committed). */
+export function orbitalToml(f: ManifestFields): string {
+  const lines: string[] = [`slug = ${str(f.slug || "my-app")}`, `repo_url = ${str(f.repoUrl)}`];
+  const add: AddKey = (key, value) => {
+    if (value !== false) lines.push(`${key} = ${value}`);
+  };
+  add("branch", f.branch !== "main" && str(f.branch));
+  add("app_type", f.appType !== "streamlit" && str(f.appType));
+  addTypeKeys(f, add);
   add("public", !f.isPublic && "false");
   add("allowed_groups", !f.isPublic && f.groups.length > 0 && list(f.groups));
   add("tags", f.tags.length > 0 && list(f.tags));
