@@ -21,7 +21,8 @@ export const CONSOLE_URL = `http://127.0.0.1:${CONSOLE_PORT}`;
 
 export default defineConfig({
   testDir: "./screenshots",
-  testIgnore: "monitoring.spec.ts", // playwright.monitoring.config.ts
+  // playwright.monitoring.config.ts, playwright.film.config.ts
+  testIgnore: ["monitoring.spec.ts", "film.spec.ts"],
   fullyParallel: false,
   workers: 1,
   retries: 0,

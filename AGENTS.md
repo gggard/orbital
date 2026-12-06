@@ -15,7 +15,7 @@ learned the hard way. Keep it current when you change how things work.
 | `deploy/chart/orbital/` | the Helm chart |
 | `e2e/` | end-to-end tests: local tier (real CLI, simulated cluster: `local_platform.py`) and cluster tier (minikube in CI) |
 | `ui/e2e/` | browser tests of the console (Playwright), on the same simulated local platform |
-| `ui/screenshots/` | the documentation screenshots (`make docs-screenshots`), on the local platform's demo mode (`e2e/demo_app.py`); the monitoring ones with Prometheus and Grafana (`e2e/monitoring_demo.py`) |
+| `ui/screenshots/` | the documentation screenshots (`make docs-screenshots`), on the local platform's demo mode (`e2e/demo_app.py`); the monitoring ones with Prometheus and Grafana (`e2e/monitoring_demo.py`); the landing page's demo film (`make docs-film`: `film.spec.ts` on `e2e/film_platform.py`, encoded by `film.sh`) |
 | `tests/` | control-plane tests, including chart, upgrade, model-based and fuzz tests |
 | `SPEC.md`, `docs/` | spec, admin/install/user/API/CLI docs, development guide |
 

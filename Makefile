@@ -50,6 +50,10 @@ ui-e2e:
 docs-screenshots:
 	cd ui && npm run build && npm run screenshots
 
+# the landing page's demo film (docs/images/deploy-demo.*): needs ffmpeg
+docs-film:
+	cd ui && npm run build && npm run film
+
 # the monitoring screenshots: needs helm, Prometheus and Grafana (docs/DEVELOPMENT.md)
 PROMETHEUS ?= prometheus
 GRAFANA_HOME ?= /usr/share/grafana
@@ -113,4 +117,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-screenshots-monitoring docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-film docs-screenshots-monitoring docs-install docs-serve docs-build images push-images
