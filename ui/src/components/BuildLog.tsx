@@ -92,7 +92,13 @@ export function chunkLines(lines: readonly LogLine[], offset = 0): Chunk[] {
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
-  if (typeof error === "object" && error !== null) return JSON.stringify(error);
+  if (typeof error === "object" && error !== null) {
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return "the log couldn't be loaded"; // (a circular object)
+    }
+  }
   return String(error as number | boolean | bigint | symbol | null | undefined);
 }
 
