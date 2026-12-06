@@ -826,7 +826,7 @@ out). Cloning needs the right to manage the app.
 ### Rolling back
 
 When a release goes wrong, go back to an earlier build without rebuilding
-it: in the **Builds** tab, *Redeploy this build* on a succeeded build, then
+it: in the **Builds** tab, *Roll back to this* on a succeeded build, then
 confirm. The app runs that build's image again within seconds, the very
 image it ran before. This works from any state but *building*: a failed
 build, a crash-looping app, or a sleeping one, which wakes up.

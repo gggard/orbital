@@ -30,7 +30,7 @@ test.describe("New app dialog", () => {
     await expectRunning(page);
 
     await openTab(page, "Builds");
-    await expect(page.getByRole("row").filter({ hasText: "succeeded" })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: "Serving" })).toHaveCount(1);
 
     // and it's listed on the apps page
     await page.goto("/");
@@ -109,7 +109,7 @@ test.describe("New app dialog", () => {
 });
 
 test.describe("rollback", () => {
-  test("redeploys an earlier build from the Builds tab and pins the app", async ({ page, request }) => {
+  test("rolls back to an earlier build from the Builds tab and pins the app", async ({ page, request }) => {
     const app = await createAppViaApi(request, {
       slug: uniqueSlug("rb"),
       repo_url: "https://github.com/acme/rollback",
@@ -119,23 +119,28 @@ test.describe("rollback", () => {
     // a second release
     await page.getByRole("button", { name: "Redeploy", exact: true }).click();
     await openTab(page, "Builds");
-    const rows = page.getByRole("row").filter({ hasText: "succeeded" });
+    const rows = page.locator("tr[data-build-id]");
     await expect(rows).toHaveCount(2, { timeout: 30_000 });
     await expectRunning(page);
-    // newest first: the current build has no redeploy button, the first one has
-    await expect(rows.first()).toContainText("current");
-    await expect(rows.first().getByRole("button", { name: "Redeploy this build" })).toHaveCount(0);
+    // newest first: the serving build has no rollback button, the first one has
+    await expect(rows.first()).toContainText("Serving", { timeout: 30_000 });
+    await expect(rows.first()).toContainText("Simulated commit");
+    await expect(rows.first().getByRole("button", { name: "Roll back to this" })).toHaveCount(0);
     const first = rows.last();
-    const firstId = (await first.getByRole("cell").first().innerText()).trim();
+    await expect(first).toContainText("succeeded");
+    await expect(first).toContainText("created"); // what triggered it
+    const firstId = (await first.getAttribute("data-build-id"))!;
 
-    await first.getByRole("button", { name: "Redeploy this build" }).click();
-    const dialog = page.getByRole("dialog", { name: `Redeploy build ${firstId}?` });
+    await first.getByRole("button", { name: "Roll back to this" }).click();
+    const dialog = page.getByRole("dialog", { name: "Roll back to 0000000?" });
+    await expect(dialog).toContainText(`build ${firstId}`);
     await expect(dialog).toContainText("pinned to that commit");
-    await dialog.getByRole("button", { name: "Redeploy" }).click();
+    await dialog.getByRole("button", { name: "Roll back" }).click();
     await expect(page.getByText(`rolling back to build ${firstId}`)).toBeVisible();
 
     // back on the first build, without a new one, and pinned
-    await expect(rows.last()).toContainText("current", { timeout: 30_000 });
+    const rolledBack = page.locator(`tr[data-build-id="${firstId}"]`);
+    await expect(rolledBack).toContainText("Serving", { timeout: 30_000 });
     await expect(rows).toHaveCount(2);
     await expectRunning(page);
     await expect(page.getByRole("alert").filter({ hasText: "Pinned to commit" })).toContainText(
@@ -149,7 +154,125 @@ test.describe("rollback", () => {
     await expect(page.getByText(/Pinned to commit/)).toBeHidden({ timeout: 30_000 });
     await openTab(page, "Builds");
     await expect(rows).toHaveCount(3, { timeout: 30_000 });
-    await expect(rows.first()).toContainText("current");
+    await expect(rows.first()).toContainText("Serving", { timeout: 30_000 });
+  });
+});
+
+test.describe("build log", () => {
+  // The local platform has no cluster to read build pods' logs from (its log
+  // endpoint answers 500), so these tests serve a real-looking one, in the
+  // format k8s/inspect.py writes.
+  const fetchDetect = [
+    "--- fetch ---",
+    "[fetch] cloning https://github.com/acme/forecast.git (branch main)",
+    "[fetch] at commit 9c41e07d2b1f0a6c3e5d7f9b1a2c4e6f8a0b2c4d",
+    "--- detect ---",
+    "[detect] using ./requirements.txt",
+    "[detect] generated Dockerfile:",
+    "FROM registry.local/orbital-streamlit:3.12",
+  ];
+  const SUCCEEDED_LOG = [
+    ...fetchDetect,
+    "--- buildkit ---",
+    "[build] building and pushing registry.local/app-a1:b1",
+    "#7 [4/5] RUN uv pip install --system -r /tmp/deps/requirements.txt",
+    "#7 3.032 Installed 6 packages in 118ms",
+    "#8 [5/5] COPY --chown=1000:1000 . /app",
+    "[build] pushed registry.local/app-a1:b1 (sha256:0123abcd)",
+  ].join("\n");
+  const FAILED_LOG = [
+    ...fetchDetect,
+    "--- buildkit ---",
+    "#7 [4/5] RUN uv pip install --system -r /tmp/deps/requirements.txt",
+    "#7 0.198 Resolved 41 packages in 160ms",
+    "#7 0.231   × No solution found when resolving dependencies:",
+    "#7 0.231   ╰─▶ Because there is no version of prophet==2.0 and you require prophet==2.0,",
+    "#7 0.231       we can conclude that your requirements are unsatisfiable.",
+    '#7 ERROR: process "/bin/sh -c uv pip install" did not complete successfully: exit code: 1',
+  ].join("\n");
+
+  test("a succeeded build's log, on a click, with copy and download", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("log"),
+      repo_url: "https://github.com/acme/log",
+    });
+    await page.route("**/api/v1/apps/*/builds/*/logs", (route) =>
+      route.fulfill({ status: 200, contentType: "text/plain", body: SUCCEEDED_LOG }),
+    );
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+    await openTab(page, "Builds");
+    const row = page.locator("tr[data-build-id]").first();
+    // nothing opens by itself for a succeeded build
+    await expect(page.getByTestId("build-log")).toHaveCount(0);
+    await row.getByRole("button", { name: /^Log of build/ }).click();
+    await expect(row.getByRole("button", { name: /^Log of build/ })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("heading", { name: /Build 0000000 log/ })).toBeVisible();
+    await expect(page.getByTestId("build-log")).toBeVisible();
+    // the build's result opens; the other stages are collapsed, with a summary
+    await expect(page.getByRole("button", { name: /done: Build/ })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("[build] pushed registry.local/app-a1:b1")).toBeVisible();
+    const fetch = page.getByRole("button", { name: /done: Fetch/ });
+    await expect(fetch).toHaveAttribute("aria-expanded", "false");
+    await expect(fetch).toContainText("cloned acme/forecast @ 9c41e07");
+    await fetch.click();
+    await expect(page.getByText("[fetch] cloning https://github.com/acme/forecast.git (branch main)")).toBeVisible();
+    await expect(page.getByTestId("stage-deploy")).toContainText("serving now");
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download" }).click();
+    expect((await download).suggestedFilename()).toMatch(/-build-.+\.log$/);
+
+    // the keyboard closes it again
+    await row.getByRole("button", { name: /^Log of build/ }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("build-log")).toBeHidden();
+  });
+
+  test("a failed build opens its log, keeps the previous build serving, and retries", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("fail"),
+      repo_url: "https://github.com/acme/fail",
+    });
+    await page.route("**/api/v1/apps/*/builds/*/logs", (route) =>
+      route.fulfill({ status: 200, contentType: "text/plain", body: FAILED_LOG }),
+    );
+    await page.goto(`/apps/${app.id}`);
+    await expectRunning(page);
+    // the simulated platform fails the builds of a branch named "broken"
+    const res = await request.patch(`/api/v1/apps/${app.id}`, { data: { branch: "broken" } });
+    expect(res.status(), await res.text()).toBeLessThan(300);
+    await expect(page.getByTestId("app-state")).toHaveText("build failed", { timeout: 30_000 });
+
+    await openTab(page, "Builds");
+    const rows = page.locator("tr[data-build-id]");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText("failed");
+    await expect(rows.first()).toContainText("repository change"); // a new branch
+    await expect(rows.last()).toContainText("Serving");
+    // the failed build's log opens by itself; its deploy was skipped
+    await expect(rows.first().getByRole("button", { name: /^Log of build/ })).toHaveAttribute("aria-expanded", "true");
+    const build = page.getByRole("button", { name: /failed: Build/ });
+    await expect(build).toHaveAttribute("aria-expanded", "true");
+    await expect(build).toContainText("step 4/5 · RUN uv pip install --system -r /tmp/deps/requirements.txt exited with 1");
+    const errors = page.getByTestId("build-log").locator("[data-error]"); // one highlighted block
+    await expect(errors).toHaveCount(1);
+    await expect(errors).toContainText("× No solution found when resolving dependencies:");
+    await expect(errors).toContainText("exit code: 1");
+    await expect(errors).not.toContainText("Resolved 41 packages");
+    await expect(errors).toBeInViewport();
+    await expect(page.getByTestId("stage-deploy")).toContainText(
+      "skipped · the previous build keeps serving",
+    );
+
+    // Retry: a new build of the branch, which fails again here
+    await rows.first().getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByText("retry scheduled")).toBeVisible();
+    await expect(rows).toHaveCount(3, { timeout: 30_000 });
+    await expect(rows.first()).toContainText("failed", { timeout: 30_000 });
+    await expect(rows.first().getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(rows.nth(1).getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(rows.last()).toContainText("Serving");
   });
 
   test("rolls back from the Overview's recent deploys", async ({ page, request }) => {
@@ -297,7 +420,7 @@ test.describe("app settings", () => {
     await openTab(page, "Builds");
     const old = page.getByRole("row").filter({ hasText: "other repository" });
     await expect(old).toHaveCount(1);
-    await expect(old.getByRole("button", { name: "Redeploy this build" })).toHaveCount(0);
+    await expect(old.getByRole("button", { name: "Roll back to this" })).toHaveCount(0);
   });
 
   test("settings persist across a reload", async ({ page, request }) => {
