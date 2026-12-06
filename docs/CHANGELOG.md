@@ -15,6 +15,56 @@ A release's **Upgrading** section lists only what differs from that
 procedure. When you skip releases, read the section of every release in
 between: from 0.3.2 to 0.5.0, read 0.4.0's and 0.5.0's.
 
+## 0.6.0 — 2026-12-06
+
+**New features**
+
+- **Rollback, and deploying a given commit** (#383): an app can go back to
+  one of its latest succeeded builds without a rebuild (5 by default:
+  `builds.rollbackBuilds`), or deploy a commit you name. Either one pins the
+  app to that commit: pushes, the git poll and `orbital apply` leave it
+  alone until a plain deploy. `orbital rollback`, `orbital deploy --commit`,
+  and in the console from the Builds tab.
+  [USER.md, Rolling back](USER.md#rolling-back).
+- **Cloning an app** (#387): a copy of an app's settings, secrets and git
+  credential under a new name, with its own empty volume and no build
+  history. A clone can take another app type, which is how an app changes
+  type. `orbital apps clone`, and **Clone** in the console.
+  [USER.md](USER.md#cloning-an-app-and-changing-its-type).
+- **Changing an app's repository** (#392): `repo_url` can change in place,
+  keeping the app's webhook, builds, activity and volume. The app is
+  rebuilt from the new repository; builds of the old one can no longer be
+  redeployed. [USER.md](USER.md#moving-to-another-repository).
+- **Trusted CA certificates** (#388): CAs of your own (`trustedCA.*`), for
+  an internal git server, OIDC provider, package mirror or TLS-inspecting
+  proxy. They are added to the public roots for the control plane, builds
+  and scans, and for apps too with `trustedCA.apps: true`. Never written
+  into an image.
+  [ADMIN.md, Trusted CA certificates](ADMIN.md#trusted-ca-certificates).
+- **A redesigned console** (#408): an apps overview that shows first what
+  needs attention, an app page that leads with its status and recent
+  deploys, build logs grouped by stage with the failure open, settings
+  saved in one go from a single bar, a New app dialog that starts from the
+  repository and detects its type, and a ⌘K palette with keyboard
+  shortcuts. Builds now record their trigger, who asked and the commit's
+  message and author; apps report the last webhook delivery and poll error.
+
+**Fixes**
+
+- A settings change that needs a rebuild, made while the app was building,
+  is now built when that build ends. It used to wait for the next deploy
+  (#392).
+- Integer query parameters (`tail`, `limit`) refuse values such as `0.0` or
+  `1e2` with a 422 instead of reading them as integers (#393).
+
+**Upgrading**
+
+- A rollback redeploys a build's image from the registry. If you prune the
+  registry, keep at least `builds.rollbackBuilds` images per app
+  ([ADMIN.md, Registry hygiene](ADMIN.md#registry-hygiene)).
+- Builds made before 0.6.0 have no trigger or commit message, so the
+  console shows less about them.
+
 ## 0.5.0 — 2026-12-04
 
 **New features**
