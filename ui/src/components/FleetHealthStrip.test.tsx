@@ -1,82 +1,64 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { EMPTY_FILTER } from "@/components/AppsFilterBar";
-import type { AdminAppOut, AppState } from "@/lib/types";
 import FleetHealthStrip from "./FleetHealthStrip";
 
-function app(state: AppState, overrides: Partial<AdminAppOut> = {}): AdminAppOut {
-  return {
-    id: state,
-    slug: state,
-    state,
-    cpu: null,
-    mem: null,
-    restarts: null,
-    cpu_series: [],
-    mem_series: [],
-    ...overrides,
-  } as AdminAppOut;
-}
-
-const APPS: AdminAppOut[] = [
-  app("running"),
-  app("running", { id: "r2", slug: "r2" }),
-  app("building"),
-  app("build_failed"),
-  app("sleeping"),
-];
+const COUNTS = { all: 7, failed: 1, in_progress: 1, running: 5, sleeping: 0 };
 
 describe("FleetHealthStrip", () => {
-  it("counts apps into their health category", () => {
-    render(
-      <FleetHealthStrip apps={APPS} totals={null} filter={EMPTY_FILTER} onChange={vi.fn()} />,
-    );
-    expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument(); // Running
-    // "In progress" (building), "Failed" (build_failed), and "Sleeping" all count 1
-    expect(screen.getAllByText("1")).toHaveLength(3);
+  it("shows every category with its count, All first", () => {
+    render(<FleetHealthStrip counts={COUNTS} value={null} onChange={vi.fn()} />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "All 7",
+      "Failed 1",
+      "In progress 1",
+      "Running 5",
+      "Sleeping 0",
+    ]);
+    expect(screen.getByRole("group", { name: "Filter by state" })).toBeInTheDocument();
   });
 
-  it("shows totals as em-dash when not provided (non-admin)", () => {
-    render(
-      <FleetHealthStrip apps={APPS} totals={null} filter={EMPTY_FILTER} onChange={vi.fn()} />,
-    );
-    expect(screen.getAllByText("—")).toHaveLength(2);
+  it("marks the selected category, All when there's none", () => {
+    const { rerender } = render(<FleetHealthStrip counts={COUNTS} value={null} onChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "All 7" })).toHaveAttribute("aria-pressed", "true");
+    rerender(<FleetHealthStrip counts={COUNTS} value="failed" onChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Failed 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "All 7" })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("formats cpu/mem totals when provided", () => {
-    render(
-      <FleetHealthStrip
-        apps={APPS}
-        totals={{ cpu: 0.5, mem: 512 * 2 ** 20 }}
-        filter={EMPTY_FILTER}
-        onChange={vi.fn()}
-      />,
-    );
-    expect(screen.getByText("500m")).toBeInTheDocument();
-    expect(screen.getByText("512 MiB")).toBeInTheDocument();
+  it("filters on click, and All clears the filter", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<FleetHealthStrip counts={COUNTS} value={null} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "In progress 1" }));
+    expect(onChange).toHaveBeenLastCalledWith("in_progress");
+    rerender(<FleetHealthStrip counts={COUNTS} value="in_progress" onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "All 7" }));
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
-  it("clicking a stat card sets the matching state filter", () => {
+  it("keeps the selection when the selected segment is clicked again", () => {
+    const onChange = vi.fn();
+    render(<FleetHealthStrip counts={COUNTS} value="running" onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "Running 5" }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("greys a zero count, never drawing it in its status colour, and keeps it clickable", () => {
     const onChange = vi.fn();
     render(
-      <FleetHealthStrip apps={APPS} totals={null} filter={EMPTY_FILTER} onChange={onChange} />,
-    );
-    fireEvent.click(screen.getByText("Running"));
-    expect(onChange).toHaveBeenCalledWith({ ...EMPTY_FILTER, states: ["running"] });
-  });
-
-  it("clicking the active stat card clears the filter", () => {
-    const onChange = vi.fn();
-    render(
       <FleetHealthStrip
-        apps={APPS}
-        totals={null}
-        filter={{ ...EMPTY_FILTER, states: ["running"] }}
+        counts={{ all: 2, failed: 0, in_progress: 0, running: 2, sleeping: 0 }}
+        value={null}
         onChange={onChange}
       />,
     );
-    fireEvent.click(screen.getByText("Running"));
-    expect(onChange).toHaveBeenCalledWith({ ...EMPTY_FILTER, states: [] });
+    const color = (el: HTMLElement) => getComputedStyle(el).color;
+    const zeros = screen.getAllByText("0");
+    expect(zeros).toHaveLength(3);
+    const secondary = color(zeros[2]); // sleeping: never had a status colour
+    expect(zeros.map(color)).toEqual([secondary, secondary, secondary]);
+    expect(color(screen.getAllByText("2")[1])).not.toBe(secondary); // running keeps green
+    fireEvent.click(screen.getByRole("button", { name: "Failed 0" }));
+    expect(onChange).toHaveBeenCalledWith("failed");
   });
 });

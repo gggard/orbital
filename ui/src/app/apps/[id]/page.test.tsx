@@ -1,13 +1,41 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import AppDetail from "./page";
 import { makeApp, makeMe, makeScan } from "@/test-utils/fixtures";
 import type { AppOut, Me } from "@/lib/types";
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ id: "a1" }) }));
+// the URL's query string, as a tiny store the router mock writes to
+let search = "";
+const listeners = new Set<() => void>();
+const replace = vi.fn((url: string) => {
+  search = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+  listeners.forEach((l) => l());
+});
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ id: "a1" }),
+  usePathname: () => "/apps/a1",
+  useRouter: () => ({ replace, push: replace }),
+  useSearchParams: () => {
+    const s = useSyncExternalStore(
+      (l) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      () => search,
+    );
+    return new URLSearchParams(s);
+  },
+}));
 
 // each tab has its own tests; stubs keep this one about the page shell
-vi.mock("@/components/detail/OverviewTab", () => ({ default: () => <div>overview-tab</div> }));
+vi.mock("@/components/detail/OverviewTab", () => ({
+  default: ({ onRolledBack, readOnly }: { onRolledBack: (m: string) => void; readOnly: boolean }) => (
+    <button onClick={() => onRolledBack("rolling back to build b0")}>
+      overview-tab{readOnly ? " read-only" : ""}
+    </button>
+  ),
+}));
 vi.mock("@/components/detail/MetricsTab", () => ({ default: () => <div>metrics-tab</div> }));
 vi.mock("@/components/detail/AnalyticsTab", () => ({ default: () => <div>analytics-tab</div> }));
 vi.mock("@/components/detail/LogsTab", () => ({ default: () => <div>logs-tab</div> }));
@@ -50,10 +78,14 @@ vi.mock("@/lib/api", () => ({
   wakeApp: (...a: unknown[]) => wakeApp(...a),
 }));
 
-const button = (name: RegExp) => screen.getByRole("button", { name });
+const button = (name: RegExp | string) => screen.getByRole("button", { name });
+const openMenu = () => fireEvent.click(button("More actions"));
+const menuItem = (name: RegExp | string) => screen.getByRole("menuitem", { name });
 
 beforeEach(() => {
   for (const fn of [mutate, deployApp, rebootApp, requestScan, wakeApp]) fn.mockReset().mockResolvedValue({});
+  replace.mockClear();
+  search = "";
   appState = { data: makeApp(), isLoading: false };
   me = makeMe();
 });
@@ -72,14 +104,62 @@ describe("AppDetail states", () => {
     expect(screen.getByRole("link", { name: /back to apps/i })).toHaveAttribute("href", "/");
   });
 
-  it("shows the header, access chip, URL and app error", () => {
-    appState = { isLoading: false, data: makeApp({ allowed_groups: ["team", "ops"], error: "build failed: oops" }) };
+  it("shows a breadcrumb, the heading, the facts line and the app error", () => {
+    appState = {
+      isLoading: false,
+      data: makeApp({ allowed_groups: ["team", "ops"], owner_groups: ["data"], error: "build failed: oops" }),
+    };
     render(<AppDetail />);
-    expect(screen.getByRole("heading", { name: "my-app" })).toBeInTheDocument();
-    expect(screen.getByText("team, ops")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "https://my-app.example.com" })).toBeInTheDocument();
+    const crumbs = screen.getByRole("navigation", { name: "breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Apps" })).toHaveAttribute("href", "/");
+    expect(within(crumbs).getByText("my-app")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "my-app" })).toBeInTheDocument();
+    const facts = screen.getByTestId("app-facts");
+    expect(within(facts).getByRole("link", { name: "my-app.example.com" })).toHaveAttribute(
+      "href",
+      "https://my-app.example.com",
+    );
+    expect(facts).toHaveTextContent("Streamlit · Python 3.12");
+    expect(facts).toHaveTextContent("private · team, ops");
+    expect(facts).toHaveTextContent("owned by data");
     expect(screen.getByText("build failed: oops")).toBeInTheDocument();
-    expect(screen.getByText("overview-tab")).toBeInTheDocument();
+    expect(button("overview-tab")).toBeInTheDocument();
+  });
+
+  it("describes static, python, public and private apps in the facts line", () => {
+    appState = { isLoading: false, data: makeApp({ app_type: "static", python_version: null, public: true }) };
+    const { rerender } = render(<AppDetail />);
+    const facts = () => screen.getByTestId("app-facts");
+    expect(facts()).toHaveTextContent("Static site");
+    expect(facts()).not.toHaveTextContent("Python");
+    expect(facts()).toHaveTextContent("public");
+    expect(facts()).toHaveTextContent("owned by admins");
+
+    appState = { isLoading: false, data: makeApp({ app_type: "python", python_version: "3.13" }) };
+    rerender(<AppDetail />);
+    expect(facts()).toHaveTextContent("Python web app · Python 3.13");
+    expect(facts()).toHaveTextContent("private · signed-in users");
+  });
+
+  it("shows the URL as plain text while the app can't be opened", () => {
+    appState = { isLoading: false, data: makeApp({ state: "building" }) };
+    render(<AppDetail />);
+    expect(screen.queryByRole("link", { name: "my-app.example.com" })).not.toBeInTheDocument();
+    expect(screen.getByText("my-app.example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /open app/i })).not.toBeInTheDocument();
+  });
+
+  it("can still open an app whose new build failed or runs while an earlier one serves", () => {
+    for (const state of ["build_failed", "building", "deploying"] as const) {
+      appState = { isLoading: false, data: makeApp({ state, current_commit: "a".repeat(40) }) };
+      const { unmount } = render(<AppDetail />);
+      expect(screen.getByRole("link", { name: /open app/i })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "my-app.example.com" })).toBeInTheDocument();
+      unmount();
+    }
+    appState = { isLoading: false, data: makeApp({ state: "build_failed", current_commit: null }) };
+    render(<AppDetail />);
+    expect(screen.queryByRole("link", { name: /open app/i })).not.toBeInTheDocument();
   });
 
   it("says when the app is pinned, and what a redeploy does then", () => {
@@ -100,24 +180,30 @@ describe("AppDetail states", () => {
     expect(button(/redeploy/i)).toHaveAccessibleDescription("Build the head of main");
   });
 
+  it("reports a rollback from the overview and refreshes", async () => {
+    render(<AppDetail />);
+    fireEvent.click(button("overview-tab"));
+    expect(await screen.findByText("rolling back to build b0")).toBeInTheDocument();
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a rollback from the Builds tab and refreshes", async () => {
     render(<AppDetail />);
     fireEvent.click(screen.getByRole("tab", { name: "Builds" }));
-    fireEvent.click(screen.getByRole("button", { name: "builds-tab" }));
+    fireEvent.click(button("builds-tab"));
     expect(await screen.findByText("rolling back to build b1")).toBeInTheDocument();
-    expect(mutate).toHaveBeenCalled();
-  });
-
-  it("labels private apps without groups and hides the chip for public ones", () => {
-    const { rerender } = render(<AppDetail />);
-    expect(screen.getByText("signed-in users")).toBeInTheDocument();
-    appState = { isLoading: false, data: makeApp({ public: true }) };
-    rerender(<AppDetail />);
-    expect(screen.queryByText("signed-in users")).not.toBeInTheDocument();
+    expect(mutate).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("AppDetail actions", () => {
+  it("opens a running app in a new tab", () => {
+    render(<AppDetail />);
+    const open = screen.getByRole("link", { name: /open app/i });
+    expect(open).toHaveAttribute("href", "https://my-app.example.com");
+    expect(open).toHaveAttribute("target", "_blank");
+  });
+
   it("redeploys, reboots and rescans, refreshing after each", async () => {
     appState = { isLoading: false, data: makeApp({ current_build_id: "b1", latest_scan: makeScan() }) };
     render(<AppDetail />);
@@ -125,9 +211,11 @@ describe("AppDetail actions", () => {
 
     fireEvent.click(button(/redeploy/i));
     expect(await screen.findByText("redeploy scheduled")).toBeInTheDocument();
-    fireEvent.click(button(/reboot/i));
+    openMenu();
+    fireEvent.click(menuItem(/reboot/i));
     expect(await screen.findByText("reboot scheduled")).toBeInTheDocument();
-    fireEvent.click(button(/rescan/i));
+    openMenu();
+    fireEvent.click(menuItem(/rescan/i));
     expect(await screen.findByText("scan scheduled")).toBeInTheDocument();
 
     expect(deployApp).toHaveBeenCalledWith("a1");
@@ -136,11 +224,13 @@ describe("AppDetail actions", () => {
     expect(mutate).toHaveBeenCalledTimes(3);
   });
 
-  it("wakes a sleeping app", async () => {
+  it("wakes a sleeping app, which can also be opened", async () => {
     appState = { isLoading: false, data: makeApp({ state: "sleeping" }) };
     render(<AppDetail />);
-    expect(screen.getByRole("link", { name: /^open$/i })).toHaveAttribute("href", "https://my-app.example.com");
-    expect(button(/reboot/i)).toBeDisabled();
+    expect(screen.getByRole("link", { name: /open app/i })).toHaveAttribute("href", "https://my-app.example.com");
+    openMenu();
+    expect(menuItem(/reboot/i)).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     fireEvent.click(button(/wake now/i));
     expect(await screen.findByText("waking up")).toBeInTheDocument();
     expect(wakeApp).toHaveBeenCalledWith("a1");
@@ -153,8 +243,11 @@ describe("AppDetail actions", () => {
       data: makeApp({ state: "building", current_build_id: "b1", latest_scan: makeScan({ status: "running" }) }),
     };
     render(<AppDetail />);
-    expect(button(/rescan/i)).toBeDisabled();
-    expect(button(/reboot/i)).toBeDisabled();
+    openMenu();
+    expect(menuItem(/rescan/i)).toHaveAttribute("aria-disabled", "true");
+    expect(menuItem(/reboot/i)).toHaveAttribute("aria-disabled", "true");
+    expect(menuItem(/deploy a commit/i)).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     fireEvent.click(button(/redeploy/i));
     expect(await screen.findByText("already building")).toBeInTheDocument();
@@ -163,12 +256,49 @@ describe("AppDetail actions", () => {
 
   it("can't rescan before the first build", () => {
     render(<AppDetail />);
-    expect(button(/rescan/i)).toBeDisabled();
+    openMenu();
+    expect(menuItem(/rescan/i)).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("deploys a given commit, which takes a full commit id", async () => {
+    render(<AppDetail />);
+    openMenu();
+    fireEvent.click(menuItem(/deploy a commit/i));
+    const dialog = screen.getByRole("dialog", { name: "Deploy a commit" });
+    expect(dialog).toHaveTextContent("pinned to it");
+    const deploy = within(dialog).getByRole("button", { name: "Deploy" });
+    expect(deploy).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Commit"), { target: { value: "abc123" } });
+    expect(within(dialog).getByText("a full 40-character commit id")).toBeInTheDocument();
+    expect(deploy).toBeDisabled();
+    const sha = "ABCDEF0123".repeat(4);
+    fireEvent.change(within(dialog).getByLabelText("Commit"), { target: { value: ` ${sha} ` } });
+    fireEvent.click(deploy);
+    expect(await screen.findByText("deploy of commit abcdef0123ab scheduled")).toBeInTheDocument();
+    expect(deployApp).toHaveBeenCalledWith("a1", sha.toLowerCase());
+    expect(screen.queryByRole("dialog", { name: "Deploy a commit" })).not.toBeInTheDocument();
+  });
+
+  it("cancels deploying a commit", () => {
+    render(<AppDetail />);
+    openMenu();
+    fireEvent.click(menuItem(/deploy a commit/i));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(deployApp).not.toHaveBeenCalled();
+  });
+
+  it("opens the create dialog as a clone of the app", () => {
+    render(<AppDetail />);
+    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
+    openMenu();
+    fireEvent.click(menuItem(/clone/i));
+    fireEvent.click(screen.getByText("clone-dialog my-app"));
+    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
   });
 });
 
 describe("AppDetail tabs", () => {
-  it("switches between tabs", () => {
+  it("switches between tabs, and puts the tab in the URL", () => {
     render(<AppDetail />);
     for (const [tab, content] of [
       ["Metrics", "metrics-tab"],
@@ -180,7 +310,30 @@ describe("AppDetail tabs", () => {
     ]) {
       fireEvent.click(screen.getByRole("tab", { name: tab }));
       expect(screen.getByText(content)).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
     }
+    expect(replace).toHaveBeenCalledWith("/apps/a1?tab=builds", { scroll: false });
+    expect(replace).toHaveBeenLastCalledWith("/apps/a1", { scroll: false });
+  });
+
+  it("opens the tab the URL names", () => {
+    search = "?tab=builds";
+    render(<AppDetail />);
+    expect(screen.getByRole("tab", { name: "Builds" })).toHaveAttribute("aria-selected", "true");
+    expect(button("builds-tab")).toBeInTheDocument();
+    act(() => replace("/apps/a1?tab=Settings"));
+    expect(button("settings-tab")).toBeInTheDocument();
+  });
+
+  it("falls back to the overview for an unknown tab or one the user can't see", () => {
+    search = "?tab=nope";
+    const { unmount } = render(<AppDetail />);
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    unmount();
+    search = "?tab=settings";
+    me = makeMe({ role: "viewer" });
+    render(<AppDetail />);
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   });
 
   it.each([
@@ -195,15 +348,24 @@ describe("AppDetail tabs", () => {
     expect(mutate).toHaveBeenCalledTimes(refreshes);
   });
 
-  it("opens the create dialog as a clone of the app", () => {
-    render(<AppDetail />);
-    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
-    fireEvent.click(button(/^clone$/i));
-    fireEvent.click(screen.getByText("clone-dialog my-app"));
-    expect(screen.queryByText(/clone-dialog/)).not.toBeInTheDocument();
+  it("badges the Security tab with the latest scan's high and critical findings", () => {
+    appState = { isLoading: false, data: makeApp({ latest_scan: makeScan({ high_count: 2, critical_count: 1 }) }) };
+    const { rerender } = render(<AppDetail />);
+    expect(screen.getByRole("tab", { name: "Security 3 high" })).toBeInTheDocument();
+    expect(screen.getByTestId("security-badge")).toHaveTextContent("3 high");
+
+    appState = { isLoading: false, data: makeApp({ latest_scan: makeScan({ high_count: 0, critical_count: 0 }) }) };
+    rerender(<AppDetail />);
+    expect(screen.queryByTestId("security-badge")).not.toBeInTheDocument();
+
+    // a scan still running, or none: no badge
+    appState = { isLoading: false, data: makeApp({ latest_scan: makeScan({ status: "running" }) }) };
+    rerender(<AppDetail />);
+    expect(screen.queryByTestId("security-badge")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Security" })).toBeInTheDocument();
   });
 
-  it("gives viewers a read-only page", () => {
+  it("gives viewers a read-only page: Open app only", () => {
     me = makeMe({ role: "viewer" });
     render(<AppDetail />);
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
@@ -214,8 +376,10 @@ describe("AppDetail tabs", () => {
       "Builds",
       "Security",
     ]);
+    expect(screen.getByRole("link", { name: /open app/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /redeploy/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^clone$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
+    expect(button("overview-tab read-only")).toBeInTheDocument();
   });
 
   it("hides the Secrets tab for static sites", () => {

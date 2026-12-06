@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import useSWR from "swr";
+import type { components } from "./api-schema";
 import type {
   ActivityEvent,
   AdminOverviewOut,
@@ -115,10 +117,21 @@ export const useApp = (id: string) =>
     shouldRetryOnError: false,
   });
 
-export const useBuilds = (id: string) =>
-  useSWR<BuildOut[]>(`/api/v1/apps/${id}/builds`, jsonFetcher, {
+/** The app's builds. Pass the app's state: a change of it (a build ending,
+ * a deploy starting) refetches at once, instead of up to 5 s later. */
+export function useBuilds(id: string, appState?: string) {
+  const swr = useSWR<BuildOut[]>(`/api/v1/apps/${id}/builds`, jsonFetcher, {
     refreshInterval: 5000,
   });
+  const { mutate } = swr;
+  const seen = useRef(appState);
+  useEffect(() => {
+    if (appState === seen.current) return;
+    seen.current = appState;
+    void mutate();
+  }, [appState, mutate]);
+  return swr;
+}
 
 export const useAppLogs = (id: string, follow: boolean, tail = 500) =>
   useSWR<string>(`/api/v1/apps/${id}/logs?tail=${tail}`, textFetcher, {
@@ -262,3 +275,18 @@ export const createGitCredential = (body: GitCredentialCreate) =>
 
 export const deleteGitCredential = (id: string) =>
   api(`/api/v1/git-credentials/${id}`, { method: "DELETE" });
+
+// -- repository inspection (issue #400) ------------------------------------
+
+export type RepoInspectIn = components["schemas"]["RepoInspectIn"];
+export type RepoInspectOut = components["schemas"]["RepoInspectOut"];
+
+// what's in a repository before an app is made from it: reachable, public or
+// private, default branch, detected type; a repository git can't read is a
+// 200 with `reachable: false` and `error_code`. 429 when rate limited.
+export const inspectRepo = (body: RepoInspectIn, signal?: AbortSignal) =>
+  api<RepoInspectOut>("/api/v1/repos/inspect", {
+    method: "POST",
+    body: JSON.stringify(body),
+    signal,
+  });

@@ -15,7 +15,7 @@ learned the hard way. Keep it current when you change how things work.
 | `deploy/chart/orbital/` | the Helm chart |
 | `e2e/` | end-to-end tests: local tier (real CLI, simulated cluster: `local_platform.py`) and cluster tier (minikube in CI) |
 | `ui/e2e/` | browser tests of the console (Playwright), on the same simulated local platform |
-| `ui/screenshots/` | the documentation screenshots (`make docs-screenshots`), on the local platform's demo mode (`e2e/demo_app.py`); the monitoring ones with Prometheus and Grafana (`e2e/monitoring_demo.py`) |
+| `ui/screenshots/` | the documentation screenshots (`make docs-screenshots`), on the local platform's demo mode (`e2e/demo_app.py`); the monitoring ones with Prometheus and Grafana (`e2e/monitoring_demo.py`); the landing page's demo film (`make docs-film`: `film.spec.ts` on `e2e/film_platform.py`, encoded by `film.sh`) |
 | `tests/` | control-plane tests, including chart, upgrade, model-based and fuzz tests |
 | `SPEC.md`, `docs/` | spec, admin/install/user/API/CLI docs, development guide |
 
@@ -104,6 +104,14 @@ And by habit:
   credential Secret is mounted into the `fetch` init container only (the
   build pod has `fetch`, then `detect`, then BuildKit). Check a credential's
   host (`gitcred.check_repo`) before every use.
+- **Repository inspection follows the build** (`POST /repos/inspect`,
+  issue #400): `detection.py` restates the `detect` step's dependency rules
+  (`k8s/scripts.py`) for the New app dialog, and
+  `tests/test_detection.py` runs the real script to check they agree:
+  change both together. It reads repositories with
+  `gitutil.inspect_remote` (no checkout, no ambient git configuration);
+  tests and the local platform fake git hosts (`tests/git_server.py`,
+  `e2e/simulated_git.py`), never the network.
 - **Outbound TLS trusts the admin's CAs** (`tls.py`, issue #386): an
   HTTPS call from the control plane passes
   `verify=tls.httpx_verify(settings.trusted_ca)`, a git command gets
@@ -126,6 +134,15 @@ And by habit:
 - Workflow steps run under `bash -e`. A function or `&&` chain whose last
   command fails ends the step silently; use `if`, or add `|| true` where a
   failure is expected.
+- **Leave no new SonarCloud issue open**, maintainability ones included:
+  the quality gate passes with code smells, but the maintainer wants none.
+  Before handing a PR over, list them (public API, no login:
+  `curl -s "https://sonarcloud.io/api/issues/search?componentKeys=gggard_orbital&pullRequest=<n>&issueStatuses=OPEN,CONFIRMED&ps=100"`)
+  and fix each one. Write new code to pass from the start: cognitive
+  complexity at most 15 per function (split helpers and sub-components),
+  no nested ternaries or nested template literals, `.at(-1)`, `startsWith`,
+  optional chaining, no array index as a React key, a constant for a
+  literal repeated 3 times.
 - SonarCloud treats CLI arguments as untrusted ("agentic workflows" rules)
   and can lag behind new library parameters. Fix real findings; explain the
   others on the PR and let the maintainer decide. Don't silence them

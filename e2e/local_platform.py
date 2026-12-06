@@ -3,6 +3,9 @@ with Kubernetes replaced by `SimulatedReconciler`, which moves apps through
 the same state machine as the real reconciler (SPEC §6) by writing to the
 control plane's database.
 
+Git hosts are simulated too, for repository inspection (simulated_git.py:
+which made-up repository URLs give which answer).
+
 Used by the local e2e tier (`conftest.py`'s `local_platform` fixture) and,
 run as a script, by the console's browser tests (ui/playwright.config.ts):
 
@@ -44,14 +47,27 @@ class SimulatedReconciler(threading.Thread):
     the same state transitions to the database:
 
     pending deploy -> building (new Build row, of the pinned commit if the
-    app has one) -> deploying -> running, or build_failed when the branch is
-    named "broken"; pending rollback (the API set the earlier build's image)
-    -> deploying -> running; pending reboot or
+    app has one, with the deploy's trigger) -> deploying (the build's commit
+    message and author recorded, the app's deployed build set) -> running,
+    or build_failed when the branch is named "broken"; pending rollback (the
+    API set the earlier build's image) -> deploying (deployed build: that
+    one) -> running; pending reboot or
     new secrets or storage (restart_pending) -> deploying -> running; wake request on
     a sleeping app -> deploying -> running; pending delete -> row removed.
     Apps whose slug starts with "frozen" are never touched (to exercise
     --wait timeouts).
+
+    In demo mode (the documentation screenshots), builds take as long as
+    real ones do (their recorded durations), and two branch names stand for
+    what a real fleet has at any time: a branch in `DEMO_FAILING_BRANCHES`
+    fails like "broken" (a dependency that doesn't resolve: demo_app.py
+    prints its log), and a build of a branch in `DEMO_SLOW_BRANCHES` never
+    finishes (a build in progress, for the "Needs attention" section).
     """
+
+    FAILING_BRANCHES = frozenset({"broken"})
+    DEMO_FAILING_BRANCHES = frozenset({"pandas-3"})
+    DEMO_SLOW_BRANCHES = frozenset({"prophet"})
 
     def __init__(self, db_url: str, tick: float = 0.3, demo: bool = False):
         super().__init__(daemon=True)
@@ -77,7 +93,19 @@ class SimulatedReconciler(threading.Thread):
 
         from sqlalchemy import select
 
-        from orbital.models import App, AppState, Build, BuildPhase, PendingAction, ensure_aware
+        from orbital.models import (
+            App,
+            AppState,
+            Build,
+            BuildPhase,
+            BuildTrigger,
+            PendingAction,
+            ensure_aware,
+        )
+
+        # the builds a person queues (reconciler._PERSON_TRIGGERS)
+        person = {BuildTrigger.create, BuildTrigger.manual, BuildTrigger.settings,
+                  BuildTrigger.repo_change}  # fmt: skip
 
         with self.Session.begin() as session:
             for app in session.scalars(select(App)).all():
@@ -91,10 +119,13 @@ class SimulatedReconciler(threading.Thread):
                         commit_sha=self._commit(app),
                         phase=BuildPhase.running,
                         repo_url=app.repo_url,
+                        trigger=app.deploy_trigger,
+                        requested_by=app.requested_by if app.deploy_trigger in person else None,
                     )
                     session.add(build)
                     session.flush()
                     app.current_build_id = build.id
+                    app.deploy_trigger = None
                     app.state, app.pending_action, app.error = (
                         AppState.building,
                         PendingAction.none,
@@ -108,14 +139,29 @@ class SimulatedReconciler(threading.Thread):
                         None,
                     )
                     app.secrets_dirty = False
+                    rolled_back = session.get(Build, app.current_build_id)
+                    app.deployed_build_id = rolled_back.id
+                    app.deployed_commit = rolled_back.commit_sha
+                    app.deployed_at = datetime.now(UTC)
                 elif app.state == AppState.building:
+                    if self.demo and app.branch in self.DEMO_SLOW_BRANCHES:
+                        continue  # still building
                     build = session.get(Build, app.current_build_id)
                     build.finished_at = datetime.now(UTC)
+                    build.commit_author, build.commit_message = self._commit_text(build, app.branch)
                     if self.demo:  # as long as a real build takes
                         build.finished_at = ensure_aware(build.created_at) + timedelta(
                             seconds=40 + int(self._commit(app)[:2], 16) % 60
                         )
-                    if app.branch == "broken":
+                    failing = self.FAILING_BRANCHES | (
+                        self.DEMO_FAILING_BRANCHES if self.demo else frozenset()
+                    )
+                    if app.branch in failing and self.demo:
+                        # what the real reconciler records when the build Job fails
+                        message = "Job has reached the specified backoff limit"
+                        build.phase, build.error = BuildPhase.failed, message
+                        app.state, app.error = AppState.build_failed, message
+                    elif app.branch in failing:
                         build.phase, build.error = (
                             BuildPhase.failed,
                             "simulated: pip install failed",
@@ -127,6 +173,9 @@ class SimulatedReconciler(threading.Thread):
                     else:
                         build.phase = BuildPhase.succeeded
                         build.image = app.current_image = f"registry.local/app-{app.id}:{build.id}"
+                        app.deployed_build_id = build.id
+                        app.deployed_commit = build.commit_sha
+                        app.deployed_at = build.finished_at
                         app.state = AppState.deploying
                 elif app.state == AppState.deploying:
                     app.state = AppState.running
@@ -136,6 +185,23 @@ class SimulatedReconciler(threading.Thread):
                     app.state, app.secrets_dirty = AppState.deploying, False
                 elif app.state == AppState.sleeping and app.wake_requested_at is not None:
                     app.state, app.wake_requested_at = AppState.deploying, None
+
+    # what the demo's commits say (scripts.FETCH_SH reports it in a real build)
+    DEMO_COMMITS = (
+        ("Ada Lovelace", "Add regional breakdown to the Q4 chart"),
+        ("Grace Hopper", "Cache warehouse queries for 10 min"),
+        ("Alan Turing", "Pin plotly 6.2"),
+        ("Katherine Johnson", "Read sales from the warehouse"),
+        ("Edsger Dijkstra", "Weekly seasonality"),
+    )
+
+    def _commit_text(self, build, branch: str) -> tuple[str, str]:
+        """The build's commit's author and subject."""
+        if not self.demo:
+            return "Orbital Tester", f"Simulated commit {(build.commit_sha or '')[:7]}"
+        if branch in self.DEMO_FAILING_BRANCHES:
+            return "Grace Hopper", "Upgrade to pandas 3"
+        return self.DEMO_COMMITS[int((build.commit_sha or "0")[:4], 16) % len(self.DEMO_COMMITS)]
 
     def _commit(self, app) -> str:
         if app.pinned_commit:  # a deploy of a given commit, or a pinned app
@@ -194,6 +260,8 @@ def local_platform(
         "ORBITAL_SECRETS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         # persistent storage (issue #360), offered as a platform can
         "ORBITAL_APP_STORAGE_ENABLED": "true",
+        # the browser tests inspect a repository in many New app dialogs
+        "ORBITAL_REPO_INSPECT_RATE_LIMIT_PER_MINUTE": "10000",
     }
     if demo:  # what the screenshots show as the platform's addresses
         env |= {
@@ -203,9 +271,8 @@ def local_platform(
     env |= extra_env or {}
     log_path = workdir / "control-plane.log"
     log = log_path.open("w") if log_to_file else None
-    target = (
-        ["--app-dir", str(Path(__file__).parent), "demo_app:app"] if demo else ["orbital.main:app"]
-    )
+    # orbital.main's app with simulated git hosts (local_app.py), or the demo's
+    target = ["--app-dir", str(Path(__file__).parent), "demo_app:app" if demo else "local_app:app"]
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", *target, "--port", str(port)],
         env=env,

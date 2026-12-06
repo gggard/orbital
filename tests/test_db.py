@@ -203,3 +203,55 @@ def test_migrate_apps_table_recovers_from_partial_previous_failure(tmp_path):
         from orbital.models import App
 
         assert session.get(App, "a1").slug == "demo"
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+def test_deployed_builds_are_filled_in_for_apps_deployed_before(backend, tmp_path, request):
+    """issue #399: the latest build whose image the app runs (a rolled-back
+    app runs an earlier build's), and when it finished; nothing for an app
+    that runs no image, or one no build pushed; a row filled in already is
+    left alone."""
+    from datetime import UTC, datetime, timedelta
+
+    import sqlalchemy as sa
+    from sqlalchemy.orm import Session
+
+    from orbital import models
+
+    url = request.getfixturevalue("postgres_url") if backend == "postgres" else (
+        f"sqlite:///{tmp_path}/backfill.db")  # fmt: skip
+    engine = sa.create_engine(url)
+    models.Base.metadata.create_all(engine)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as s, s.begin():
+        apps = {
+            slug: models.App(id=slug, slug=slug, repo_url="https://x/y", current_image=image)
+            for slug, image in [("latest", "img@1"), ("rolled", "img@a"), ("none", None),
+                                ("gone", "img@zz"), ("done", "img@d")]
+        }  # fmt: skip
+        s.add_all(apps.values())
+        s.flush()
+        for app_id, build_id, image, minutes in [
+            ("latest", "l1", "img@1", 1), ("latest", "l2", "img@1", 2),
+            ("latest", "l3", "img@2", 3), ("rolled", "r1", "img@a", 1),
+            ("rolled", "r2", "img@b", 2), ("none", "n1", "img@n", 1), ("done", "d1", "img@d", 1),
+        ]:  # fmt: skip
+            created = t0 + timedelta(minutes=minutes)
+            finished = created + timedelta(seconds=30)
+            s.add(models.Build(id=build_id, app_id=app_id, image=image, commit_sha=build_id * 20,
+                               created_at=created, finished_at=finished))  # fmt: skip
+        apps["done"].deployed_build_id, apps["done"].deployed_commit = "kept", "k" * 40
+        apps["done"].deployed_at = t0
+    db.migrate(engine, key=None)
+    db.migrate(engine, key=None)  # idempotent
+    with Session(engine) as s:
+        got = {a.id: (a.deployed_build_id, a.deployed_commit, a.deployed_at)
+               for a in s.scalars(sa.select(models.App))}  # fmt: skip
+    engine.dispose()
+    assert got == {
+        "latest": ("l2", "l2" * 20, t0 + timedelta(minutes=2, seconds=30)),
+        "rolled": ("r1", "r1" * 20, t0 + timedelta(minutes=1, seconds=30)),
+        "none": (None, None, None),
+        "gone": (None, None, None),
+        "done": ("kept", "k" * 40, t0),
+    }

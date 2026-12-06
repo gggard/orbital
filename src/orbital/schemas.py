@@ -19,12 +19,14 @@ from .models import (
     AppState,
     AppType,
     BuildPhase,
+    BuildTrigger,
     GitCredentialKind,
     GitCredentialScope,
     NetworkPolicyStatus,
     PendingAction,
     ScanStatus,
     Severity,
+    WebhookOutcome,
 )
 
 SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -408,6 +410,17 @@ class BuildOut(BaseModel):
     finished_at: datetime | None
     # the repository it fetched (issue #384)
     repo_url: str | None
+    # issue #399: the commit's subject line (at most 500 characters) and
+    # author name (no email), as the build's fetch step read them; None
+    # until the build finishes, when the fetch didn't get that far, and for
+    # builds before this field
+    commit_message: str | None
+    commit_author: str | None
+    # what queued the build; None for builds before this field
+    trigger: BuildTrigger | None
+    # the user who queued it, for triggers a person causes (create, manual,
+    # settings, repo_change); None for webhook and poll
+    requested_by: str | None
     # one of the app's latest succeeded builds (Settings.rollback_builds), of
     # its current repository: POST /apps/{id}/rollback can redeploy it
     # (issues #355, #384)
@@ -469,6 +482,15 @@ class ScanOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class WebhookDeliveryOut(BaseModel):
+    """The last delivery to an app's webhook URL (issue #399)."""
+
+    at: datetime
+    outcome: WebhookOutcome
+    # the pushed commit, when the payload named one (a git host's push)
+    commit: str | None
+
+
 class AppOut(BaseModel):
     # fields with defaults (pending_action, AdminAppOut's series) are always
     # present in responses: mark them required in the response schema, so
@@ -505,6 +527,18 @@ class AppOut(BaseModel):
     # commit): pushes and the git poll don't redeploy it; a deploy without
     # a commit unpins it (issue #355)
     pinned_commit: str | None
+    # issue #399: the build the app's Deployment runs, its commit (a full
+    # id), and when the reconciler rolled it out (a build's deploy or a
+    # rollback; restarts don't change it). `state` says whether that
+    # rollout is done (running) or failed (deploy_failed). Unlike
+    # current_build_id (the latest build attempt), a failed or running
+    # build leaves them alone: they say what still serves. None before the
+    # first deploy.
+    deployed_build_id: str | None
+    current_commit: str | None
+    deployed_at: datetime | None
+    # the last delivery to webhook_path, None if none since issue #399
+    last_webhook: WebhookDeliveryOut | None
     latest_scan: ScanOut | None
     url: str
     webhook_path: str
@@ -515,6 +549,9 @@ class AppOut(BaseModel):
     poll_enabled: bool
     poll_interval_seconds: int | None
     last_polled_at: datetime | None
+    # why the git poll at last_polled_at couldn't read the branch head;
+    # None when it could (issue #399)
+    last_poll_error: str | None
     # the credential of a private repository, None for a public one
     git_credential_id: str | None
     git_credential_name: str | None

@@ -13,7 +13,8 @@
     "e2e": "playwright test",
     "api-types": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts",
     "api-types:check": "openapi-typescript openapi.json --default-non-nullable false -o src/lib/api-schema.ts --check",
-    "screenshots": "playwright test --config playwright.screenshots.config.ts"
+    "screenshots": "playwright test --config playwright.screenshots.config.ts",
+    "film": "playwright test --config playwright.film.config.ts && sh screenshots/film.sh"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

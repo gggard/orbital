@@ -497,3 +497,152 @@ def test_secret_that_does_not_decrypt(client, monkeypatch):
     monkeypatch.setenv("ORBITAL_SECRETS_ENCRYPTION_KEY", Fernet.generate_key().decode())
     get_settings.cache_clear()
     assert client.post(app["webhook_path"]).status_code == 503
+
+
+# -- the last delivery, on the app (issue #399) ----------------------------------------
+
+
+def _last(client, app):
+    return client.get(f"/api/v1/apps/{app['id']}").json()["last_webhook"]
+
+
+def _trigger(app_id):
+    from orbital import db
+
+    with db.session_scope() as session:
+        return session.get(App, app_id).deploy_trigger
+
+
+def test_no_delivery_yet(client):
+    app = _create(client)
+    assert app["last_webhook"] is None
+    assert _last(client, app) is None
+
+
+@pytest.mark.parametrize(
+    ("state", "payload", "headers", "outcome", "commit"),
+    [
+        (AppState.running, github_push(after=SHA_B), GITHUB, "accepted", SHA_B),
+        (AppState.running, gitlab_push(after=SHA_B), GITLAB, "accepted", SHA_B),
+        (AppState.building, github_push(after=SHA_B), GITHUB, "accepted", SHA_B),
+        (AppState.running, None, {}, "accepted", None),  # a generic sender
+        # a payload's "after" that isn't a commit id isn't recorded as one
+        (AppState.running, {"after": "x" * 40}, {}, "accepted", None),
+        (AppState.running, {"after": SHA_B.upper()}, {}, "accepted", None),
+        (AppState.running, {"after": SHA_B + "0"}, {}, "accepted", None),
+        (AppState.running, {"after": 40}, {}, "accepted", None),
+        (AppState.running, {"zen": "..."}, {"X-GitHub-Event": "ping"}, "ignored_event", None),
+        (AppState.running, github_push("refs/heads/dev"), GITHUB, "ignored_branch", SHA_B),
+        (AppState.running, github_push("refs/tags/v1"), GITHUB, "ignored_branch", SHA_B),
+        (AppState.running, github_push(after=NULL_SHA), GITHUB, "branch_deleted", None),
+        (AppState.running, github_push(after=SHA_A), GITHUB, "already_current", SHA_A),
+        (AppState.building, github_push(after=SHA_A), GITHUB, "already_current", SHA_A),
+    ],
+)
+def test_each_delivery_is_recorded(client, state, payload, headers, outcome, commit):
+    from datetime import UTC, datetime, timedelta
+
+    app = _create(client)
+    _set(app["id"], state, SHA_A)
+    r = _post(client, app, payload, headers)
+    assert r.status_code == 202, r.text
+    last = _last(client, app)
+    assert (last["outcome"], last["commit"]) == (outcome, commit)
+    at = datetime.fromisoformat(last["at"])
+    assert datetime.now(UTC) - timedelta(minutes=1) < at <= datetime.now(UTC)
+    deploys = outcome == "accepted"
+    assert _pending(app["id"]) == (PendingAction.deploy if deploys else PendingAction.none)
+    # the creation's trigger is replaced by the webhook's only on a deploy
+    assert _trigger(app["id"]) == ("webhook" if deploys else "create")
+
+
+def test_a_later_delivery_replaces_the_record(client):
+    app = _create(client)
+    _set(app["id"], AppState.running, SHA_A)
+    _post(client, app, github_push(after=SHA_B), GITHUB)
+    first = _last(client, app)
+    _post(client, app, github_push("refs/heads/dev", after=SHA_A), GITHUB)
+    second = _last(client, app)
+    assert (second["outcome"], second["commit"]) == ("ignored_branch", SHA_A)
+    assert second["at"] >= first["at"]
+    _post(client, app)  # a generic sender: no commit kept from before
+    assert (_last(client, app)["outcome"], _last(client, app)["commit"]) == ("accepted", None)
+
+
+def test_a_pinned_app_records_the_delivery_and_stays_put(client):
+    app = _create(client)
+    _set(app["id"], AppState.running, SHA_A)
+    r = client.post(f"/api/v1/apps/{app['id']}/deploy", json={"commit": SHA_A})
+    assert r.status_code == 202
+    _set(app["id"], AppState.running)
+    r = _post(client, app, github_push(after=SHA_B), GITHUB)
+    assert r.json()["status"].startswith("ignored (the app is pinned to")
+    assert (_last(client, app)["outcome"], _last(client, app)["commit"]) == ("pinned", SHA_B)
+    assert _pending(app["id"]) == PendingAction.none
+    # still the deploy's trigger, not the webhook's
+    assert _trigger(app["id"]) == "manual"
+
+
+def test_a_deleting_app_records_the_delivery(client):
+    app = _create(client)
+    _set(app["id"], AppState.running, SHA_A)
+    assert client.delete(f"/api/v1/apps/{app['id']}").status_code == 202
+    r = _post(client, app, github_push(after=SHA_B), GITHUB)
+    assert r.json()["status"] == "ignored (app deleting)"
+    last = _last(client, app)
+    assert (last["outcome"], last["commit"]) == ("app_deleting", SHA_B)
+    assert _pending(app["id"]) == PendingAction.delete
+
+
+def test_a_refused_signature_is_recorded_and_still_refused(client):
+    app = _create(client)
+    _set(app["id"], AppState.running, SHA_A)
+    secret = client.post(f"/api/v1/apps/{app['id']}/webhook-secret").json()["secret"]
+    body = json.dumps(github_push(after=SHA_B)).encode()
+    r = _post(client, app, raw=body, headers=GITHUB)
+    assert r.status_code == 401
+    assert r.json() == {"detail": "missing or invalid webhook signature"}
+    # the body isn't trusted: no commit from it
+    assert (_last(client, app)["outcome"], _last(client, app)["commit"]) == ("bad_signature", None)
+    assert _pending(app["id"]) == PendingAction.none
+
+    good = {"X-Hub-Signature-256": "sha256=" + sign(secret, body), **GITHUB}
+    assert _post(client, app, raw=body, headers=good).status_code == 202
+    assert (_last(client, app)["outcome"], _last(client, app)["commit"]) == ("accepted", SHA_B)
+
+
+def test_an_unreadable_secret_is_recorded(client, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    app = _create(client)
+    _set(app["id"], AppState.running, SHA_A)
+    client.post(f"/api/v1/apps/{app['id']}/webhook-secret")
+    monkeypatch.setenv("ORBITAL_SECRETS_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    get_settings.cache_clear()
+    r = _post(client, app, github_push(after=SHA_B), GITHUB)
+    assert r.status_code == 503
+    assert r.json() == {"detail": "the webhook secret can't be read; ask an admin"}
+    assert (_last(client, app)["outcome"], _last(client, app)["commit"]) == (
+        "secret_unreadable",
+        None,
+    )
+    assert _pending(app["id"]) == PendingAction.none
+
+
+def test_a_wrong_token_records_nothing(client):
+    app = _create(client)
+    assert client.post(f"/webhooks/apps/{app['id']}/wrong").status_code == 404
+    assert _last(client, app) is None
+
+
+def test_ignored_names_the_outcome():
+    from orbital.api.webhooks import ignored
+
+    app = _app()
+    assert ignored(app, {"x-github-event": "ping"}, None, SHA_A)[0] == "ignored_event"
+    assert ignored(app, GITHUB, github_push("refs/heads/x"), SHA_A)[0] == "ignored_branch"
+    assert ignored(app, GITHUB, github_push(after=NULL_SHA), SHA_A)[0] == "branch_deleted"
+    assert ignored(app, GITHUB, github_push(after=SHA_A), SHA_A)[0] == "already_current"
+    assert ignored(app, GITHUB, github_push(after=SHA_B), SHA_A) is None
+    app.pinned_commit = SHA_A
+    assert ignored(app, GITHUB, github_push(after=SHA_B), SHA_A)[0] == "pinned"

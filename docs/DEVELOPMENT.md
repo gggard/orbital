@@ -322,7 +322,10 @@ and the UI build's type-check when console code drifts from the API.
 [Playwright](https://playwright.dev), against a real control plane whose
 Kubernetes side is simulated: the same `SimulatedReconciler` as the CLI's
 local e2e tier ([`e2e/local_platform.py`](../e2e/local_platform.py)), so no
-cluster is needed. Playwright starts both servers itself
+cluster is needed. Repository inspection (the New app dialog's check of a
+pasted URL) answers from simulated git hosts
+([`e2e/simulated_git.py`](../e2e/simulated_git.py)): which made-up URLs give
+which answer is in its docstring. Playwright starts both servers itself
 (`ui/playwright.config.ts`): the control plane on port 8765 and the console's
 standalone server, as in its image, on port 3100.
 
@@ -359,7 +362,11 @@ demo mode fills in what a real install shows:
 - a named user;
 - realistic commits and build durations;
 - build and app logs;
-- CPU and memory history;
+- an app whose latest build failed (a dependency that doesn't resolve) while
+  the previous one still serves, and one whose build stays in progress: the
+  simulated reconciler's demo branches (`DEMO_FAILING_BRANCHES`,
+  `DEMO_SLOW_BRANCHES` in `e2e/local_platform.py`);
+- CPU and memory history, and restart counts;
 - `orbital.example.com` and `apps.example.com` as the platform's addresses.
 
 The spec seeds a small fleet of apps and saves each picture under a fixed
@@ -405,6 +412,31 @@ Without `--check` or `--screenshots`, the script keeps everything running, to
 try a dashboard or alert change in a browser. Their cluster counterpart is
 `e2e/test_cluster_monitoring.py`, which runs against kube-prometheus-stack in
 the cluster e2e job.
+
+### Demo film
+
+The film on the landing page and in the README
+(`docs/images/deploy-demo.mp4`, `.gif` and `-poster.jpg`) is a
+recording of the real console too: `ui/screenshots/film.spec.ts` deploys an
+app the way a person would (the New app dialog's repository check, the
+build log on the Builds tab, the Overview's Live card, the ⌘K palette), with
+a drawn pointer, since headless Chromium has none, and pauses so a viewer
+can read each step. It runs on
+[`e2e/film_platform.py`](../e2e/film_platform.py): the demo platform, with
+builds that take 12 seconds and a log that grows meanwhile
+([`e2e/film_app.py`](../e2e/film_app.py)), where demo mode builds in one
+tick. The spec saves Chromium's screencast frames;
+`ui/screenshots/film.sh` encodes them with ffmpeg (libx264).
+
+```bash
+make docs-film               # npm run build, then npm run film
+```
+
+Its own config, `ui/playwright.film.config.ts`, uses the screenshots' ports
+(`ORBITAL_SCREENSHOTS_*_PORT`), so don't run it next to
+`make docs-screenshots`. Play the result before committing it: check the
+pacing, and keep the GIF small (GitHub shows it in the README; the landing
+page plays the video and falls back to the GIF).
 
 ## Kubernetes manifest policy
 

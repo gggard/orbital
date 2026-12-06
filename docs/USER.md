@@ -11,38 +11,51 @@ Settings tab), your role doesn't include it — see your platform admin.
 ## 1. Deploying an app
 
 1. Open the console and sign in with your organization account.
-2. Click **New app** and fill in:
-   - **Slug** — becomes your URL: `<slug>.<apps-domain>` (or
-     `<apps-domain>/app/<slug>` on platforms configured for path routing).
-     Lowercase letters, digits, dashes.
-   - **Git repository URL** — any reachable git host: `https://host/org/repo`,
-     or for SSH `git@host:org/repo`.
-   - **Repository access** — *None* for a public repository; for a private
-     one, a credential (see [Private repositories](#private-repositories)).
-   - **Branch** (default `main`) and **app type**: *Streamlit*, *Python web
-     app* (see [Python web apps](#python-web-apps-gradio-dash-fastapi)) or
-     *Static site*.
-   - For a Streamlit app, the **main file** (default `streamlit_app.py`), the
-     path of the Streamlit script relative to the repository root.
-   - **Python version**.
-   - **Public / Private** and, for private apps, the viewer groups.
-   - Optional **persistent storage**, e.g. `1Gi`, if your platform offers it
-     (see [Persistent storage](#persistent-storage)).
-   - Optional **secrets** (TOML).
+2. Click **New app** and paste your repository's URL first — any reachable
+   git host: `https://host/org/repo`, or for SSH `git@host:org/repo`. The
+   platform looks into the repository right away and says what it found,
+   e.g. *Reachable · public · branch main · found app.py and
+   requirements.txt*, or why it couldn't read it (not found, private, host
+   unreachable…). That check only helps: you can deploy whatever it says.
+   It fills in the rest, and you can change any of it (what you change
+   stays as you set it):
+   - **App type**: *Streamlit*, *Python web app* (see
+     [Python web apps](#python-web-apps-gradio-dash-fastapi)) or *Static
+     site*; the one the repository looks like is marked *detected*.
+   - **Name** — from the repository's name; it becomes your URL, shown
+     below the field (`<name>.<apps-domain>`, or `<apps-domain>/app/<name>`
+     on platforms configured for path routing). Lowercase letters, digits,
+     dashes.
+   - For a Streamlit app, the **main file** (the Streamlit script the
+     repository has, else `streamlit_app.py`), relative to the repository
+     root, and the **Python version**.
+   - **Who can open it**: *Anyone with the link*, or *Only some groups*
+     (then pick the viewer groups).
+   - Under the collapsed rows: optional **secrets** (TOML); the **branch**
+     (the repository's default branch), **tags** and optional **persistent
+     storage**, e.g. `1Gi`, if your platform offers it (see
+     [Persistent storage](#persistent-storage)); **repository access** —
+     *None* for a public repository; for a private one, a credential (see
+     [Private repositories](#private-repositories)). This row opens by
+     itself when the repository asks for a credential.
 
-   ![The New app dialog with a slug, repository, branch, main file and Python version filled in](images/user-new-app-dialog.png)
+   ![The New app dialog: the repository check found a Streamlit app and filled in its name and main file](images/user-new-app-dialog.png)
 
-3. Click **Deploy**. You land on the app page; the state chip walks through
+   The *orbital.toml* link at the bottom shows the same app as an
+   [`orbital.toml`](CLI.md#declarative-apps-orbitaltoml) for `orbital apply`,
+   ready to copy (secrets are never in it).
+
+3. Click **Deploy *name***. You land on the app page; the state chip walks through
    *queued → building → deploying → running*. The Builds tab streams the
    build log. First builds typically take 1–3 minutes.
 
-![An app's Overview tab: its definition and the build it runs](images/app-detail.png)
+![An app's Overview tab: the Live card (deployed build, restarts, CPU and memory), its recent deploys and its source](images/app-detail.png)
 
 ### Private repositories
 
 A private repository needs a **git credential**: an HTTPS token, or an SSH
 deploy key. Pick one under *Repository access* in the New app dialog (or in
-**Settings → Repository access** for an existing app), or choose *New
+**Settings → Source → Repository access** for an existing app), or choose *New
 credential…* and paste it:
 
 | Kind | Repository URL | What to paste |
@@ -717,7 +730,7 @@ answers 200, and, under path routing, that it serves its pages at
 Where your platform offers it (the field shows in **New app** only then), a
 Streamlit app or Python web app can have a volume of its own: a SQLite database, uploaded
 files, a cache worth keeping. Ask for a size when you create the app, or add
-one later in **Settings → Persistent storage**, up to the platform's maximum
+one later in **Settings → Runtime & storage**, up to the platform's maximum
 shown there.
 
 - It's mounted at `/data`, and its path is in the `ORBITAL_DATA_DIR`
@@ -744,7 +757,7 @@ shown there.
 
 ## 2. Updating your app
 
-- **On push**: in Settings → *Deploy webhook*, copy the webhook URL into your
+- **On push**: in Settings → *Automatic deploys*, copy the webhook URL into your
   git host (GitHub/GitLab/Gitea → Webhooks, trigger on push). Every push to
   the tracked branch redeploys automatically; pushes to other branches and
   tags are ignored, and so is a push of the commit the app already runs, and
@@ -752,26 +765,31 @@ shown there.
   push that arrives during a build is deployed by the next build, which
   starts as soon as the current one ends.
 - **Webhook secret** (recommended): in the same section, *Generate secret*
-  shows a secret once. Paste it into the webhook's *Secret* field (GitHub,
+  shows a secret once (it applies at once, without the save bar). Paste it into the webhook's *Secret* field (GitHub,
   Gitea) or *Secret token* (GitLab). From then on, deliveries that aren't
   signed with it are refused, so the webhook URL alone no longer lets
   anyone trigger a redeploy. *Rotate secret* replaces it (update the git
   host too); *Remove secret* accepts unsigned deliveries again.
 - **By polling**: if your git host can't reach this cluster to deliver a
-  webhook, enable *Poll for updates* in Settings instead — the platform
+  webhook, choose *Webhook + polling* in Settings → *Automatic deploys* — the platform
   periodically checks the tracked branch for new commits (default interval
   set by your admin) and redeploys when it has moved. You can shorten the
-  interval, down to a platform-wide minimum shown in Settings.
+  interval, down to a platform-wide minimum shown in Settings. The section
+  also shows the last webhook delivery (when, what it did, its commit) and,
+  while polling, the last check and its error if it failed.
 - **Manually**: the **Redeploy** button rebuilds from the branch head.
   The CLI and the API can build a given commit instead
   (`orbital deploy APP --commit SHA`, a full 40-character commit id): the
   app is then pinned to it, as after a rollback.
 - **Reboot** restarts the app without rebuilding (clears memory and
   `st.cache_*`).
-- Changing branch / main file / Python version / start command in
-  **Settings** triggers a rebuild; a new health check path only restarts
-  the app. Changing *Repository access* doesn't: redeploy to build with the
-  new credential.
+- **Settings** has one save: change fields in any section, and a bar at
+  the bottom lists them and saves them together (*Discard* drops them;
+  leaving the tab or the page asks first). Changing the repository, branch,
+  main file, Python version, build command, output directory or start
+  command rebuilds the app (*Save and rebuild*); a new health check path or
+  storage size only restarts it. Changing *Repository access* doesn't:
+  redeploy to build with the new credential.
 
 ### Moving to another repository
 
@@ -790,14 +808,14 @@ webhook, build history, activity and persistent volume. Saving
 - makes the earlier builds no longer redeployable: they come from the old
   repository (the *Builds* tab marks them *other repository*).
 
-![Settings → Source with a new repository URL: what saving it does](images/user-app-move-repository.png)
+![Settings → Source with a new repository URL: what saving it does, and the unsaved-changes bar with Save and rebuild](images/user-app-move-repository.png)
 
 The webhook URL doesn't change: add it to the new repository, and remove it
 from the old one (or [rotate the webhook secret](#2-updating-your-app)):
 until then, a push to the old repository's branch still redeploys the app,
 from the new repository.
 
-![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
+![The Settings tab: its sections listed on the left (source, automatic deploys, runtime and storage, tags, danger zone)](images/user-app-settings.png)
 
 ### Cloning an app, and changing its type
 
@@ -806,7 +824,7 @@ everything at once (its settings, secrets, storage, probes and image).
 To change it, or to try a change without touching the running app (a
 staging copy, another branch or repository), **clone** the app: in the
 app's menu, *Clone* opens the *New app* dialog filled in from the app,
-with an empty slug and the type selectable.
+with an empty name and the type selectable.
 
 The clone gets the app's repository, branch, type settings, access,
 tags, hibernation and poll settings, its secrets (unless you untick
@@ -826,12 +844,12 @@ out). Cloning needs the right to manage the app.
 ### Rolling back
 
 When a release goes wrong, go back to an earlier build without rebuilding
-it: in the **Builds** tab, *Redeploy this build* on a succeeded build, then
+it: in the **Builds** tab, *Roll back to this* on a succeeded build, then
 confirm. The app runs that build's image again within seconds, the very
 image it ran before. This works from any state but *building*: a failed
 build, a crash-looping app, or a sleeping one, which wakes up.
 
-![Redeploying an earlier build from the Builds tab](images/user-app-rollback.png)
+![Rolling back to an earlier build from the Builds tab: the confirmation](images/user-app-rollback.png)
 
 The app's latest five succeeded builds can be redeployed (your admin may
 keep more or fewer), except those of a repository the app has
@@ -848,10 +866,11 @@ next push doesn't undo the rollback:
 - **Redeploy** (or `orbital deploy`) unpins it and builds the head of the
   branch again, as does changing the branch or the repository.
 
-The page says when the app is pinned, and the overview's *Current build*
-card says when it runs an older build than the latest.
+The page says when the app is pinned, and the Overview's *Live* card says
+when it serves an older build than the latest (*Serving an older build than
+the latest (…)*), with the pin.
 
-![A pinned app: the notice, and the current build older than the latest](images/user-app-pinned.png)
+![A pinned app: the notice, and the Live card serving an older build than the latest](images/user-app-pinned.png)
 
 From the CLI: `orbital rollback APP` redeploys the succeeded build before
 the current one, `orbital rollback APP BUILD` a given one (`orbital builds
@@ -903,21 +922,62 @@ belong to — transferring an app entirely to another team is done by an admin.
 
 ## 6. Observing your app
 
+The **Apps** page lists the apps you can see, as cards or as a table. Those
+that need you come first, under **Needs attention**: a failed build or
+rollout, with its error, *View build log*, *Redeploy* and what still serves;
+a build in progress, with the stage it's at (fetch, detect, build, deploy).
+Filter by state (*Failed*, *In progress*, *Running*, *Sleeping*, each with
+its count), owner group or tag, or search by name, repository or tag.
+
+![The Apps page: a failed build and a build in progress under Needs attention, the running apps below](images/console-apps.png)
+
+On an app's page:
+
+- **Overview**: the *Live* card (what's deployed and since when, restarts,
+  CPU and memory against the limits, hibernation), the *Recent deploys*
+  (roll back from there too) and the *Source* (repository, branch, how it
+  deploys: webhook and its last delivery, or polling).
+- **Builds** tab: the build history (commit, what triggered it, result,
+  duration); click a row for that build's log, grouped by stage — *Fetch*
+  (the clone), *Detect* (dependencies), *Build* (the image), *Deploy*. A
+  failed build's log opens by itself at the stage that failed, its error
+  lines highlighted; *Copy* and *Download* take the whole log. A failed
+  build leaves the previous one serving: *Retry* builds it again.
 - **Logs** tab: live runtime logs (Follow toggle, download).
-- **Builds** tab: build history; click a row for that build's log.
 - **Metrics** tab: CPU and memory over the last ~30 minutes, with the current
   value and its share of the app's limit. Memory climbing toward 100% means
   the app risks an out-of-memory restart — cache less or ask your admin for a
   higher tier. (Requires the cluster's metrics-server; if it's absent the tab
   says so.) For an app with persistent storage, a **Storage** stat shows how
   much of its volume is used, where the platform reports it.
-- **Overview**: current state, commit, build times, ownership, visibility.
 
-![The Builds tab with a build's log expanded](images/user-app-builds.png)
+![The Builds tab with a build's log open, grouped by stage](images/user-app-builds.png)
+
+![A failed build: its log open at the Build stage, the dependency error highlighted, the previous build still serving](images/user-app-build-failed.png)
 
 ![The Metrics tab: CPU and memory over the last 30 minutes, against the app's limits](images/console-metrics.png)
 
 ![The Logs tab: the app's runtime log](images/user-app-logs.png)
+
+### Keyboard shortcuts
+
+In the console, the **Jump to an app or page** box in the top bar (or
+**⌘K** on a Mac, **Ctrl+K** elsewhere) finds an app by part of its name, a
+tag or an owner group, or a page (Apps, Credentials, My tokens, Admin).
+**Enter** opens the app's page; **⌘Enter** / **Ctrl+Enter** opens the app
+itself in a new tab. Your recent picks are listed first.
+
+![The command palette: apps matching "ml", by name or tag, with their state](images/console-command-palette.png)
+
+| Keys | Action |
+|---|---|
+| ⌘K / Ctrl+K | jump to an app or page |
+| `/` | search the apps list |
+| `g` then `a` | go to Apps |
+| `g` then `c` | go to Credentials |
+| `?` | list the shortcuts |
+
+The single-key shortcuts don't fire while you type in a field.
 
 ## 7. Hibernation
 

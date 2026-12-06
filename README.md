@@ -16,7 +16,7 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
 **[orbital project site →](https://gggard.github.io/orbital/)**
 
 <p align="center">
-  <img src="docs/images/console-apps.png" width="720" alt="Orbital console: apps list showing a running and a building app">
+  <img src="docs/images/console-apps.png" width="720" alt="Orbital console: the apps overview, with a failed build and a build in progress under Needs attention and the running apps below">
 </p>
 
 ## Capabilities
@@ -64,7 +64,7 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
   separate namespace via rootless BuildKit.
 
 <p align="center">
-  <img src="docs/images/deploy-demo.gif" width="720" alt="Deploying an app: fill in the repo, watch the in-cluster BuildKit build stream live, then the app goes live behind ingress">
+  <img src="docs/images/deploy-demo.gif" width="720" alt="Deploying an app: paste a repository URL, Orbital detects a Streamlit app and fills in the rest, the build log streams stage by stage, then the app is live">
 </p>
 
 See [SPEC.md](SPEC.md) for the full functional specification and architecture.

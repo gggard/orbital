@@ -7,7 +7,7 @@ import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { useState } from "react";
-import { mono } from "@/theme";
+import { linkColor, mono } from "@/theme";
 
 export default function CopyField({
   value,
@@ -26,7 +26,7 @@ export default function CopyField({
         sx={{
           fontFamily: mono,
           fontSize: "0.8rem",
-          color: href ? "primary.main" : "text.secondary",
+          color: href ? linkColor : "text.secondary",
           textDecoration: "none",
           overflow: "hidden",
           textOverflow: "ellipsis",

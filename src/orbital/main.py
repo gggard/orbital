@@ -8,7 +8,18 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
-from .api import admin, apps, auth, authz, credentials, prometheus, tokens, wake, webhooks
+from .api import (
+    admin,
+    apps,
+    auth,
+    authz,
+    credentials,
+    prometheus,
+    repos,
+    tokens,
+    wake,
+    webhooks,
+)
 from .api.prometheus import http_metrics_middleware
 from .api.wake import hibernation_middleware
 from .config import get_settings, warn_if_network_policies_disabled, warn_if_privileged_builds
@@ -57,6 +68,7 @@ app.include_router(auth.router)
 app.include_router(authz.router)
 app.include_router(credentials.router)
 app.include_router(prometheus.router)
+app.include_router(repos.router)
 app.include_router(tokens.router)
 app.include_router(wake.router)
 app.include_router(webhooks.router)

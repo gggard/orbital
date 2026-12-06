@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { hibernationLabel, newerBuild, visibilityLabel } from "./OverviewTab";
+import {
+  fmtHours,
+  hibernationLabel,
+  liveStatus,
+  newerBuild,
+  shortRepo,
+  visibilityLabel,
+  webhookOutcome,
+} from "./OverviewTab";
 import { makeBuild } from "@/test-utils/fixtures";
 import type { AppOut } from "@/lib/types";
 
@@ -26,6 +34,10 @@ function app(overrides: Partial<AppOut>): AppOut {
     error: null,
     current_build_id: null,
     pinned_commit: null,
+    deployed_build_id: null,
+    current_commit: null,
+    deployed_at: null,
+    last_webhook: null,
     latest_scan: null,
     url: "https://my-app.example.com",
     webhook_path: "/webhooks/1",
@@ -35,6 +47,7 @@ function app(overrides: Partial<AppOut>): AppOut {
     poll_enabled: false,
     poll_interval_seconds: null,
     last_polled_at: null,
+    last_poll_error: null,
     git_credential_id: null,
     git_credential_name: null,
     storage_size: null,
@@ -63,24 +76,66 @@ describe("visibilityLabel", () => {
   });
 });
 
+describe("fmtHours", () => {
+  it("is in minutes under an hour, else in hours", () => {
+    expect(fmtHours(0.5)).toBe("30 min");
+    expect(fmtHours(2)).toBe("2 h");
+    expect(fmtHours(1.5)).toBe("1.5 h");
+    expect(fmtHours(1.25)).toBe("1.3 h");
+  });
+});
+
 describe("hibernationLabel", () => {
-  it("is 'disabled' when hibernation is off", () => {
-    expect(hibernationLabel(app({ hibernate_enabled: false }), 1)).toBe("disabled");
+  it("says the app never sleeps when hibernation is off", () => {
+    expect(hibernationLabel(app({ hibernate_enabled: false }), 1)).toBe("Never sleeps (hibernation off)");
   });
 
   it("uses the app's own timeout when set", () => {
     const a = app({ hibernate_enabled: true, hibernate_after_seconds: 7200 });
-    expect(hibernationLabel(a, 2)).toBe("sleeps after 2.0h idle");
+    expect(hibernationLabel(a, 12)).toBe("Sleeps after 2 h idle");
   });
 
   it("labels the platform default when no timeout is set on the app but one is known", () => {
     const a = app({ hibernate_enabled: true, hibernate_after_seconds: null });
-    expect(hibernationLabel(a, 0.5)).toBe("sleeps after 0.5h (platform default) idle");
+    expect(hibernationLabel(a, 0.5)).toBe("Sleeps after 30 min idle (platform default)");
   });
 
   it("falls back to a generic message when no default is known yet", () => {
     const a = app({ hibernate_enabled: true, hibernate_after_seconds: null });
-    expect(hibernationLabel(a, null)).toBe("sleeps after the platform default idle");
+    expect(hibernationLabel(a, null)).toBe("Sleeps after the platform default idle time");
+  });
+});
+
+describe("webhookOutcome", () => {
+  it("words every outcome, in a colour that says whether it went well", () => {
+    expect(webhookOutcome("accepted")).toEqual({ text: "last delivery ok", color: "success.main" });
+    expect(webhookOutcome("bad_signature").color).toBe("error.main");
+    expect(webhookOutcome("secret_unreadable").color).toBe("error.main");
+    expect(webhookOutcome("ignored_branch").text).toBe("last push was to another branch");
+    expect(webhookOutcome("pinned").text).toMatch(/pinned/);
+    // an outcome a newer control plane adds still reads as something
+    expect(webhookOutcome("brand_new" as never)).toEqual({ text: "brand_new", color: "text.secondary" });
+  });
+});
+
+describe("shortRepo", () => {
+  it("drops the scheme, the .git suffix and scp-style colons", () => {
+    expect(shortRepo("https://github.com/acme/sales.git")).toBe("github.com/acme/sales");
+    expect(shortRepo("ssh://git@host/acme/x")).toBe("git@host/acme/x");
+    expect(shortRepo("git@github.com:acme/x.git")).toBe("github.com/acme/x");
+  });
+});
+
+describe("liveStatus", () => {
+  it("is serving once a build was deployed", () => {
+    expect(liveStatus(app({ current_commit: "a".repeat(40) }))).toEqual({ kind: "serving" });
+    expect(liveStatus(app({ deployed_build_id: "b1" }))).toEqual({ kind: "serving" });
+  });
+
+  it("says whether a never-deployed app is building or failed", () => {
+    expect(liveStatus(app({ state: "building" }))).toEqual({ kind: "never", building: true, failed: false });
+    expect(liveStatus(app({ state: "build_failed" }))).toEqual({ kind: "never", building: false, failed: true });
+    expect(liveStatus(app({ state: "running" }))).toEqual({ kind: "never", building: false, failed: false });
   });
 });
 

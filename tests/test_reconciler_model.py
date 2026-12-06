@@ -369,6 +369,23 @@ class ReconcilerMachine(RuleBasedStateMachine):
                     assert image in reported, (app.slug, image)
 
     @invariant()
+    def deployed_build_is_one_of_the_apps_succeeded_builds(self):
+        """What AppOut.deployed_* name (issue #399): an image the app's own
+        build pushed, and its commit. Every build here was queued through
+        the API, the webhook or the git poll: each says which."""
+        apps, builds = self.rows()
+        by_id = {b.id: b for b in builds}
+        for b in builds:
+            assert b.trigger is not None, b.id
+        for app in apps.values():
+            if app.deployed_build_id is None:
+                assert app.deployed_commit is None and app.deployed_at is None, app.slug
+                continue
+            build = by_id[app.deployed_build_id]
+            assert build.app_id == app.id and build.phase.value == "succeeded", app.slug
+            assert app.deployed_commit == build.commit_sha and app.deployed_at, app.slug
+
+    @invariant()
     def volumes_are_the_apps_own(self):
         """A workload mounts a volume only if its app has storage, its own
         claim; a claim exists only for an app with storage, and is at least
@@ -497,7 +514,8 @@ def _replay():
         for name in ("transitions_follow_the_spec", "current_build_is_the_apps_own",
                      "every_build_job_has_its_build", "every_running_build_has_its_job",
                      "deleted_apps_leave_nothing", "workloads_run_what_their_build_pushed",
-                     "volumes_are_the_apps_own")
+                     "volumes_are_the_apps_own",
+                     "deployed_build_is_one_of_the_apps_succeeded_builds")
     ]  # fmt: skip
     return machine
 

@@ -34,6 +34,7 @@ from ..models import (
     AppType,
     Build,
     BuildPhase,
+    BuildTrigger,
     GitCredentialScope,
     PendingAction,
     ScanResult,
@@ -80,6 +81,17 @@ _APP_ID_LABEL = "app.orbital.io/app-id"
 # An app's Ingress is rewritten when one of these differs (_ensure_ingress)
 _CONTROL_PLANE_ANNOTATIONS = (resources.AUTH_URL, resources.MIRROR_TARGET)
 
+# The build pod's init container that clones the repository: its
+# termination message is the commit's author and subject (scripts.FETCH_SH)
+_FETCH_CONTAINER = "fetch"
+# Build.commit_message and Build.commit_author's column lengths
+_COMMIT_MESSAGE_LENGTH = 500
+_COMMIT_AUTHOR_LENGTH = 255
+# the builds a person queues: Build.requested_by names them (issue #399)
+_PERSON_TRIGGERS = frozenset(
+    {BuildTrigger.create, BuildTrigger.manual, BuildTrigger.settings, BuildTrigger.repo_change}
+)
+
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
@@ -110,6 +122,28 @@ def _api_message(e: ApiException) -> str:
     except (ValueError, KeyError, TypeError):
         message = None
     return str(message or e.reason or e.status)
+
+
+def _one_line(text: str, limit: int) -> str | None:
+    """`text` (repository content) as one line of printable characters, at
+    most `limit` long; None when nothing is left."""
+    printable = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(printable.split())[:limit] or None
+
+
+def _fetch_report(build_id: str, settings) -> str | None:
+    """The termination message of the build's fetch container: the commit's
+    author and subject (scripts.FETCH_SH). None when the build's pod is
+    gone, or the fetch didn't get that far."""
+    pods = client.core().list_namespaced_pod(
+        settings.builds_namespace, label_selector=f"app.orbital.io/build-id={build_id}"
+    )
+    for pod in pods.items:
+        for status in (pod.status and pod.status.init_container_statuses) or []:
+            terminated = status.state and status.state.terminated
+            if status.name == _FETCH_CONTAINER and terminated and terminated.message:
+                return terminated.message
+    return None
 
 
 def _job_outcome(job) -> tuple[str, str | None]:
@@ -434,7 +468,7 @@ class Reconciler:
             return
 
         if app.pending_action == PendingAction.rollback and app.state != AppState.building:
-            self._rollback(app)
+            self._rollback(session, app)
             return
 
         if app.state == AppState.building:
@@ -558,6 +592,7 @@ class Reconciler:
                 session, app.slug, _BUILD_FAILED_EVENT, "error", app.requested_by or "reconciler"
             )
             app.requested_by = None
+            app.deploy_trigger = None
             return
 
         # (static apps have no python_version: the test only says so)
@@ -577,10 +612,17 @@ class Reconciler:
                 session, app.slug, _BUILD_FAILED_EVENT, "error", app.requested_by or "reconciler"
             )
             app.requested_by = None
+            app.deploy_trigger = None
             return
 
+        trigger = app.deploy_trigger
         build = Build(
-            app_id=app.id, commit_sha=sha, phase=BuildPhase.running, repo_url=app.repo_url
+            app_id=app.id,
+            commit_sha=sha,
+            phase=BuildPhase.running,
+            repo_url=app.repo_url,
+            trigger=trigger,
+            requested_by=app.requested_by if trigger in _PERSON_TRIGGERS else None,
         )
         session.add(build)
         session.flush()
@@ -591,6 +633,7 @@ class Reconciler:
 
         app.state = AppState.building
         app.pending_action = PendingAction.none
+        app.deploy_trigger = None
         app.current_build_id = build.id
         app.error = None
         log.info("build %s started for app %s at %s", build.id, app.slug, sha[:10])
@@ -648,9 +691,21 @@ class Reconciler:
                 f"build timed out after {int(elapsed)}s with no terminal status from the build job",
             )
 
+    def _read_commit(self, build: Build, app: App) -> None:
+        """The commit's subject and author, as the build's fetch step
+        reported them (issue #399): repository content, so redacted (a
+        message can quote a URL with a password) and made one short line."""
+        report = _fetch_report(build.id, self.settings)
+        if report is None:
+            return
+        author, _, rest = self._redact(app, report).partition("\n")
+        build.commit_author = _one_line(author, _COMMIT_AUTHOR_LENGTH)
+        build.commit_message = _one_line(rest.partition("\n")[0], _COMMIT_MESSAGE_LENGTH)
+
     def _succeed_build(self, build: Build, app: App):
         build.phase = BuildPhase.succeeded
         build.finished_at = datetime.now(UTC)
+        self._read_commit(build, app)
         # deploy what this build pushed, by digest (digests.py)
         digest = digests.build_digest(build.id, self.settings)
         if digest:
@@ -664,6 +719,7 @@ class Reconciler:
                 build.image,
             )
         app.current_image = build.image
+        self._deployed(app, build, build.finished_at)
         app.error = None
         log.info("build %s succeeded; deploying %s", build.id, app.slug)
         telemetry.observe_build(build, app.app_type)
@@ -674,6 +730,7 @@ class Reconciler:
     def _fail_build(self, session, build: Build, app: App, message: str, log_tail: str = ""):
         build.phase = BuildPhase.failed
         build.finished_at = datetime.now(UTC)
+        self._read_commit(build, app)
         build.error = self._redact(app, f"{message}\n{log_tail}".strip())
         telemetry.observe_build(build, app.app_type)
         app.state = AppState.build_failed
@@ -684,21 +741,33 @@ class Reconciler:
         app.requested_by = None
         log.warning("build %s failed for %s: %s", build.id, app.slug, message)
 
+    @staticmethod
+    def _deployed(app: App, build: Build, at: datetime) -> None:
+        """The app now runs `build`'s image (issue #399: AppOut.deployed_*)."""
+        app.deployed_build_id = build.id
+        app.deployed_commit = build.commit_sha
+        app.deployed_at = at
+
     # -- rollback (issue #355) -----------------------------------------------
 
-    def _rollback(self, app: App):
+    def _rollback(self, session, app: App):
         """Deploy current_image, the earlier build's image the API set,
         without rebuilding: the whole Deployment, as for new secrets (which
         it picks up too). From any state but building: a sleeping app wakes
         up on it."""
         assert app.current_image is not None
+        # the build the API set to redeploy: builds go only with their app
+        build = session.get(Build, app.current_build_id)
+        assert build is not None
         # deploying first: the Ingress of an app that slept points at the
         # wake proxy until then (a failed step rolls it all back)
         app.state = AppState.deploying
         # just deployed: not idle (an app woken by its rollback would
         # otherwise go straight back to sleep)
-        app.last_active_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        app.last_active_at = now
         self._deploy(app)
+        self._deployed(app, build, now)
         app.pending_action = PendingAction.none
         app.secrets_dirty = False
         app.wake_requested_at = None
@@ -955,10 +1024,12 @@ class Reconciler:
         try:
             head = self._resolve_head(app, self._git_auth(app))
         except (GitError, gitcred.CredentialError) as e:
+            app.last_poll_error = self._redact(app, str(e))
             log.warning(
-                "git poll failed for app %s (%s): %s", app.slug, app.id, self._redact(app, str(e))
+                "git poll failed for app %s (%s): %s", app.slug, app.id, app.last_poll_error
             )
             return
+        app.last_poll_error = None
         # (get(Build, None) is None too: the condition only saves a query)
         build_id = app.current_build_id
         build = session.get(Build, build_id) if build_id else None  # pragma: no mutate
@@ -966,6 +1037,7 @@ class Reconciler:
         if deployed_sha and head != deployed_sha:
             log.info("git poll found new commit for %s: %s -> %s", app.slug, deployed_sha, head)
             app.pending_action = PendingAction.deploy
+            app.deploy_trigger = BuildTrigger.poll
 
     # -- vulnerability scanning ---------------------------------------------
 

@@ -4,10 +4,14 @@ this instead of `orbital.main:app`; with no cluster behind it, it fills in
 what a real install would show:
 
 - a named signed-in user, instead of auth-disabled mode's `dev@localhost`;
-- the git hosts: `git ls-remote` (a git credential's access test) answers
-  for the demo's made-up repositories;
-- build logs and app logs, as a real build and a Streamlit app print them;
-- CPU and memory samples for running apps, with their full history.
+- the git hosts: `git ls-remote` (a git credential's access test) and
+  repository inspection (simulated_git.py) answer for the demo's made-up
+  repositories;
+- build logs and app logs, as a real build and a Streamlit app print them:
+  a failed build (local_platform.py's demo failing branch) fails resolving
+  its dependencies, a running one (its slow branch) is installing them;
+- CPU and memory samples for running apps, with their full history, and
+  their restart counts (none).
 
 Everything else is the real API on the simulated reconciler.
 """
@@ -19,13 +23,14 @@ import math
 import threading
 import time
 
+import simulated_git
 from sqlalchemy import select
 
 from orbital import db, gitutil
 from orbital.api.security import User, get_current_user
 from orbital.k8s import inspect, metrics
 from orbital.main import app
-from orbital.models import App, AppState, Build
+from orbital.models import App, AppState, Build, BuildPhase
 
 DEMO_USER = User(email="dana@example.com", groups=["data-science"], role="admin")
 app.dependency_overrides[get_current_user] = lambda: DEMO_USER
@@ -51,7 +56,56 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
         repo, branch, commit = target.repo_url, target.branch, build.commit_sha or ""
         app_id, static = target.id, target.app_type.value == "static"
         start_command = target.start_command if target.app_type.value == "python" else None
+        phase = build.phase
     image = f"registry.example.com/apps/{app_id}:{build_id}"
+    head = [
+        "--- fetch ---",
+        f"[fetch] cloning {repo} (branch {branch})",
+        f"[fetch] at commit {commit}",
+        "--- detect ---",
+    ]
+    build_start = [
+        "--- buildkit ---",
+        f"[build] building and pushing {image}",
+        "#1 [internal] load build definition from Dockerfile.orbital",
+        "#1 DONE 0.0s",
+    ]
+    install = "uv pip install --system -r /tmp/deps/requirements.txt"
+    if phase == BuildPhase.failed:  # the demo's failing branch: pandas 3 doesn't resolve
+        lines = [
+            *head,
+            "[detect] using ./requirements.txt",
+            *build_start,
+            "#6 [3/5] COPY ./requirements.txt /tmp/deps/requirements.txt",
+            "#6 DONE 0.0s",
+            f"#7 [4/5] RUN {install}",
+            "#7 0.388   × No solution found when resolving dependencies:",
+            "#7 0.388   ╰─▶ Because streamlit==1.51.0 depends on pandas>=1.4.0,<3 and you",
+            "#7 0.388       require streamlit==1.51.0, we can conclude that you require",
+            "#7 0.388       pandas>=1.4.0,<3.",
+            "#7 0.388       And because you require pandas==3.0.0, we can conclude that",
+            "#7 0.388       your requirements are unsatisfiable.",
+            f'#7 ERROR: process "/bin/sh -c {install}" did not complete successfully: exit code: 1',
+            "------",
+            f" > [4/5] RUN {install}:",
+            "------",
+            f'ERROR: failed to solve: process "/bin/sh -c {install}" did not complete '
+            "successfully: exit code: 1",
+        ]
+        return "\n".join(lines[-tail:])
+    if phase == BuildPhase.running:  # the demo's slow branch: installing, for now
+        lines = [
+            *head,
+            "[detect] using ./requirements.txt",
+            *build_start,
+            "#6 [3/5] COPY ./requirements.txt /tmp/deps/requirements.txt",
+            "#6 DONE 0.0s",
+            f"#7 [4/5] RUN {install}",
+            "#7 0.241 Resolved 72 packages in 230ms",
+            "#7 1.907 Downloading prophet (12.4MiB)",
+            "#7 2.513 Downloading cmdstanpy (89.1MiB)",
+        ]
+        return "\n".join(lines[-tail:])
     if static:
         detect = "[detect] npm build: npm run build (output: dist)"
         steps = [
@@ -91,15 +145,9 @@ def build_log_tail(build_id: str, settings, tail: int = 200) -> str:
             "#8 [5/5] COPY --chown=1000:1000 . /app",
         ]
     lines = [
-        "--- fetch ---",
-        f"[fetch] cloning {repo} (branch {branch})",
-        f"[fetch] at commit {commit}",
-        "--- detect ---",
+        *head,
         detect,
-        "--- buildkit ---",
-        f"[build] building and pushing {image}",
-        "#1 [internal] load build definition from Dockerfile.orbital",
-        "#1 DONE 0.0s",
+        *build_start,
         *steps,
         "#9 exporting to image",
         "#9 pushing layers 1.4s done",
@@ -137,6 +185,7 @@ def resolve_branch_head(repo_url: str, branch: str, timeout: int = 30, auth=None
 
 
 gitutil.resolve_branch_head = resolve_branch_head
+simulated_git.install()
 
 inspect.build_log_tail = build_log_tail
 inspect.app_log_tail = app_log_tail
@@ -154,8 +203,8 @@ def _sample(app_id: str, ts: float) -> metrics.Sample:
     seed = _seed(app_id)
     phase = (seed % 628) / 100
     jitter = (_seed(app_id, str(int(ts // STEP))) % 1000) / 1000 - 0.5
-    cpu = 0.08 + (seed % 7) / 100 + 0.05 * math.sin(ts / 900 + phase) + 0.02 * jitter
-    mem_mib = 190 + seed % 90 + 25 * math.sin(ts / 1800 + phase) + 6 * jitter
+    cpu = 0.08 + (seed % 7) / 100 + 0.05 * math.sin(ts / 900 + phase) + 0.04 * jitter
+    mem_mib = 190 + seed % 90 + 25 * math.sin(ts / 1800 + phase) + 14 * jitter
     return metrics.Sample(ts=ts, cpu=max(cpu, 0.01), mem=mem_mib * 1024 * 1024)
 
 
@@ -171,6 +220,8 @@ def _feed_metrics() -> None:
                 running = session.scalars(select(App.id).where(App.state == AppState.running)).all()
             now = time.time()
             for app_id in running:
+                # no container restarted (the Live card's "Restarts")
+                metrics.restart_counts.set(app_id, metrics.RestartInfo(0, None, None))
                 if app_id not in seen:  # the full history at once
                     for k in range(metrics.MAX_SAMPLES - 1, 0, -1):
                         metrics.store.add(app_id, _sample(app_id, now - k * STEP))

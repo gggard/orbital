@@ -948,3 +948,45 @@ def test_global_options_after_the_subcommand(cli, one_app):
     assert cli("apps", "list", "-o", "name").stdout == "demo\nother\n"
     result = cli("apps", "get", "missing", "-o", "table")
     assert result.stderr.strip() == "error: app 'missing' not found"
+
+
+def test_builds_list_shows_the_commit_message_and_trigger(cli, one_app):
+    """issue #399; servers before it send neither (BUILDS above)."""
+    long = "Read the sales figures from the warehouse instead of the CSV export"
+    builds = [
+        {**BUILDS[0], "commit_message": "Add the forecast page", "trigger": "create"},
+        {**BUILDS[1], "commit_message": long, "commit_author": "Ada", "trigger": "webhook"},
+    ]
+    one_app.on("GET", f"{APP}/builds", builds)
+    table = cli("-o", "table", "builds", "list", "demo").stdout
+    assert "MESSAGE" in table and "TRIGGER" in table
+    assert "Add the forecast page" in table and "create" in table and "webhook" in table
+    assert long[:47] + "..." in table and long not in table
+
+
+def test_apps_get_says_what_is_deployed_and_the_last_webhook(cli, api):
+    app = make_app(
+        current_commit="f2777fb0a1" + "0" * 30,
+        deployed_at="2026-11-28T10:00:00Z",
+        last_webhook={"at": "2026-11-28T10:00:00Z", "outcome": "accepted",
+                      "commit": "f2777fb0a1" + "0" * 30},
+        last_poll_error="fatal: repository not found",
+    )  # fmt: skip
+    api.on("GET", APPS, [app])
+    table = cli("-o", "table", "apps", "get", "demo").stdout
+    assert "deployed" in table and "f2777fb0a1 (" in table and "f2777fb0a10" not in table
+    assert "accepted f2777fb0a1 (" in table
+    assert "fatal: repository not found" in table
+
+
+def test_apps_get_shows_a_delivery_without_a_commit(cli, api):
+    """A generic sender's, or a refused signature's."""
+    last = {"at": "2026-11-28T10:00:00Z", "outcome": "bad_signature", "commit": None}
+    api.on("GET", APPS, [make_app(last_webhook=last)])
+    table = cli("-o", "table", "apps", "get", "demo").stdout
+    assert "last delivery   bad_signature (" in table
+
+
+def test_apps_get_from_a_server_before_deploy_metadata(cli, one_app):
+    table = cli("-o", "table", "apps", "get", "demo").stdout
+    assert "f2777" not in table and "accepted" not in table

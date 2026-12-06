@@ -66,6 +66,11 @@ describe("applyFilter", () => {
     expect(result.map((a) => a.id)).toEqual(["2"]);
   });
 
+  it("searches tags too", () => {
+    const result = applyFilter(apps, { ...EMPTY_FILTER, search: "PRO" });
+    expect(result.map((a) => a.id)).toEqual(["1"]);
+  });
+
   it("filters by state", () => {
     const result = applyFilter(apps, { ...EMPTY_FILTER, states: ["sleeping"] });
     expect(result.map((a) => a.id)).toEqual(["2"]);

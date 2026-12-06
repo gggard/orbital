@@ -209,6 +209,76 @@ credential again. `DELETE /git-credentials/{id}` answers
 409 while an app uses it. A credential is only sent to its own `host`, and
 tokens only over `https://` URLs.
 
+### Inspecting a repository first
+
+`POST /repos/inspect` reads a repository without creating anything and
+says what an app made from it would look like: whether the control plane
+can reach it, whether it needs a credential, its default branch, the app
+type it looks like, its likely main files and the dependency file a build
+would install from. The console's New app dialog calls it when a URL is
+pasted. Whoever may create apps may call it (viewers get 403).
+
+```bash
+curl -sX POST "$BASE/repos/inspect" -H 'Content-Type: application/json' \
+  -d '{"repo_url": "https://github.com/acme/forecast"}'
+```
+
+```json
+{
+  "reachable": true,
+  "needs_credential": false,
+  "default_branch": "main",
+  "branch": "main",
+  "detected_type": "streamlit",
+  "main_file_candidates": ["app.py"],
+  "dependency_file": "requirements.txt",
+  "files_found": ["requirements.txt"],
+  "warnings": [],
+  "error": null,
+  "error_code": null
+}
+```
+
+The request takes `repo_url` (validated as for an app), and optionally
+`branch` (the default branch otherwise) and `git_credential_id`.
+
+- **No checkout.** The control plane runs `git ls-remote --symref` for the
+  default branch, then fetches the branch head's file list (depth 1, no file
+  contents), then the start of a few files: the Python files at the root
+  and one directory down (for `import streamlit`), `requirements.txt` and
+  `pyproject.toml`. Nothing is kept.
+- **The build's rules.** `dependency_file`, `files_found` and `warnings`
+  follow the build's `detect` step: the main file's directory first, then
+  the root; `uv.lock` (with `pyproject.toml`) before `requirements.txt`
+  before `pyproject.toml`; a Pipfile or conda file alone fails the build
+  (a warning here); `packages.txt` is ignored where the platform allows no
+  Linux packages.
+- **The type** (`detected_type`): `streamlit` if a Python file imports
+  streamlit (`main_file_candidates`: those files, the likeliest first,
+  e.g. `streamlit_app.py`, `app.py`, never `pages/`); `static` for an
+  `index.html` or a `package.json` at the root without a Python dependency
+  file; `python` for Python files or a dependency file at the root
+  (`main_file_candidates`: the root's Python files, for a start command);
+  `null` when nothing fits.
+- **Credentials.** A `git_credential_id` must be one you could give a new
+  app (or your app's own), for the repository's host and transport
+  (`422` otherwise, before any git command runs). An HTTPS repository is
+  read without it first: the token is only sent if the host asks for one,
+  so `needs_credential: false` means the repository is public. SSH
+  repositories always need a deploy key, and are not tried without one.
+  The credential reaches git through files, as for a build, and never
+  appears in a response.
+- **Errors.** A repository git can't read is still a `200`, with
+  `reachable: false` (or `true` for a missing branch or an empty
+  repository), a message in `error` and its kind in `error_code`: `auth`
+  (private, or doesn't exist to the host: `needs_credential: true`),
+  `not_found`, `host` (can't be reached), `tls` (certificate not trusted:
+  see the admin's trusted CA certificates), `host_key`, `timeout`, `branch`,
+  `empty` or `other`. `422` is an invalid URL, branch or credential; `403`
+  a role that can't create apps or a credential you can't use; `429` the
+  per-user rate limit (default 20 a minute, with `Retry-After`) or too many
+  inspections at once.
+
 ### Changing the repository
 
 `PATCH /apps/{id}` with another `repo_url` (validated as on create) moves
@@ -390,6 +460,29 @@ says what happened:
 
 Payloads larger than 5 MiB get a `413`.
 
+**Last delivery.** `AppOut.last_webhook` records the app's latest delivery
+with its token (`null` until one arrives): `at`, `outcome` and `commit`, the
+pushed commit (a full id) when the payload names one (`after`, as git hosts
+send it). A delivery with a wrong token (`404`) or over the rate limit
+(`429`) isn't recorded.
+
+| `outcome` | The delivery |
+|---|---|
+| `accepted` | scheduled a deploy (also a generic sender's, with `commit: null`) |
+| `ignored_event` | was another event than a push (`ping`...) |
+| `ignored_branch` | pushed another branch, or a tag |
+| `branch_deleted` | deleted the tracked branch |
+| `already_current` | pushed the commit the app already runs or is building |
+| `pinned` | arrived while the app is [pinned](#rolling-back-and-pinned-apps) |
+| `app_deleting` | arrived while the app is being deleted |
+| `bad_signature` | wasn't signed with the webhook secret (answered `401`; no `commit`: the body isn't trusted) |
+| `secret_unreadable` | couldn't be checked: the secret doesn't decrypt with the platform's key (answered `503`) |
+
+```bash
+curl -s "$BASE/apps/$APP_ID" | jq '.last_webhook'
+# {"at": "2026-12-05T09:12:44Z", "outcome": "accepted", "commit": "f2777fb..."}
+```
+
 **Webhook secret.** `POST /apps/{id}/webhook-secret` generates a secret
 (replacing any previous one) and returns it once, as `{"secret": "..."}`;
 `AppOut.webhook_secret_set` then reads `true`. From then on a delivery must
@@ -425,9 +518,48 @@ restarts the app with the new secrets; until then a `running` app still
 runs with the old ones. It stays `false` while the app is sleeping or
 building: the secrets apply when the app next starts.
 
+**What's deployed.** `current_build_id` is the app's latest build, whatever
+became of it: while a build runs, or after it failed, the app still serves
+an earlier one. `deployed_build_id`, `current_commit` (its full commit id)
+and `deployed_at` say what serves: the build whose image the app's
+Deployment runs, and when the reconciler rolled it out, which is when that
+build finished for a deploy, or when the reconciler applied a rollback.
+Restarts (a reboot, new secrets, waking up) run the same image and don't
+change them. `state` says whether that rollout is done (`running`,
+`sleeping`) or failed (`deploy_failed`: the earlier pods may still serve).
+All three are `null` until the first deploy; for apps deployed before
+these fields existed, an upgrade fills them in from the build whose image
+the app runs, with that build's `finished_at`.
+
+**The git poll.** `last_polled_at` is when the poll last checked the
+branch, and `last_poll_error` why it couldn't read it (credentials
+redacted), or `null` when it could.
+
+**Builds.** Each build in `GET /apps/{id}/builds` also says:
+
+- `trigger`, what queued it: `create` (the app was created or cloned),
+  `manual` (`POST /deploy`, with or without a `commit`: the console's
+  *Redeploy*, `orbital deploy`, `orbital apply`), `webhook` (a push
+  webhook), `poll` (the git poll found a new commit), `settings` (a
+  change of `main_file`, `python_version`, `build_command`, `output_dir`
+  or `start_command`, which rebuilds the app) or `repo_change` (a new
+  `branch` or `repo_url`). A rollback builds nothing, so it's no build's
+  trigger; a later rebuild of the rolled-back app says what queued it.
+  When several requests come before the build starts, the last one
+  counts. `null` for builds made before this field.
+- `requested_by`, the user who queued it, for `create`, `manual`,
+  `settings` and `repo_change`; `null` for `webhook` and `poll`.
+- `commit_message` (the commit's subject line, at most 500 characters)
+  and `commit_author` (the author's name, never the email), as the build's
+  clone read them. Repository content, so on one line, without control
+  characters, and with credentials redacted. `null` until the build
+  finishes, when the clone didn't get that far, and for builds made before
+  these fields.
+
 ```bash
 curl -s "$BASE/apps/$APP_ID" | jq '.state, .pending_action, .restart_pending, .error, .current_build_id'
-curl -s "$BASE/apps/$APP_ID/builds" | jq '.[] | {id, phase, commit_sha}'
+curl -s "$BASE/apps/$APP_ID" | jq '{current_commit, deployed_at, deployed_build_id}'
+curl -s "$BASE/apps/$APP_ID/builds" | jq '.[] | {id, phase, commit_sha, commit_message, trigger}'
 curl -s "$BASE/apps/$APP_ID/builds/$BUILD_ID/logs"
 ```
 

@@ -5,7 +5,7 @@ import { uniqueSlug } from "./helpers";
 test("create and delete a git credential", async ({ page, request }) => {
   const name = uniqueSlug("cred");
   await page.goto("/");
-  await page.getByLabel("git credentials").click();
+  await page.getByRole("navigation", { name: "main" }).getByRole("link", { name: "Credentials" }).click();
   await expect(page).toHaveURL(/\/credentials$/);
   await expect(page.getByRole("heading", { name: "Git credentials" })).toBeVisible();
 

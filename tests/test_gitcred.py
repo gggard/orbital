@@ -15,14 +15,13 @@ import os
 import shutil
 import stat
 import subprocess
-import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+from git_server import ServerState, basic, git_server, make_repo
 
 from orbital import gitcred, gitutil
 from orbital.gitcred import CredentialError, GitAuth
@@ -420,92 +419,17 @@ def test_askpass_without_a_host_answers_nothing(tmp_path):
 # -- the real git, against a private repository ----------------------------------------
 
 
-class _PrivateGitServer(BaseHTTPRequestHandler):
-    """Smart HTTP (`git http-backend`), behind HTTP basic auth."""
-
-    root: Path
-    expected: str
-    commands: list[list[str]]
-
-    def _serve(self) -> None:
-        auth = self.headers.get("Authorization", "")
-        if auth != "Basic " + self.expected:
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="git"')
-            self.end_headers()
-            return
-        path, _, query = self.path.partition("?")
-        length = int(self.headers.get("Content-Length") or 0)
-        env = {
-            "PATH": os.environ["PATH"],
-            "GIT_PROJECT_ROOT": str(self.root),
-            "GIT_HTTP_EXPORT_ALL": "1",
-            "PATH_INFO": path,
-            "QUERY_STRING": query,
-            "REQUEST_METHOD": self.command,
-            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
-            "CONTENT_LENGTH": str(length),
-            "REMOTE_USER": "git",
-        }
-        out = subprocess.run(
-            ["git", "http-backend"],
-            input=self.rfile.read(length),
-            capture_output=True,
-            env=env,
-            check=True,
-        ).stdout
-        head, _, body = out.partition(b"\r\n\r\n")
-        status = 200
-        headers = []
-        for line in head.decode().split("\r\n"):
-            name, _, value = line.partition(": ")
-            if name.lower() == "status":
-                status = int(value.split()[0])
-            else:
-                headers.append((name, value))
-        self.send_response(status)
-        for name, value in headers:
-            self.send_header(name, value)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    do_GET = do_POST = _serve
-
-    def log_message(self, *args) -> None:
-        pass
-
-
 @pytest.fixture
 def private_repo(tmp_path) -> Iterator[tuple[str, str]]:
     """(URL, head sha) of a repository that needs x-access-token:TOKEN."""
     if shutil.which("git") is None:
         pytest.skip("git not installed")
-    work = tmp_path / "work"
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
-           "-c", "init.defaultBranch=main"]  # fmt: skip
-    subprocess.run([*git, "init", "-q", str(work)], check=True)
-    (work / "app.py").write_text("print('private')\n")
-    subprocess.run([*git, "-C", str(work), "add", "."], check=True)
-    subprocess.run([*git, "-C", str(work), "commit", "-qm", "init"], check=True)
-    sha = subprocess.run(["git", "-C", str(work), "rev-parse", "HEAD"], check=True,
-                         capture_output=True, text=True).stdout.strip()  # fmt: skip
     root = tmp_path / "srv"
     root.mkdir()
-    subprocess.run(["git", "clone", "-q", "--bare", str(work), str(root / "repo.git")], check=True)
-
-    handler = type("Handler", (_PrivateGitServer,), {
-        "root": root,
-        "expected": base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode(),
-    })  # fmt: skip
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/repo.git", sha
-    finally:
-        server.shutdown()
-        server.server_close()
+    sha = make_repo(root, "repo.git", {"app.py": "print('private')\n"})
+    state = ServerState(root, expected=basic("x-access-token", TOKEN))
+    with git_server(state) as base:
+        yield f"{base}/repo.git", sha
 
 
 def test_ls_remote_with_a_token(private_repo, monkeypatch):
