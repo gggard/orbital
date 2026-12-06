@@ -5,8 +5,8 @@
       "app_type": "streamlit",
       "branch": "main",
       "build_command": null,
-      "current_build_id": "f26f15f490cd",
-      "id": "058cbd1a6624",
+      "current_build_id": "42c2b868c1a2",
+      "id": "26caee251065",
       "main_file": "streamlit_app.py",
       "output_dir": ".",
       "owner_groups": [
@@ -18,15 +18,15 @@
       "slug": "broken-app",
       "state": "build_failed",
       "tags": [],
-      "webhook_path": "/webhooks/apps/058cbd1a6624/CoJcfw47Ureb1PFEUSeU4yYxWAx8kZdn"
+      "webhook_path": "/webhooks/apps/26caee251065/VB_vA7IQmnzH6ZEctXWW84kZtH43Ty4v"
     },
     "handbook": {
       "allowed_groups": [],
       "app_type": "static",
       "branch": "release",
       "build_command": "npm run build",
-      "current_build_id": "ac8845c1dec2",
-      "id": "5aaf8260f94e",
+      "current_build_id": "98b9e2eaf674",
+      "id": "bcbdd9eaa578",
       "main_file": null,
       "output_dir": "dist",
       "owner_groups": [
@@ -40,7 +40,7 @@
       "tags": [
         "docs"
       ],
-      "webhook_path": "/webhooks/apps/5aaf8260f94e/e5qzHJmM8r6epeGrKiljUB47FdQXNfFb"
+      "webhook_path": "/webhooks/apps/bcbdd9eaa578/Z3_EqxAHP7YEAM9tI5xOuy5uIfoJTzdK"
     },
     "sales-dashboard": {
       "allowed_groups": [
@@ -49,8 +49,8 @@
       "app_type": "streamlit",
       "branch": "main",
       "build_command": null,
-      "current_build_id": "03466e643af8",
-      "id": "22c3cc6c906a",
+      "current_build_id": "3f55c8137dee",
+      "id": "09fdd32e2fdb",
       "main_file": "app.py",
       "output_dir": ".",
       "owner_groups": [
@@ -65,36 +65,36 @@
         "ml",
         "finance"
       ],
-      "webhook_path": "/webhooks/apps/22c3cc6c906a/6FNnoQOqRLT4pB89je3hTBsrsiTtwMkZ"
+      "webhook_path": "/webhooks/apps/09fdd32e2fdb/byqQM7Kyj6txYxXjKJQC_s52R5WbjFW8"
     }
   },
   "builds": {
     "broken-app": [
-      "f26f15f490cd"
+      "42c2b868c1a2"
     ],
     "handbook": [
-      "ac8845c1dec2"
+      "98b9e2eaf674"
     ],
     "sales-dashboard": [
-      "e97124853b88",
-      "03466e643af8"
+      "e22f8ecaa4fe",
+      "3f55c8137dee"
     ]
   },
   "scan": {
     "app": "sales-dashboard",
-    "id": "4711b6c172e9",
+    "id": "55082e88259d",
     "vulnerabilities": 2
   },
   "secrets": {
     "sales-dashboard": "API_KEY = \"fixture-not-a-real-secret\"\n[db]\nhost = \"db.internal\"\n"
   },
   "token": {
-    "expires_at": "2027-03-06T17:22:53.277147Z",
+    "expires_at": "2027-03-06T17:30:48.268794Z",
     "groups": [
       "admins"
     ],
-    "id": "20b88d8495cd",
-    "value": "orbpat_8tgiQod6CaKsOgjg5noJuOotvPv0f6Hotv1JOqReF1I"
+    "id": "73bc80bb0b5f",
+    "value": "orbpat_UrUrL8W5imTl5NB8h1rHd_6zDi4l8pcpXzWgMyW1LUA"
   },
   "view_events": {
     "handbook": 5
