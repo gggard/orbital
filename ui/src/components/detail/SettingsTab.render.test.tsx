@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import SettingsTab from "./SettingsTab";
 import { makeApp, makeCredential, makeMe } from "@/test-utils/fixtures";
 import { removeChip } from "@/test-utils/pickers";
@@ -153,8 +153,13 @@ describe("SettingsTab unsaved changes bar", () => {
     render(<SettingsTab app={makeApp({ python_version: "3.11" })} onSaved={vi.fn()} />);
     fireEvent.mouseDown(screen.getByLabelText("Python"));
     fireEvent.click(within(screen.getByRole("listbox")).getByText("3.12"));
+    // the menu closes with a transition: wait it out, or reopening below can
+    // find two listboxes when the machine is busy
+    await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
     fireEvent.click(saveButton());
-    expect(await screen.findByText("unsupported python version '3.12'")).toBeInTheDocument();
+    expect(
+      await screen.findByText("unsupported python version '3.12'", undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(bar()).toHaveTextContent("Not saved: see Python");
     // editing the field again clears its error
     fireEvent.mouseDown(screen.getByLabelText("Python"));
