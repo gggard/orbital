@@ -159,8 +159,8 @@ test.describe("rollback", () => {
 
 test.describe("build log", () => {
   // The local platform has no cluster to read build pods' logs from (its log
-  // endpoint answers 500), so these tests serve a real-looking one, in the
-  // format k8s/inspect.py writes.
+  // endpoint answers a short simulated one, e2e/local_app.py), so these tests
+  // serve a real-looking one, in the format k8s/inspect.py writes.
   const fetchDetect = [
     "--- fetch ---",
     "[fetch] cloning https://github.com/acme/forecast.git (branch main)",
