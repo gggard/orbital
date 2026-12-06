@@ -28,7 +28,7 @@
   ├─ tab: Builds      build history + per-build logs
   ├─ tab: Secrets     TOML editor
   ├─ tab: Sharing     public/private + allowed groups
-  └─ tab: Settings    repository/branch/main file/python, webhook, danger zone
+  └─ tab: Settings    source, automatic deploys, runtime & storage, tags, danger zone
 /credentials          Git credentials for private repositories
 /tokens               Personal API tokens (user menu)
 /admin                Reconciler logs (admins only)
@@ -148,16 +148,49 @@ Below: MUI `Tabs`.
   Save. Explains semantics: "empty groups = any signed-in user".
   `PATCH /api/v1/apps/<id>` — applies live, no rebuild (mention in helper
   text).
-- **Settings**: form for repository / branch / main file / python version,
-  Save → `PATCH` (warns: triggers rebuild). A new repository URL (checked
-  client-side for its shape) shows an info alert (rebuilt from the new
-  repository, unpinned, earlier builds no longer redeployable, the webhook
-  stays: remove it from the old repository); the *Repository access* picker
-  then lists the new URL's credentials, and its choice is saved with the
-  source (`repo_url` and, if it changed, `git_credential_id` in one
-  `PATCH`), not by its own Save · **Webhook** section: full webhook URL
-  with copy button + hint for GitHub/GitLab/Gitea · **Danger zone**:
-  outlined red card with Delete (confirm dialog typing the slug).
+- **Settings** (issue #405): two-column sections (title and what it's
+  about at the left, fields at the right; stacked on phones) under a sticky
+  section nav (*Source · Automatic deploys · Runtime & storage · Tags ·
+  Danger zone*, a row above the sections on phones) that highlights the
+  section in view (IntersectionObserver) and scrolls to one on click (an
+  anchor: `#settings-<section>`; sub-blocks have anchors too:
+  `#settings-repository-access`, `-polling`, `-webhook`, `-webhook-secret`,
+  `-hibernation`, `-persistent-storage`). One component per section in
+  `components/detail/settings/`; the form state is in `SettingsTab`.
+  - **Source**: repository (a new URL, checked client-side for its shape,
+    shows an info alert: rebuilt from the new repository, unpinned, earlier
+    builds no longer redeployable, the webhook stays: remove it from the old
+    repository), branch, the type's fields (`TYPE_FIELDS`: main file and
+    Python; build command and output directory; start command and health
+    check path), a pinned app's note, and the *Repository access* picker,
+    which lists the new URL's credentials once the repository changes.
+  - **Automatic deploys**: *Deploy on* as two radio cards, *Push webhook*
+    or *Webhook + polling* (`poll_enabled`; the poll interval, within the
+    platform's minimum, and the last check and its error while polling);
+    the webhook URL with Copy; the last delivery (`last_webhook`: when, the
+    outcome in words, the short commit); the signing secret, generated,
+    rotated or removed at once (its own endpoint, shown once).
+  - **Runtime & storage**: hibernation (switch and idle timeout, platform
+    default and maximum) and persistent storage (grow-only, platform
+    maximum; streamlit and python apps, where the platform offers it).
+  - **Tags**, and the **Danger zone**: one row, Delete opens the confirm
+    dialog that wants the slug typed.
+  - **One "unsaved changes" bar** floats at the bottom while a field
+    differs from the app: the count, the changed fields by section
+    ("Source › Main file"), what saving does ("saving rebuilds the app" for
+    repository, branch, main file, Python, build command, output directory
+    or start command, with **Save and rebuild**; "saving restarts the app"
+    for the health path or storage; else "applies at once" and **Save**),
+    and **Discard**. Saving sends one `PATCH` with the changed fields only
+    (a new credential is created first, and deleted again if the PATCH
+    fails). Client-side checks block Save and say which field to fix; an
+    API refusal shows by the field it names (else in the bar) and the bar
+    stays. Leaving with unsaved changes asks first: `beforeunload`, in-app
+    links and the page's tabs ("Discard unsaved changes?"; `leaveGuard.ts`
+    intercepts those clicks, and code that leaves otherwise calls
+    `guardedLeave`).
+  - **Viewers** (`me.role === "viewer"`, or the `readOnly` prop): the
+    values read-only, no bar, no actions, no webhook URL, no danger zone.
 
 ### 3.4 Git credentials (`/credentials`)
 

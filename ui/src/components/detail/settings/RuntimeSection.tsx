@@ -84,7 +84,7 @@ function PersistentStorage(props: Readonly<SectionProps>) {
         <TextField
           label={app.storage_size ? "Size" : "Size (e.g. 1Gi)"}
           size="small"
-          sx={{ maxWidth: 260 }}
+          sx={{ maxWidth: 360 }}
           placeholder="none"
           value={v.storageSize}
           onChange={(e) => set("storageSize", e.target.value)}

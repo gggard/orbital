@@ -172,7 +172,7 @@ export default function SourceSection(props: Readonly<SectionProps>) {
               slotProps={{ input: ro }}
             />
           ) : (
-            <Stack spacing={0.5}>
+            <Stack spacing={0.25}>
               <RepositoryAccess
                 repoUrl={accessRepoUrl(app, v)}
                 slug={app.slug}
@@ -185,10 +185,8 @@ export default function SourceSection(props: Readonly<SectionProps>) {
                   {errors.access}
                 </Alert>
               )}
-              <Typography variant="caption" color="text.secondary">
-                {fieldChanged(app, "access", v)
-                  ? "access is tested on save; the next build uses it · "
-                  : "for a private repository · "}
+              <Typography variant="caption" color="text.secondary" sx={{ mx: 1.75 }}>
+                {fieldChanged(app, "access", v) && "access is tested on save; the next build uses it · "}
                 <Link component={NextLink} href="/credentials">
                   manage credentials
                 </Link>

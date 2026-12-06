@@ -42,7 +42,7 @@ Settings tab), your role doesn't include it — see your platform admin.
 
 A private repository needs a **git credential**: an HTTPS token, or an SSH
 deploy key. Pick one under *Repository access* in the New app dialog (or in
-**Settings → Repository access** for an existing app), or choose *New
+**Settings → Source → Repository access** for an existing app), or choose *New
 credential…* and paste it:
 
 | Kind | Repository URL | What to paste |
@@ -717,7 +717,7 @@ answers 200, and, under path routing, that it serves its pages at
 Where your platform offers it (the field shows in **New app** only then), a
 Streamlit app or Python web app can have a volume of its own: a SQLite database, uploaded
 files, a cache worth keeping. Ask for a size when you create the app, or add
-one later in **Settings → Persistent storage**, up to the platform's maximum
+one later in **Settings → Runtime & storage**, up to the platform's maximum
 shown there.
 
 - It's mounted at `/data`, and its path is in the `ORBITAL_DATA_DIR`
@@ -744,7 +744,7 @@ shown there.
 
 ## 2. Updating your app
 
-- **On push**: in Settings → *Deploy webhook*, copy the webhook URL into your
+- **On push**: in Settings → *Automatic deploys*, copy the webhook URL into your
   git host (GitHub/GitLab/Gitea → Webhooks, trigger on push). Every push to
   the tracked branch redeploys automatically; pushes to other branches and
   tags are ignored, and so is a push of the commit the app already runs, and
@@ -752,26 +752,31 @@ shown there.
   push that arrives during a build is deployed by the next build, which
   starts as soon as the current one ends.
 - **Webhook secret** (recommended): in the same section, *Generate secret*
-  shows a secret once. Paste it into the webhook's *Secret* field (GitHub,
+  shows a secret once (it applies at once, without the save bar). Paste it into the webhook's *Secret* field (GitHub,
   Gitea) or *Secret token* (GitLab). From then on, deliveries that aren't
   signed with it are refused, so the webhook URL alone no longer lets
   anyone trigger a redeploy. *Rotate secret* replaces it (update the git
   host too); *Remove secret* accepts unsigned deliveries again.
 - **By polling**: if your git host can't reach this cluster to deliver a
-  webhook, enable *Poll for updates* in Settings instead — the platform
+  webhook, choose *Webhook + polling* in Settings → *Automatic deploys* — the platform
   periodically checks the tracked branch for new commits (default interval
   set by your admin) and redeploys when it has moved. You can shorten the
-  interval, down to a platform-wide minimum shown in Settings.
+  interval, down to a platform-wide minimum shown in Settings. The section
+  also shows the last webhook delivery (when, what it did, its commit) and,
+  while polling, the last check and its error if it failed.
 - **Manually**: the **Redeploy** button rebuilds from the branch head.
   The CLI and the API can build a given commit instead
   (`orbital deploy APP --commit SHA`, a full 40-character commit id): the
   app is then pinned to it, as after a rollback.
 - **Reboot** restarts the app without rebuilding (clears memory and
   `st.cache_*`).
-- Changing branch / main file / Python version / start command in
-  **Settings** triggers a rebuild; a new health check path only restarts
-  the app. Changing *Repository access* doesn't: redeploy to build with the
-  new credential.
+- **Settings** has one save: change fields in any section, and a bar at
+  the bottom lists them and saves them together (*Discard* drops them;
+  leaving the tab or the page asks first). Changing the repository, branch,
+  main file, Python version, build command, output directory or start
+  command rebuilds the app (*Save and rebuild*); a new health check path or
+  storage size only restarts it. Changing *Repository access* doesn't:
+  redeploy to build with the new credential.
 
 ### Moving to another repository
 
@@ -797,7 +802,7 @@ from the old one (or [rotate the webhook secret](#2-updating-your-app)):
 until then, a push to the old repository's branch still redeploys the app,
 from the new repository.
 
-![The Settings tab: tags, source, repository access, deploy webhook, polling, hibernation](images/user-app-settings.png)
+![The Settings tab: source, automatic deploys, runtime and storage, tags, danger zone](images/user-app-settings.png)
 
 ### Cloning an app, and changing its type
 
