@@ -43,3 +43,9 @@ export async function waitForAppState(request: APIRequestContext, id: string, st
     })
     .toBe(state);
 }
+
+/** Run an action of the app page's overflow menu ("More actions"). */
+export async function appAction(page: Page, name: string | RegExp) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name }).click();
+}
