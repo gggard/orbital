@@ -16,7 +16,7 @@ management, logs, automatic redeploys on push, and hibernation of idle apps.
 **[orbital project site →](https://gggard.github.io/orbital/)**
 
 <p align="center">
-  <img src="docs/images/console-apps.png" width="720" alt="Orbital console: apps list showing a running and a building app">
+  <img src="docs/images/console-apps.png" width="720" alt="Orbital console: the apps overview, with a failed build and a build in progress under Needs attention and the running apps below">
 </p>
 
 ## Capabilities

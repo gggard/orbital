@@ -362,7 +362,11 @@ demo mode fills in what a real install shows:
 - a named user;
 - realistic commits and build durations;
 - build and app logs;
-- CPU and memory history;
+- an app whose latest build failed (a dependency that doesn't resolve) while
+  the previous one still serves, and one whose build stays in progress: the
+  simulated reconciler's demo branches (`DEMO_FAILING_BRANCHES`,
+  `DEMO_SLOW_BRANCHES` in `e2e/local_platform.py`);
+- CPU and memory history, and restart counts;
 - `orbital.example.com` and `apps.example.com` as the platform's addresses.
 
 The spec seeds a small fleet of apps and saves each picture under a fixed

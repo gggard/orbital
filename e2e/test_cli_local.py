@@ -199,6 +199,10 @@ def test_failed_build_fails_the_job_with_exit_8(orbital):
     assert created.error["code"] == 8
     assert "build_failed" in created.error["message"]
     assert "pip install failed" in created.error["message"]
+    # the local platform's build log (local_app.py): the stages, then the error
+    log = orbital("builds", "logs", "broken-app").stdout
+    assert "--- fetch ---" in log and "--- buildkit ---" in log
+    assert "ERROR: simulated: pip install failed" in log
 
     # once fixed, the next deploy goes through
     assert (
@@ -207,6 +211,7 @@ def test_failed_build_fails_the_job_with_exit_8(orbital):
         ).code
         == 0
     )
+    assert "[build] pushed" in orbital("builds", "logs", "broken-app").stdout
 
 
 def test_wait_timeout_exit_7_leaves_the_deploy_running(orbital):
