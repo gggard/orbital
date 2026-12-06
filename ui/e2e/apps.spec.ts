@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
 import {
   appAction,
-  card,
   createAppViaApi,
   expectRunning,
   openTab,
+  settingsSection,
   stateChip,
   uniqueSlug,
+  unsavedBar,
 } from "./helpers";
 
 test.describe("New app dialog", () => {
@@ -61,10 +62,10 @@ test.describe("New app dialog", () => {
     await expect(page.getByRole("tab", { name: "Secrets" })).toHaveCount(0);
 
     await openTab(page, "Settings");
-    await expect(card(page, "Source").getByLabel("Build command (optional)")).toHaveValue(
+    await expect(settingsSection(page, "Source").getByLabel("Build command (optional)")).toHaveValue(
       "npm run build",
     );
-    await expect(card(page, "Source").getByLabel("Output directory")).toHaveValue("dist");
+    await expect(settingsSection(page, "Source").getByLabel("Output directory")).toHaveValue("dist");
   });
 
   test("deploys a Python web app from a framework template", async ({ page }) => {
@@ -95,14 +96,14 @@ test.describe("New app dialog", () => {
 
     // a new health path restarts the app; it survives a reload
     await openTab(page, "Settings");
-    const source = card(page, "Source");
+    const source = settingsSection(page, "Source");
     await source.getByLabel("Health check path").fill("/healthz");
-    await expect(source.getByText("saving restarts the app")).toBeVisible();
-    await source.getByRole("button", { name: "Save" }).click();
+    await expect(unsavedBar(page)).toContainText("saving restarts the app");
+    await unsavedBar(page).getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("settings saved — restart scheduled")).toBeVisible();
     await page.reload();
     await openTab(page, "Settings");
-    await expect(card(page, "Source").getByLabel("Health check path")).toHaveValue("/healthz");
+    await expect(settingsSection(page, "Source").getByLabel("Health check path")).toHaveValue("/healthz");
   });
 });
 
@@ -375,16 +376,17 @@ test.describe("persistent storage", () => {
     await expectRunning(page);
 
     await openTab(page, "Settings");
-    const storage = card(page, "Persistent storage");
+    const storage = settingsSection(page, "Runtime & storage");
     await expect(storage.getByLabel("Size")).toHaveValue("1Gi");
     await storage.getByLabel("Size").fill("512Mi");
     await expect(storage.getByText("can only grow (the volume has 1Gi)")).toBeVisible();
+    await expect(unsavedBar(page).getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await storage.getByLabel("Size").fill("2Gi");
-    await storage.getByRole("button", { name: "Grow" }).click();
-    await expect(page.getByText("volume grown — the app restarts on it")).toBeVisible();
+    await unsavedBar(page).getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("settings saved — restart scheduled")).toBeVisible();
     await expectRunning(page);
 
-    await page.getByRole("button", { name: "Delete this app" }).click();
+    await page.getByRole("button", { name: "Delete app" }).click();
     await expect(page.getByRole("dialog")).toContainText(
       "This also deletes its 2Gi volume and all the data on it.",
     );
@@ -404,12 +406,12 @@ test.describe("app settings", () => {
     await expectRunning(page);
 
     await openTab(page, "Settings");
-    const source = card(page, "Source");
-    await source.getByLabel("Repository").fill("https://github.com/streamlit/streamlit-hello");
+    const source = settingsSection(page, "Source");
+    await source.getByLabel("Repository", { exact: true }).fill("https://github.com/streamlit/streamlit-hello");
     await source.getByLabel("Main file").fill("Hello.py");
     await expect(source.getByText(/earlier builds can no longer be redeployed/)).toBeVisible();
-    await expect(card(page, "Repository access")).toContainText("https://github.com/streamlit/streamlit-hello");
-    await source.getByRole("button", { name: "Save" }).click();
+    await expect(source).toContainText("credentials for github.com over HTTPS");
+    await unsavedBar(page).getByRole("button", { name: "Save and rebuild" }).click();
     await expect(page.getByText("settings saved — rebuild scheduled")).toBeVisible();
 
     await expect
@@ -432,16 +434,19 @@ test.describe("app settings", () => {
     await expectRunning(page);
 
     await openTab(page, "Settings");
-    const source = card(page, "Source");
+    // two sections, one save
+    const source = settingsSection(page, "Source");
     await source.getByLabel("Branch").fill("develop");
     await source.getByLabel("Main file").fill("src/app.py");
-    await source.getByRole("button", { name: "Save" }).click();
+    const runtime = settingsSection(page, "Runtime & storage");
+    await runtime.getByLabel("Idle timeout (hours)").fill("2");
+    const bar = unsavedBar(page);
+    await expect(bar).toContainText(
+      "3 unsaved changes · Source › Branch, Main file · Runtime & storage › Idle timeout — saving rebuilds the app",
+    );
+    await bar.getByRole("button", { name: "Save and rebuild" }).click();
     await expect(page.getByText("settings saved — rebuild scheduled")).toBeVisible();
-
-    const hibernation = card(page, "Hibernation");
-    await hibernation.getByLabel("Idle timeout (hours)").fill("2");
-    await hibernation.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("hibernation settings saved")).toBeVisible();
+    await expect(bar).toBeHidden();
 
     // a source change rebuilds the app: a second build, then running again
     await expect
@@ -455,10 +460,88 @@ test.describe("app settings", () => {
     await openTab(page, "Overview");
     await expect(page.getByText("Sleeps after 2 h idle", { exact: false })).toBeVisible();
     await openTab(page, "Settings");
-    await expect(card(page, "Source").getByLabel("Branch")).toHaveValue("develop");
-    await expect(card(page, "Source").getByLabel("Main file")).toHaveValue("src/app.py");
-    await expect(card(page, "Hibernation").getByLabel("Idle timeout (hours)")).toHaveValue("2");
-    await expect(card(page, "Source").getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(settingsSection(page, "Source").getByLabel("Branch")).toHaveValue("develop");
+    await expect(settingsSection(page, "Source").getByLabel("Main file")).toHaveValue("src/app.py");
+    await expect(settingsSection(page, "Runtime & storage").getByLabel("Idle timeout (hours)")).toHaveValue("2");
+    await expect(unsavedBar(page)).toBeHidden();
+  });
+
+  test("asks before leaving the settings with unsaved changes", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("guard"),
+      repo_url: "https://github.com/acme/guard",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await openTab(page, "Settings");
+    const source = settingsSection(page, "Source");
+    await source.getByLabel("Main file").fill("other.py");
+    await expect(unsavedBar(page)).toContainText("Source › Main file — saving rebuilds the app");
+
+    // another tab of the page: stay, the change kept
+    await page.getByRole("tab", { name: "Builds", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+    await expect(dialog).toContainText("Your changes to Main file aren't saved.");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+    await expect(source.getByLabel("Main file")).toHaveValue("other.py");
+
+    // the browser asks before a reload; dismissed, the page stays as it is
+    let asked = false;
+    page.once("dialog", async (d) => {
+      asked = d.type() === "beforeunload";
+      await d.dismiss();
+    });
+    await page.reload({ timeout: 2_000 }).catch(() => undefined);
+    expect(asked).toBe(true);
+    await expect(source.getByLabel("Main file")).toHaveValue("other.py");
+
+    // an in-app link: discard and go
+    await page.getByRole("link", { name: "manage credentials" }).click();
+    await dialog.getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(/\/credentials$/);
+
+    // nothing was saved
+    await page.goto(`/apps/${app.id}`);
+    await openTab(page, "Settings");
+    await expect(settingsSection(page, "Source").getByLabel("Main file")).toHaveValue("streamlit_app.py");
+    await expect(unsavedBar(page)).toBeHidden();
+    // without changes, tabs switch at once
+    await openTab(page, "Builds");
+  });
+
+  test("automatic deploys: polling, and the last webhook delivery", async ({ page, request }) => {
+    const app = await createAppViaApi(request, {
+      slug: uniqueSlug("hook"),
+      repo_url: "https://github.com/acme/hook",
+    });
+    await page.goto(`/apps/${app.id}`);
+    await openTab(page, "Settings");
+    const deploys = settingsSection(page, "Automatic deploys");
+    await expect(deploys.getByRole("radio", { name: /Push webhook/ })).toBeChecked();
+    await expect(deploys).toContainText("Last delivery: none yet");
+
+    // a delivery to the webhook URL shows as the last one
+    const url = await deploys.getByRole("textbox", { name: "Webhook URL" }).inputValue();
+    const res = await request.post(new URL(url).pathname, {
+      headers: { "X-GitHub-Event": "ping" },
+      data: { zen: "hi" },
+    });
+    expect(res.status()).toBeLessThan(300);
+
+    await deploys.getByRole("radio", { name: /Webhook \+ polling/ }).check();
+    await deploys.getByLabel("Check interval (minutes)").fill("15");
+    await expect(deploys).toContainText("also checks main every 15 min");
+    const bar = unsavedBar(page);
+    await expect(bar).toContainText("Automatic deploys › Deploy on, Poll interval — applies at once");
+    await bar.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("settings saved", { exact: true })).toBeVisible();
+
+    await page.reload();
+    await openTab(page, "Settings");
+    await expect(deploys.getByRole("radio", { name: /Webhook \+ polling/ })).toBeChecked();
+    await expect(deploys.getByLabel("Check interval (minutes)")).toHaveValue("15");
+    await expect(deploys.getByTestId("last-delivery")).toContainText("ignored: not a push event");
   });
 
   test("secrets persist across a reload", async ({ page, request }) => {

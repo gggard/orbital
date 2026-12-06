@@ -24,6 +24,14 @@ export async function openTab(page: Page, name: string) {
   );
 }
 
+/** A section of the app's Settings tab (issue #405), by its title. */
+export const settingsSection = (page: Page, title: string): Locator =>
+  page.getByRole("region", { name: title, exact: true });
+
+/** The Settings tab's floating "unsaved changes" bar. */
+export const unsavedBar = (page: Page): Locator =>
+  page.getByRole("region", { name: "Unsaved changes" });
+
 /** Create an app through the API (through the console's proxy). */
 export async function createAppViaApi(
   request: APIRequestContext,
