@@ -17,6 +17,10 @@ export function changeSummary(changed: readonly FieldKey[]): string {
   return [...bySection].map(([s, labels]) => `${sectionTitle(s)} › ${labels.join(", ")}`).join(" · ");
 }
 
+/** The bar's background: each scheme's text colour, without its
+ *  transparency (the light scheme's is rgba(0, 0, 0, 0.87)). */
+export const BAR_BACKGROUND = { light: "#212121", dark: "#ffffff" } as const;
+
 const EFFECT_WORDS: Record<Effect, string> = {
   rebuild: "saving rebuilds the app",
   restart: "saving restarts the app",
@@ -65,21 +69,23 @@ export default function UnsavedChangesBar({
           role="region"
           aria-label="Unsaved changes"
           elevation={8}
-          sx={{
+          sx={(theme) => ({
             pointerEvents: "auto",
             width: { xs: "100%", sm: "auto" },
             maxWidth: { md: 900 },
             borderRadius: { xs: 0, sm: 2 },
-            // inverted: the text colour as background, in both colour schemes
-            bgcolor: "text.primary",
+            // inverted, in both colour schemes: opaque (the light scheme's
+            // text colour is translucent: the page showed through the bar)
+            bgcolor: BAR_BACKGROUND.light,
             color: "background.paper",
+            ...theme.applyStyles("dark", { bgcolor: BAR_BACKGROUND.dark }),
             px: 2,
             py: 1.25,
             display: "flex",
             flexWrap: { xs: "wrap", sm: "nowrap" },
             alignItems: "center",
             gap: 1.5,
-          }}
+          })}
         >
           <Box sx={{ flexGrow: 1, minWidth: 0 }} aria-live="polite">
             <Typography variant="body2">
