@@ -100,6 +100,26 @@ describe("BuildsTab", () => {
     expect(useBuildLogs).toHaveBeenLastCalledWith("a1", null);
   });
 
+  it("opens a running build only while the app builds, not from a stale list", () => {
+    builds = [makeBuild({ id: "b1" }), makeBuild({ id: "b2", phase: "running" })];
+    const { rerender } = render(<BuildsTab app={{ ...APP, state: "running" }} />);
+    // the cached list is behind the app: wait for it
+    expect(useBuildLogs).toHaveBeenLastCalledWith("a1", null);
+    builds = [makeBuild({ id: "b1" }), makeBuild({ id: "b2" })];
+    rerender(<BuildsTab app={{ ...APP, state: "running" }} />);
+    expect(useBuildLogs).toHaveBeenLastCalledWith("a1", null);
+    // a later build that does run opens no more: the reader has the list now
+    builds = [makeBuild({ id: "b1" }), makeBuild({ id: "b2", phase: "running" })];
+    rerender(<BuildsTab app={{ ...APP, state: "building" }} />);
+    expect(useBuildLogs).toHaveBeenLastCalledWith("a1", null);
+  });
+
+  it("opens the running latest build of a building app", () => {
+    builds = [makeBuild({ id: "b1" }), makeBuild({ id: "b2", phase: "running" })];
+    render(<BuildsTab app={{ ...APP, state: "building" }} />);
+    expect(useBuildLogs).toHaveBeenLastCalledWith("a1", "b2");
+  });
+
   it("opens a failed latest build's log, grouped by stage, with a skipped deploy", () => {
     builds = [
       makeBuild({ id: "b3", commit_message: "Add confidence band toggle" }),
