@@ -252,8 +252,18 @@ def _run(
     args: list[str], env: dict[str, str], deadline: _Deadline, stdin: bytes = b""
 ) -> subprocess.CompletedProcess[bytes]:
     """Run git until the deadline; then kill it with its helpers
-    (git-remote-https, ssh), which would otherwise keep its pipes open."""
-    proc = subprocess.Popen(
+    (git-remote-https, ssh), which would otherwise keep its pipes open.
+
+    CodeQL flags this as an "uncontrolled command line": the repository URL
+    and branch come from the request, by design (the New app dialog inspects
+    the repository a creator names). They can't change what runs: an argv
+    list, no shell; the URL after `--`, so never an option; both checked by
+    the API (`schemas._repo_url`, `schemas._branch`) before they get here;
+    and GIT_ALLOW_PROTOCOL allows https, http and ssh only (no `ext::`, no
+    `file://`). docs/ADMIN.md, "Rate limiting", records the dismissal."""
+    # NOSONAR below: the argument injection Sonar sees is ruled out above
+    # (argv list, URL after `--`, values validated, transports allow-listed)
+    proc = subprocess.Popen(  # NOSONAR
         args,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

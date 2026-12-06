@@ -98,7 +98,7 @@ def python_dependencies(paths: Collection[str], directory: str = ".") -> Depende
 # `import streamlit`, `import streamlit as st`, `import os, streamlit`,
 # `from streamlit import ...`, `from streamlit.x import ...`
 _STREAMLIT_IMPORT = re.compile(
-    rb"^[ \t]*(?:import[ \t]+[^\n#]*\bstreamlit\b|from[ \t]+streamlit(?:\.[\w.]+)?[ \t]+import\b)",
+    rb"^[ \t]*(?:import[ \t][^\n#]*\bstreamlit\b|from[ \t]+streamlit(?:\.[\w.]+)?[ \t]+import\b)",
     re.MULTILINE,
 )
 _MENTIONS_STREAMLIT = re.compile(rb"(?im)^[ \t\"']*streamlit\b")

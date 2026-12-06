@@ -468,7 +468,7 @@ function AppDetail() {
           onClose={() => setDeployingCommit(false)}
           onDeploy={(commit) => {
             setDeployingCommit(false);
-            act(() => deployApp(app.id, commit), `deploy of commit ${commit.slice(0, 12)} scheduled`);
+            void act(() => deployApp(app.id, commit), `deploy of commit ${commit.slice(0, 12)} scheduled`);
           }}
         />
       )}

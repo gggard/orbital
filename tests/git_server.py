@@ -198,6 +198,7 @@ def git_server(state: ServerState, pki: Path | None = None) -> Iterator[str]:
     server.daemon_threads = True
     if pki is not None:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(pki / "server.crt", pki / "server.key")
         server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)

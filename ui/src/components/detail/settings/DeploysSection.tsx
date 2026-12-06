@@ -132,7 +132,7 @@ export default function DeploysSection(
   else every = "few minutes";
 
   const copy = () => {
-    navigator.clipboard?.writeText(webhookUrl);
+    void navigator.clipboard?.writeText(webhookUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

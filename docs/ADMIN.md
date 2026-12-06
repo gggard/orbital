@@ -1134,7 +1134,12 @@ An app deleted since the backup comes back with a new, empty volume.
   plane contact the git host a creator names, as the git poll does, so a
   host reachable from the control plane but not from build pods answers it
   (reachable or not, never its content beyond file names and the first
-  bytes of a few Python and dependency files). This is defense-in-depth, not an
+  bytes of a few Python and dependency files). Code scanners (CodeQL's
+  "uncontrolled command line") flag the git command it runs, since the URL
+  and branch come from the request; that alert is dismissed as by design:
+  git gets an argument list (no shell) with the URL after `--`, both values
+  are validated first, and only the https, http and ssh transports are allowed
+  (`gitutil._run`). This is defense-in-depth, not an
   auth control — token/state entropy already makes brute force impractical
   on these routes — the goal is to stop a request flood from exhausting
   control-plane capacity or tripping the IdP's own rate limits (both

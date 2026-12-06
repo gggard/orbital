@@ -171,9 +171,9 @@ export function repoName(url: string): string {
   const path = url
     .trim()
     .replace(/\.git\/?$/, "")
-    .replace(/\/+$/, "")
     .replace(/^[a-z+]+:\/\/[^/]+\//i, "")
     .replace(/^[^@/]+@[^:/]+:/, "");
+  // trailing slashes only leave empty parts, dropped here
   const parts = path.split("/").filter(Boolean);
   return parts.length >= 2 ? parts.slice(-2).join("/") : url;
 }

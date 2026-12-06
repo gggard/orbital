@@ -25,17 +25,32 @@ const MAX_SLUG_LENGTH = 63;
 /** The slug a repository's name suggests ("" if none): its last path
  * segment without .git, lowercase, other characters as single dashes;
  * none until the URL is a whole repository URL. */
+/** `s` without `ch` at its end (a loop, not a regex: no backtracking). */
+export function trimEnd(s: string, ch: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === ch) end--;
+  return s.slice(0, end);
+}
+
+/** `s` without `ch` at either end. */
+const trimBoth = (s: string, ch: string): string => {
+  let start = 0;
+  while (start < s.length && s[start] === ch) start++;
+  return trimEnd(s.slice(start), ch);
+};
+
 export function slugFromRepo(url: string): string {
   // a half-typed URL ("https://github.com/") would name the app after its host
   if (!isRepoUrl(url.trim())) return "";
-  const last = url.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "";
-  const slug = last
-    .replace(/\.git$/i, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, MAX_SLUG_LENGTH)
-    .replace(/-+$/, "");
+  const last = trimEnd(url.trim(), "/").split(/[/:]/).pop() ?? "";
+  const words = trimBoth(
+    last
+      .replace(/\.git$/i, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-"),
+    "-",
+  );
+  const slug = trimEnd(words.slice(0, MAX_SLUG_LENGTH), "-");
   return SLUG_RE.test(slug) ? slug : "";
 }
 

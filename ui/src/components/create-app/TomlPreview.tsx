@@ -67,7 +67,7 @@ export function TomlPreview({ open, toml }: Readonly<{ open: boolean; toml: stri
           startIcon={copied ? <CheckIcon /> : <ContentCopyIcon />}
           sx={{ position: "absolute", top: 8, right: 8 }}
           onClick={() => {
-            navigator.clipboard?.writeText(toml);
+            void navigator.clipboard?.writeText(toml);
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           }}

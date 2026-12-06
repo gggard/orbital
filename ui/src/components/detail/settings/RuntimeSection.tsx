@@ -68,8 +68,8 @@ function PersistentStorage(props: Readonly<SectionProps>) {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
         {app.storage_size ? (
           <>
-            A <b>{app.storage_size}</b> volume of the app&apos;s own, at <b>{DATA_DIR}</b> (
-            <code>$ORBITAL_DATA_DIR</code>). Its files survive restarts, redeploys and hibernation;
+            A <b>{app.storage_size}</b> volume of the app&apos;s own, at <b>{DATA_DIR}</b>{" "}
+            (<code>$ORBITAL_DATA_DIR</code>). Its files survive restarts, redeploys and hibernation;
             deleting the app deletes them.
           </>
         ) : (
