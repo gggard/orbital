@@ -56,6 +56,10 @@ describe("slugFromRepo", () => {
     ["https://github.com/acme/--odd--name--", "odd-name"],
     ["https://github.com/acme/___", ""],
     ["", ""],
+    // half-typed: never the host's name
+    ["https://github.com/", ""],
+    ["https://github.com", ""],
+    ["git@github.com:", ""],
   ])("%s → %j", (url, slug) => expect(slugFromRepo(url)).toBe(slug));
 
   it("keeps to 63 characters, without a trailing dash", () => {

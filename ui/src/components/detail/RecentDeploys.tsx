@@ -173,7 +173,7 @@ export default function RecentDeploys({
   /** after a rollback was scheduled (or refused), with a message for the user */
   onRolledBack?: (message: string) => void;
 }>) {
-  const { data: builds, mutate } = useBuilds(app.id);
+  const { data: builds, mutate } = useBuilds(app.id, app.state);
   const [confirm, setConfirm] = useState<BuildOut | null>(null);
   const rows = [...(builds ?? [])].reverse().slice(0, RECENT_BUILDS);
 

@@ -450,7 +450,7 @@ export default function OverviewTab({
   readOnly?: boolean;
   onRolledBack?: (message: string) => void;
 }>) {
-  const { data: builds } = useBuilds(app.id);
+  const { data: builds } = useBuilds(app.id, app.state);
   return (
     <Box
       sx={{

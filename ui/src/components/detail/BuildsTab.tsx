@@ -109,7 +109,7 @@ export default function BuildsTab({
   /** after a rollback or retry was scheduled (or refused), with a message for the user */
   readonly onRolledBack?: (message: string) => void;
 }) {
-  const { data: builds, mutate } = useBuilds(app.id);
+  const { data: builds, mutate } = useBuilds(app.id, app.state);
   // undefined: not chosen yet (the latest build opens when it failed or runs)
   const [selected, setSelected] = useState<string | null | undefined>(undefined);
   const [confirm, setConfirm] = useState<BuildOut | null>(null);

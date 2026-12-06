@@ -23,8 +23,11 @@ export const SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_SLUG_LENGTH = 63;
 
 /** The slug a repository's name suggests ("" if none): its last path
- * segment without .git, lowercase, other characters as single dashes. */
+ * segment without .git, lowercase, other characters as single dashes;
+ * none until the URL is a whole repository URL. */
 export function slugFromRepo(url: string): string {
+  // a half-typed URL ("https://github.com/") would name the app after its host
+  if (!isRepoUrl(url.trim())) return "";
   const last = url.trim().replace(/\/+$/, "").split(/[/:]/).pop() ?? "";
   const slug = last
     .replace(/\.git$/i, "")

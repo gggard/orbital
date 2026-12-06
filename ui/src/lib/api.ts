@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import useSWR from "swr";
 import type { components } from "./api-schema";
 import type {
@@ -116,10 +117,21 @@ export const useApp = (id: string) =>
     shouldRetryOnError: false,
   });
 
-export const useBuilds = (id: string) =>
-  useSWR<BuildOut[]>(`/api/v1/apps/${id}/builds`, jsonFetcher, {
+/** The app's builds. Pass the app's state: a change of it (a build ending,
+ * a deploy starting) refetches at once, instead of up to 5 s later. */
+export function useBuilds(id: string, appState?: string) {
+  const swr = useSWR<BuildOut[]>(`/api/v1/apps/${id}/builds`, jsonFetcher, {
     refreshInterval: 5000,
   });
+  const { mutate } = swr;
+  const seen = useRef(appState);
+  useEffect(() => {
+    if (appState === seen.current) return;
+    seen.current = appState;
+    void mutate();
+  }, [appState, mutate]);
+  return swr;
+}
 
 export const useAppLogs = (id: string, follow: boolean, tail = 500) =>
   useSWR<string>(`/api/v1/apps/${id}/logs?tail=${tail}`, textFetcher, {
