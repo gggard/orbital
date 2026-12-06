@@ -82,10 +82,18 @@ export function chunkLines(lines: readonly LogLine[], offset = 0): Chunk[] {
     while (i < lines.length && lines[i].error === error) i++;
     const run = lines.slice(start, i).map((l) => l.text);
     // pre-wrap drops a block's final line break: a final empty line needs another
-    const text = run.join("\n") + (run.length > 1 && run[run.length - 1] === "" ? "\n" : "");
+    const text = run.join("\n") + (run.length > 1 && run.at(-1) === "" ? "\n" : "");
     chunks.push({ start: start + offset, error, text });
   }
   return chunks;
+}
+
+/** An error's message: an Error's message, a string as is, anything else as JSON. */
+function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null) return JSON.stringify(error);
+  return String(error as number | boolean | bigint | symbol | null | undefined);
 }
 
 // plain elements, styled by the section's CSS
@@ -198,7 +206,8 @@ function SectionBody({ id, section }: { readonly id: string; readonly section: L
   // the end of a long section, from its first error on when it failed earlier
   const firstError = section.status === "failed" ? section.lines.findIndex((l) => l.error) : -1;
   const tail = Math.max(0, section.lines.length - LINE_LIMIT);
-  const hidden = showAll ? 0 : firstError >= 0 ? Math.min(tail, Math.max(0, firstError - 20)) : tail;
+  let hidden = 0;
+  if (!showAll) hidden = firstError >= 0 ? Math.min(tail, Math.max(0, firstError - 20)) : tail;
   const chunks = useMemo(
     () => chunkLines(hidden ? section.lines.slice(hidden) : section.lines, hidden),
     [section.lines, hidden],
@@ -339,7 +348,7 @@ export default function BuildLog({
   if (error && text === undefined) {
     body = (
       <Box role="alert" sx={{ p: 2, color: logColors.errorFg }}>
-        {`Couldn't load the log: ${error instanceof Error ? error.message : String(error)}`}
+        {`Couldn't load the log: ${errorText(error)}`}
       </Box>
     );
   } else if (text === undefined) {
