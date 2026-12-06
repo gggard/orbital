@@ -6,7 +6,8 @@ Run by make_fixture.py with that release's own Python environment, so
 release's HTTP API; what the reconciler does on a cluster (builds, scans,
 view events) is written with the release's own ORM models, as its
 reconciler would have. Only API fields and model attributes that exist
-since v0.1.0 are used, so one script seeds every release.
+since v0.1.0 are used, so one script seeds every release; a column a later
+release's reconciler always writes is set only where the release has it.
 
 Usage: python seed_release.py <control-plane-url> <database-url> <expectations.json>
 """
@@ -98,6 +99,8 @@ def main(url: str, db_url: str, out: str) -> None:
         with Session.begin() as s:
             app = s.scalars(select(App).where(App.slug == slug)).one()
             build = Build(app_id=app.id, commit_sha=("f" if fail else "a") * 40)
+            if hasattr(Build, "repo_url"):  # since 0.6.0: the repository fetched
+                build.repo_url = app.repo_url
             s.add(build)
             s.flush()
             build.finished_at = datetime.now(UTC)
@@ -109,6 +112,8 @@ def main(url: str, db_url: str, out: str) -> None:
                 build.phase = BuildPhase.succeeded
                 build.image = app.current_image = f"registry.local/apps/{app.id}:{build.id}"
                 app.state = AppState.running
+                if hasattr(App, "deployed_build_id"):  # since 0.6.0
+                    app.deployed_build_id = build.id
             return build.id
 
     reconcile("sales-dashboard")
