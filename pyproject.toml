@@ -5,7 +5,7 @@ description = "Self-hosted Streamlit hosting platform on Kubernetes"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 dependencies = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.165.1",
     # fastapi's built-in telemetry calls opentelemetry._logs.get_logger with
     # four arguments; opentelemetry-api 1.46.0 made that a one-argument
     # shim (the API moved to opentelemetry.logs), and every request failed
