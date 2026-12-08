@@ -34,7 +34,7 @@ dev = [
     "httpx>=0.29.0",
     "ruff>=0.17.6",
     "mypy>=2.4.1",
-    "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
+    "schemathesis>=4.35.0",  # API fuzz testing (tests/test_api_fuzz.py)
     "pyyaml>=6.0.4",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
     "mutmut>=3.3",
 ]
