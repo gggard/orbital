@@ -12,7 +12,7 @@ dependencies = [
     # with a TypeError. Lift once fastapi uses the new module.
     "opentelemetry-api>=1.44.0,<1.46",
     "uvicorn[standard]>=0.55.0",
-    "sqlalchemy>=2.1.9",
+    "sqlalchemy>=2.1.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "kubernetes>=37.0.3",
