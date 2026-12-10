@@ -1594,6 +1594,27 @@
         }
       }
     },
+    "/api/v1/platform": {
+      "get": {
+        "tags": [
+          "platform"
+        ],
+        "summary": "Platform",
+        "operationId": "platform_api_v1_platform_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metrics": {
       "get": {
         "tags": [
@@ -4385,6 +4406,145 @@
           "delete"
         ],
         "title": "PendingAction"
+      },
+      "PlatformAppResources": {
+        "properties": {
+          "cpu_request": {
+            "type": "string",
+            "title": "Cpu Request"
+          },
+          "cpu_limit": {
+            "type": "string",
+            "title": "Cpu Limit"
+          },
+          "memory_request": {
+            "type": "string",
+            "title": "Memory Request"
+          },
+          "memory_limit": {
+            "type": "string",
+            "title": "Memory Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu_request",
+          "cpu_limit",
+          "memory_request",
+          "memory_limit"
+        ],
+        "title": "PlatformAppResources",
+        "description": "Every app's container resources (Kubernetes quantities)."
+      },
+      "PlatformGitPoll": {
+        "properties": {
+          "default_interval_seconds": {
+            "type": "integer",
+            "title": "Default Interval Seconds"
+          },
+          "min_interval_seconds": {
+            "type": "integer",
+            "title": "Min Interval Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "default_interval_seconds",
+          "min_interval_seconds"
+        ],
+        "title": "PlatformGitPoll"
+      },
+      "PlatformHibernation": {
+        "properties": {
+          "default_seconds": {
+            "type": "integer",
+            "title": "Default Seconds"
+          },
+          "max_seconds": {
+            "type": "integer",
+            "title": "Max Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "default_seconds",
+          "max_seconds"
+        ],
+        "title": "PlatformHibernation"
+      },
+      "PlatformOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "app_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "App Types"
+          },
+          "python_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Python Versions"
+          },
+          "default_python_version": {
+            "type": "string",
+            "title": "Default Python Version"
+          },
+          "app_url_template": {
+            "type": "string",
+            "title": "App Url Template"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/PlatformStorage"
+          },
+          "app_resources": {
+            "$ref": "#/components/schemas/PlatformAppResources"
+          },
+          "hibernation": {
+            "$ref": "#/components/schemas/PlatformHibernation"
+          },
+          "git_poll": {
+            "$ref": "#/components/schemas/PlatformGitPoll"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "app_types",
+          "python_versions",
+          "default_python_version",
+          "app_url_template",
+          "storage",
+          "app_resources",
+          "hibernation",
+          "git_poll"
+        ],
+        "title": "PlatformOut",
+        "description": "What this platform offers apps: the facts a client (an agent writing\nan orbital.toml, the CLI) needs, and nothing internal (no hostnames of\nthe cluster, the registry or the identity provider)."
+      },
+      "PlatformStorage": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "max_size": {
+            "type": "string",
+            "title": "Max Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "max_size"
+        ],
+        "title": "PlatformStorage"
       },
       "RemoteErrorKind": {
         "type": "string",

@@ -11,6 +11,7 @@ learned the hard way. Keep it current when you change how things work.
 |---|---|
 | `src/orbital/` | control plane: FastAPI API (`api/`), reconciler and Kubernetes objects (`k8s/`), models, migrations (`db.py`), backup/restore (`backup.py`), leader lock (`leader.py`) |
 | `cli/` | the `orbital` CLI (`orbital-client` on PyPI), its own package and lockfile |
+| `cli/src/orbital_cli/skills/orbital-platform/` | the agent skill for *using* Orbital, shipped in the CLI's wheel (`orbital skill install`; docs/AI-AGENTS.md) |
 | `ui/` | the console (Next.js); its API types are generated from `ui/openapi.json` |
 | `deploy/chart/orbital/` | the Helm chart |
 | `e2e/` | end-to-end tests: local tier (real CLI, simulated cluster: `local_platform.py`) and cluster tier (minikube in CI) |
@@ -53,6 +54,12 @@ together with the code:
 - **Pod Security exceptions** for generated manifests and the chart are
   listed in `tests/test_manifest_policy.py` / `tests/test_chart.py` and the
   table in docs/ADMIN.md.
+- **The `orbital-platform` agent skill** follows the CLI:
+  `cli/tests/test_skill.py` checks that every `orbital ...` line in it
+  names a real command and real options, and that its exit codes, app
+  states and `orbital.toml` keys are the code's. `references/commands.md`
+  is generated (`make skill-doc`). A change to a command, an exit code, an
+  app state or `TYPE_KEYS` updates the skill in the same PR.
 - **Release version strings** must all agree (`tests/test_versions.py`).
 - **Snapshots** of the reconciler's lifecycle and the Kubernetes objects
   (`tests/snapshots/`): a change to what the reconciler writes or to a

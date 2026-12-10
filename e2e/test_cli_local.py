@@ -344,6 +344,34 @@ def test_agent_conventions(orbital, tmp_path):
     assert orbital("health").code == 0
 
 
+def test_what_an_agent_reads_first(orbital, tmp_path):
+    """The skill's "Before anything" steps, against a real control plane:
+    the versions match, the platform's facts, and the skill installs."""
+    from orbital_cli import __version__
+
+    version = orbital("version")
+    assert version.code == 0, version.stderr
+    assert (version.json["cli"], version.json["match"]) == (__version__, True)
+    assert version.stderr == ""
+
+    facts = orbital("platform")
+    assert facts.code == 0, facts.stderr
+    assert facts.json["version"] == __version__
+    assert facts.json["default_python_version"] in facts.json["python_versions"]
+    assert "{slug}" in facts.json["app_url_template"]
+
+    # an app's URL is the template's
+    created = orbital("apps", "create", "facts", "--repo", "https://github.com/x/y")
+    assert created.json["url"] == facts.json["app_url_template"].replace("{slug}", "facts")
+
+    installed = orbital("skill", "install", "--dir", str(tmp_path / "skills"))
+    assert installed.code == 0, installed.stderr
+    assert installed.json["version_check"]["match"] is True
+    skill = tmp_path / "skills" / "orbital-platform"
+    assert (skill / "SKILL.md").read_text() == orbital("skill", "show").stdout
+    assert (skill / "references" / "commands.md").is_file()
+
+
 def test_git_credentials_never_echo_their_secret(orbital, tmp_path):
     """A CI job stores a token from its secret store, through the
     environment: no argument holds it, and no output ever shows it again

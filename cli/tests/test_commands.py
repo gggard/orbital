@@ -901,11 +901,14 @@ def test_whoami(cli, api):
 
 def test_version_and_health(cli, api):
     api.on("GET", "/healthz", {"status": "ok", "version": "0.1.0"})
-    assert json.loads(cli("version").stdout) == {
+    result = cli("version")
+    assert json.loads(result.stdout) == {
         "cli": __version__,
         "platform": "0.1.0",
+        "match": False,
         "url": "http://localhost:8000",
     }
+    assert "warning: this CLI is" in result.stderr and "orbital-client==0.1.*" in result.stderr
     assert "ok" in cli("-o", "table", "health").stdout
 
 

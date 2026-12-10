@@ -62,6 +62,7 @@ What each kind of caller gets, for an app owned by `owner_groups`. ✅ = the req
 |---|---|---|
 | `GET /api/v1/me` | authenticated | your identity and role |
 | `GET /api/v1/groups` | authenticated | group directory for pickers |
+| `GET /api/v1/platform` | authenticated | what the platform offers apps |
 | `GET /api/v1/me/tokens` | authenticated | lists only your tokens |
 | `POST /api/v1/me/tokens` | authenticated | token gets your current groups |
 | `GET /api/v1/apps` | authenticated | lists only apps you can see |

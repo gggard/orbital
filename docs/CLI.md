@@ -254,6 +254,11 @@ its secret); `git_credential = ""` means none.
 
 ## Using the CLI from an AI agent
 
+To set an agent up, install the **`orbital-platform` skill** that ships
+with the CLI (`orbital skill install`): it teaches the agent the commands,
+`orbital.toml`, troubleshooting and safety rules. See
+[Using Orbital from AI agents](AI-AGENTS.md).
+
 The CLI is designed so an agent can drive it without scraping text:
 
 - Output is JSON whenever stdout isn't a terminal (or with `-o json`):
@@ -288,7 +293,7 @@ orbital status my-app | jq -r .state             # -> running
 orbital deploy my-app --wait --timeout 10m
 case $? in
   0) echo "live" ;;
-  8) orbital builds logs my-app --tail 100 ;;    # build/rollout failed: inspect
+  8) orbital builds logs my-app | tail -n 100 ;; # build/rollout failed: inspect
   5) orbital wait my-app ;;                      # a build was already running
 esac
 ```
@@ -491,6 +496,16 @@ it's for one app. See [Private repositories](#private-repositories).
 | `orbital tokens create NAME [--ttl-days N]` | Create a token and print it **once**. In table mode only the secret goes to stdout, so `T=$(orbital -o table tokens create ci)` works |
 | `orbital tokens revoke ID [--yes]` | Revoke a token, effective immediately |
 
+### Agent skill
+
+| Command | Description |
+|---|---|
+| `orbital skill install [--user\|--dir DIR]` | Install the `orbital-platform` skill in `./.claude/skills/` (default), `~/.claude/skills/` (`--user`) or `DIR`. Replaces an earlier copy of the skill, never anything else; warns when the platform's version differs |
+| `orbital skill show [FILE]` | Print the skill's `SKILL.md`, or one of its files (`references/troubleshooting.md`) |
+| `orbital skill path` | Where the packaged skill is |
+
+See [Using Orbital from AI agents](AI-AGENTS.md).
+
 ### Admin (admin role only)
 
 | Command | Description |
@@ -504,7 +519,8 @@ it's for one app. See [Private repositories](#private-repositories).
 
 | Command | Description |
 |---|---|
-| `orbital version` | CLI version and, if reachable, the platform version |
+| `orbital version` | CLI version and, if reachable, the platform version; warns on stderr when they're different releases (major or minor version) |
+| `orbital platform` | What the platform offers apps: Python versions, app URL template, storage, CPU and memory, hibernation and git-poll limits |
 | `orbital health` | Check `GET /healthz` (exit 0 if healthy) |
 | `orbital completion bash\|zsh\|fish` | Print a shell-completion script |
 

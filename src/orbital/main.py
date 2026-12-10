@@ -14,6 +14,7 @@ from .api import (
     auth,
     authz,
     credentials,
+    platform_info,
     prometheus,
     repos,
     tokens,
@@ -67,6 +68,7 @@ app.include_router(apps.router)
 app.include_router(auth.router)
 app.include_router(authz.router)
 app.include_router(credentials.router)
+app.include_router(platform_info.router)
 app.include_router(prometheus.router)
 app.include_router(repos.router)
 app.include_router(tokens.router)
