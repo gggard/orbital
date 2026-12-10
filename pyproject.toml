@@ -5,21 +5,21 @@ description = "Self-hosted Streamlit hosting platform on Kubernetes"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
 dependencies = [
-    "fastapi>=0.165.0",
+    "fastapi>=0.165.1",
     # fastapi's built-in telemetry calls opentelemetry._logs.get_logger with
     # four arguments; opentelemetry-api 1.46.0 made that a one-argument
     # shim (the API moved to opentelemetry.logs), and every request failed
     # with a TypeError. Lift once fastapi uses the new module.
     "opentelemetry-api>=1.44.0,<1.46",
     "uvicorn[standard]>=0.55.0",
-    "sqlalchemy>=2.1.9",
+    "sqlalchemy>=2.1.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "kubernetes>=37.0.3",
     "jinja2>=3.1.6",
     "python-multipart>=0.0.34",
     "httpx>=0.29.0",
-    "certifi>=2024.2.2",  # trusted CA bundle (orbital.tls)
+    "certifi>=2026.11.20",  # trusted CA bundle (orbital.tls)
     "itsdangerous>=2.2",
     "pyjwt[crypto]>=2.15.1",
     "cryptography>=50.0.2",
@@ -34,9 +34,9 @@ dev = [
     "httpx>=0.29.0",
     "ruff>=0.17.6",
     "mypy>=2.4.1",
-    "schemathesis>=4.34.4",  # API fuzz testing (tests/test_api_fuzz.py)
+    "schemathesis>=4.35.0",  # API fuzz testing (tests/test_api_fuzz.py)
     "pyyaml>=6.0.4",  # Helm chart tests parse rendered manifests (tests/test_chart.py)
-    "mutmut>=3.3",
+    "mutmut>=3.10.0",
 ]
 docs = [
     "mkdocs-material>=9.8.2",
