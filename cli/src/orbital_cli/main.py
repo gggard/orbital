@@ -177,6 +177,7 @@ def _register() -> None:
         apps,
         auth,
         credentials,
+        mcp_server,
         misc,
         observe,
         platform,
@@ -195,6 +196,7 @@ def _register() -> None:
         platform,
         tokens,
         skill,
+        mcp_server,
         admin,
         misc,
     )

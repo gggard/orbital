@@ -85,7 +85,7 @@ cli-typecheck:
 # End-to-end tests (e2e/README.md). Local tier: the real CLI binary against a
 # real control plane, Kubernetes simulated. Cluster tier: needs ORBITAL_E2E_URL.
 e2e-local:
-	$(VENV)/bin/pytest e2e/test_cli_local.py -v -p no:cacheprovider
+	$(VENV)/bin/pytest e2e/test_cli_local.py e2e/test_mcp_local.py -v -p no:cacheprovider
 
 e2e-cluster:
 	$(VENV)/bin/pytest e2e/test_cli_cluster.py -v -p no:cacheprovider
