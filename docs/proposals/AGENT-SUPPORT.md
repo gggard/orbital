@@ -161,7 +161,7 @@ orbital mcp [--read-only] [--allow-delete] [--profile P]
   instructions, a short version of the skill's core loop and safety rules,
   taken from a marked section of SKILL.md so the two can't disagree.
 
-Setup, as it would appear in docs/AGENTS.md:
+Setup, as it would appear in docs/AI-AGENTS.md:
 
 ```bash
 claude mcp add orbital-platform -e ORBITAL_URL=https://orbital.example.com -- orbital mcp
@@ -267,9 +267,10 @@ URLs are formed. A new read-only endpoint, for any signed-in user:
   "default_python_version": "3.12",
   "app_url_template": "https://{slug}.apps.example.com",
   "storage": {"enabled": true, "max_size": "10Gi"},
-  "app_limits": {"cpu": "1", "memory": "2Gi"},
-  "hibernation": {"default_seconds": 3600, "max_seconds": 604800},
-  "git_poll": {"default_interval_seconds": 300, "min_interval_seconds": 60}
+  "app_resources": {"cpu_request": "250m", "cpu_limit": "1",
+                    "memory_request": "512Mi", "memory_limit": "2Gi"},
+  "hibernation": {"default_seconds": 43200, "max_seconds": 604800},
+  "git_poll": {"default_interval_seconds": 600, "min_interval_seconds": 60}
 }
 ```
 
@@ -398,7 +399,9 @@ beyond the subscription.
 
 ## 7. Documentation and release
 
-- **docs/AGENTS.md**, "Using Orbital from AI agents", in the site's
+- **docs/AI-AGENTS.md** (not `docs/AGENTS.md`: coding agents read any
+  `AGENTS.md` as instructions for its directory), "Using Orbital from AI
+  agents", in the site's
   navigation: which part for which agent (a coding agent with a shell: CLI
   and skill; a chat app or IDE assistant: MCP server and skill), install
   and configuration for each, a dedicated token, the tool list, and the
@@ -419,7 +422,7 @@ beyond the subscription.
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 1 | `GET /api/v1/platform` and `orbital platform` (§4.4), the version check in `orbital version` and `orbital skill install` (§4.5), the skill (§3.1, §5), `make skill-doc`, `cli/tests/test_skill.py`, `orbital skill install/show`, docs/AGENTS.md | the endpoint has its tests and permission entry; `make cli-test` checks the skill; it installs from a wheel built in CI |
+| 1 | `GET /api/v1/platform` and `orbital platform` (§4.4), the version check in `orbital version` and `orbital skill install` (§4.5), the skill (§3.1, §5), `make skill-doc`, `cli/tests/test_skill.py`, `orbital skill install/show/path`, docs/AI-AGENTS.md | the endpoint has its tests and permission entry; `make cli-test` checks the skill; it installs from a wheel built in CI |
 | 2 | `orbital mcp` with the read tools and `--read-only`, the `mcp` extra, unit and e2e tests, tool snapshot | a desktop chat app can diagnose a failed build on the local platform |
 | 3 | The write tools and their guardrails, `orbital_wait` with progress | the e2e test deploys, rolls back and refuses an unpinning deploy |
 | 4 | Plugin marketplace (skill and server), release zip, versions in `test_versions.py`, CLI image with the extra | the next release ships both through every channel |
