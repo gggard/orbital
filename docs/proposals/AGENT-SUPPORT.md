@@ -1,6 +1,7 @@
 # Proposal: agent support — an `orbital` skill and a local MCP server
 
-Status: **draft**, for discussion. Nothing here is implemented yet.
+Status: **draft**, decisions of the first review recorded (§9). Nothing
+here is implemented yet.
 
 ## 1. Why
 
@@ -28,7 +29,7 @@ way to look.
 
 This proposal answers both, in two parts that share their content:
 
-1. **An agent skill**, `orbital`: a `SKILL.md` file with a short
+1. **An agent skill**, `orbital-platform`: a `SKILL.md` file with a short
    description the agent reads at startup, and a body plus reference files
    it loads only when a task is about Orbital. Claude Code, the Claude apps
    and the Claude API read skills, and other coding agents read the same
@@ -36,8 +37,11 @@ This proposal answers both, in two parts that share their content:
 2. **A local MCP server**, `orbital mcp`: a subcommand of the CLI that
    speaks the Model Context Protocol on stdin/stdout, so any MCP client
    (desktop chat apps, IDE assistants, coding agents) can call Orbital as
-   tools. It runs on the person's machine with their token, reuses the
-   CLI's client, and needs no change to the control plane.
+   tools. It runs on the person's machine with their token and reuses the
+   CLI's client.
+
+The control plane gains one read-only endpoint, `GET /api/v1/platform`, so
+both parts can learn the facts of the platform they talk to (§4.4).
 
 ## 2. Goals and non-goals
 
@@ -62,18 +66,20 @@ This proposal answers both, in two parts that share their content:
   shows demand; nothing here blocks it, and the tools of §4 would carry over.
 - Skills or tools for developing Orbital itself. AGENTS.md covers that.
 - Minting API tokens or creating git credentials from an agent (§4.3).
-- Admin operations beyond the read-only `orbital admin` commands.
+- Admin content: no admin commands in the skill, no admin tools in the
+  server. Admins use the console and the CLI directly.
 
 ## 3. Part 1: the skill
 
 ### 3.1 Content
 
-**One skill, named `orbital`**, rather than several (deploy, troubleshoot,
-admin...). Skills that overlap compete to trigger; one skill with a precise
+**One skill, named `orbital-platform`**, rather than several (deploy,
+troubleshoot...). A skill's name is global to an agent, so the longer name
+avoids clashing with any other "orbital". Skills that overlap compete to trigger; one skill with a precise
 description and progressive disclosure triggers reliably.
 
 ```
-orbital/
+orbital-platform/
 ├── SKILL.md                  # < 300 lines: when to use, setup, the core loop, safety rules
 └── references/
     ├── manifest.md           # orbital.toml per app type, repository detection, apply --dry-run
@@ -84,7 +90,7 @@ orbital/
 
 **SKILL.md**
 
-- *Frontmatter.* `name: orbital`; a description naming the triggers:
+- *Frontmatter.* `name: orbital-platform`; a description naming the triggers:
   "Deploy, update, debug and roll back apps on an Orbital platform:
   Streamlit, Python and static sites, `orbital.toml`, build failures,
   secrets, private repositories. Use when the user mentions Orbital,
@@ -100,8 +106,9 @@ orbital/
   `apply --wait`), verify (`status`, the URL); on exit 8, read
   `builds logs --tail` and consult troubleshooting.md.
 - *Safety rules* (§5).
-- *Platform facts are discovered, not assumed*: storage availability, the
-  Python versions, the app domain (§9, question 3).
+- *Platform facts are discovered, not assumed*: the Python versions,
+  storage, the apps' URLs and limits come from `orbital platform` or the
+  `orbital_platform` tool (§4.4), never from the skill's examples.
 
 **troubleshooting.md** is the part agents need most, and it's grounded in
 the code: each `AppState` (`build_failed`, `deploy_failed`, `sleeping`...)
@@ -116,15 +123,15 @@ an agent that has the CLI, the MCP server, or both.
 
 ### 3.2 Delivery
 
-The skill's single source is `cli/src/orbital_cli/skills/orbital/`, shipped
+The skill's single source is `cli/src/orbital_cli/skills/orbital-platform/`, shipped
 as package data in the `orbital-client` wheel, so it always has the CLI's
 version.
 
 | Channel | For | How |
 |---|---|---|
-| **The CLI** | any agent with a shell | `orbital skill install` writes the skill into `.claude/skills/orbital/` (project, default) or `~/.claude/skills/` (`--user`), or `--dir PATH` for another agent's skills directory. `orbital skill show` prints SKILL.md, so an agent without skill support can be told "run `orbital skill show` first". |
-| **Claude Code plugin** | Claude Code users | A marketplace manifest at the repository root (`.claude-plugin/marketplace.json`) with an `orbital` plugin that bundles the skill **and** registers the MCP server (`orbital mcp`): `/plugin marketplace add gggard/orbital`, then `/plugin install orbital@orbital`. Check the plugin format when implementing; if a plugin can't point at a path inside `cli/`, keep a copy and have `test_skill.py` check they're identical. |
-| **Release asset** | Claude apps and the Claude API | The Release workflow zips the skill as `orbital-skill-X.Y.Z.zip` and attaches it to the GitHub Release, for upload in the Claude app's skill settings (or org-wide by an admin) or to the Skills API. |
+| **The CLI** | any agent with a shell | `orbital skill install` writes the skill into `.claude/skills/orbital-platform/` (project, default) or `~/.claude/skills/` (`--user`), or `--dir PATH` for another agent's skills directory. `orbital skill show` prints SKILL.md, so an agent without skill support can be told "run `orbital skill show` first". |
+| **Claude Code plugin** | Claude Code users | A marketplace manifest at the repository root (`.claude-plugin/marketplace.json`) with an `orbital-platform` plugin that bundles the skill **and** registers the MCP server (`orbital mcp`): `/plugin marketplace add gggard/orbital`, then `/plugin install orbital-platform@orbital`. Check the plugin format when implementing; if a plugin can't point at a path inside `cli/`, keep a copy and have `test_skill.py` check they're identical. |
+| **Release asset** | Claude apps and the Claude API | The Release workflow zips the skill as `orbital-platform-skill-X.Y.Z.zip` and attaches it to the GitHub Release, for upload in the Claude app's skill settings (or org-wide by an admin) or to the Skills API. |
 
 ## 4. Part 2: the local MCP server
 
@@ -157,7 +164,7 @@ orbital mcp [--read-only] [--allow-delete] [--profile P]
 Setup, as it would appear in docs/AGENTS.md:
 
 ```bash
-claude mcp add orbital -e ORBITAL_URL=https://orbital.example.com -- orbital mcp
+claude mcp add orbital-platform -e ORBITAL_URL=https://orbital.example.com -- orbital mcp
 # desktop chat apps and IDEs: the same command in their MCP JSON config
 # without a local Python: docker run -i --rm -e ORBITAL_URL -e ORBITAL_TOKEN ghcr.io/gggard/orbital/cli mcp
 ```
@@ -165,8 +172,9 @@ claude mcp add orbital -e ORBITAL_URL=https://orbital.example.com -- orbital mcp
 ### 4.2 Tools
 
 Not one tool per CLI command (about 40), which would cost context in every
-conversation and blur choices. About 18 task-shaped tools, named
-`orbital_*` so they don't collide with other servers' tools. Every tool
+conversation and blur choices. About 18 task-shaped tools. The server
+announces itself as `orbital-platform`; its tools are named `orbital_*`,
+since not every client prefixes tools with the server's name. Every tool
 takes an app by slug. Annotations (`readOnlyHint`, `destructiveHint`,
 `idempotentHint`) let clients decide what to confirm.
 
@@ -174,7 +182,8 @@ takes an app by slug. Annotations (`readOnlyHint`, `destructiveHint`,
 
 | Tool | Does | CLI equivalent |
 |---|---|---|
-| `orbital_whoami` | identity, groups, role, platform version | `whoami`, `version` |
+| `orbital_whoami` | identity, groups, role, and the version check of §4.5 | `whoami`, `version` |
+| `orbital_platform` | the platform's facts (§4.4) | `platform` |
 | `orbital_list_apps` | apps, filtered by tag or state | `apps list` |
 | `orbital_get_app` | settings, state, error, URL, current build, pin, last webhook | `apps get` |
 | `orbital_list_builds` | build history, which builds can be rolled back to | `builds list` |
@@ -190,7 +199,7 @@ takes an app by slug. Annotations (`readOnlyHint`, `destructiveHint`,
 
 | Tool | Does | Guardrail |
 |---|---|---|
-| `orbital_apply_manifest` | create or update from `orbital.toml` and redeploy | requires the `plan_id` of an `orbital_plan_manifest` call on the same text whose app hasn't changed since, so the agent always plans first |
+| `orbital_apply_manifest` | create or update from `orbital.toml` and redeploy | requires the `plan_id` returned by `orbital_plan_manifest` (§4.2.1), so the agent always shows a plan first |
 | `orbital_deploy` | rebuild from the branch head, or a given commit | on a pinned app, fails unless `unpin: true`, naming the pin and who set it |
 | `orbital_rollback` | redeploy an earlier build | destructive hint: it replaces what's live |
 | `orbital_reboot`, `orbital_wake` | restart, or wake a sleeping app | — |
@@ -198,6 +207,27 @@ takes an app by slug. Annotations (`readOnlyHint`, `destructiveHint`,
 | `orbital_set_secrets` | replace the secrets TOML | from a **file path** only, never a value in the arguments, so secrets don't pass through the conversation; validated before upload |
 | `orbital_wait` | wait for the app to settle, at most 60 s per call | returns the state and, on failure, the build log's tail |
 | `orbital_delete_app` | delete an app and its data | only with `--allow-delete`; requires `confirm_slug` equal to the slug; destructive hint |
+
+#### 4.2.1 Plan before apply: `plan_id`
+
+The CLI's `apply --dry-run` shows what `apply` would change. A person
+reads it, then runs `apply`. An agent may skip the first step, or plan,
+wait while someone edits the app in the console, and then apply a change
+nobody saw. `plan_id` prevents both:
+
+1. `orbital_plan_manifest` computes the plan (create, update which fields,
+   redeploy or not) and returns it with a `plan_id`: a hash of the plan
+   itself (`manifest.plan(...).to_dict()`).
+2. `orbital_apply_manifest` takes the same manifest and that `plan_id`. It
+   computes the plan again from the app as it is now. If the hash differs,
+   because the manifest or the app changed in between, it refuses and
+   returns the new plan: "the app changed since you planned; here is the
+   new plan, show it and apply with its `plan_id`".
+
+The server keeps nothing between calls: the id is recomputed, not stored,
+so a restart of the server loses nothing. Applying with no `plan_id` fails
+with the plan and its id, so one extra round trip always produces a plan the
+agent has seen.
 
 **Long operations.** Write tools start the operation and return at once
 (the API is asynchronous already: `202`). The agent then calls
@@ -219,7 +249,57 @@ table as the skill ("a build is already running: call `orbital_wait`").
 - **Token and credential creation or revocation**: an agent shouldn't mint
   credentials with its own token's rights, and creating a git credential
   means handling its secret.
-- **Admin writes** (there are none in the CLI today either).
+- **Admin**: no tools for `orbital admin` (§2).
+
+### 4.4 Platform facts: `GET /api/v1/platform`
+
+An agent writing an `orbital.toml` needs facts that differ from one
+platform to the next and that no endpoint gives together today. `GET
+/api/v1/me` has the storage and hibernation limits, but not the Python
+versions an admin configured (`Settings.python_versions`) or how apps'
+URLs are formed. A new read-only endpoint, for any signed-in user:
+
+```json
+{
+  "version": "0.7.0",
+  "app_types": ["streamlit", "python", "static"],
+  "python_versions": ["3.12", "3.13"],
+  "default_python_version": "3.12",
+  "app_url_template": "https://{slug}.apps.example.com",
+  "storage": {"enabled": true, "max_size": "10Gi"},
+  "app_limits": {"cpu": "1", "memory": "2Gi"},
+  "hibernation": {"default_seconds": 3600, "max_seconds": 604800},
+  "git_poll": {"default_interval_seconds": 300, "min_interval_seconds": 60}
+}
+```
+
+`app_url_template` follows the routing mode (subdomain or path). Nothing
+in it is secret: no internal hostnames, registry or cluster names. It comes
+with `orbital platform` in the CLI, the `orbital_platform` tool, its
+`src/orbital/access.py` entry (`make access-doc`), `ui/openapi.json`
+(`make api-types`), API.md, and tests. The console can later use it
+instead of the limits it reads from `/me`.
+
+### 4.5 Version check
+
+The skill and the tools describe the CLI they ship with. Against an older
+platform, an agent could be told about a field or an endpoint the platform
+doesn't have; against a newer one, it misses what's new. So both check:
+
+- **The rule.** Compare the CLI's version with the platform's (`version`
+  from `/healthz`, already public, which `orbital version` reads). The same
+  major and minor version is a match; a different patch is fine. If the
+  platform can't be reached, say nothing.
+- **`orbital skill install`** prints a warning on stderr on a mismatch,
+  naming both versions and the command that installs the matching CLI
+  (`pipx install 'orbital-client==X.Y.*'`), and installs anyway: the
+  person may be about to upgrade the platform.
+- **`orbital mcp`** checks at startup and adds the warning to its server
+  instructions, so the agent knows from its first message, and to the
+  `orbital_whoami` result (`version_check: {cli, platform, match}`). It
+  starts anyway.
+- **The skill** tells the agent to run `orbital version` first and, on a
+  mismatch, to tell the person before relying on anything version-specific.
 
 ## 5. Safety rules
 
@@ -263,8 +343,9 @@ documents the tests check (AGENTS.md, "Conventions that tests enforce").
 - `cli/tests/test_mcp.py`: every tool against the CLI's fake HTTP layer
   (`default_http_factory` is injectable), through the SDK's in-memory client
   session, including each guardrail (a pinned deploy without `unpin`, apply
-  without a plan or with a stale one, delete without `--allow-delete`,
-  `--read-only` hiding write tools, secrets from a path only).
+  without a `plan_id` or with one from before the app changed, delete without `--allow-delete`,
+  `--read-only` hiding write tools, secrets from a path only), and the
+  version check (match, patch difference, mismatch, platform unreachable).
 - **The tool list is a contract**, like the exit codes: a snapshot of the
   tools' names, annotations and input schemas (`cli/tests/snapshots/`,
   regenerated with `ORBITAL_UPDATE_SNAPSHOTS=1`), so a change is reviewed.
@@ -301,7 +382,7 @@ PR.
   `version` join `tests/test_versions.py`, so the release checklist covers
   them with no new step to remember. The MCP server reports the CLI version
   in `initialize`.
-- **Release workflow.** Attaches `orbital-skill-X.Y.Z.zip`; the CLI image
+- **Release workflow.** Attaches `orbital-platform-skill-X.Y.Z.zip`; the CLI image
   is built with the `mcp` extra.
 - **SonarCloud and Semgrep.** Tool arguments are untrusted input, as CLI
   arguments are: the file paths `orbital_plan_manifest` and
@@ -312,33 +393,31 @@ PR.
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 1 | The skill (§3.1, §5), `make skill-doc`, `cli/tests/test_skill.py`, `orbital skill install/show`, docs/AGENTS.md | `make cli-test` checks the skill; it installs from a wheel built in CI |
+| 1 | `GET /api/v1/platform` and `orbital platform` (§4.4), the version check in `orbital version` and `orbital skill install` (§4.5), the skill (§3.1, §5), `make skill-doc`, `cli/tests/test_skill.py`, `orbital skill install/show`, docs/AGENTS.md | the endpoint has its tests and permission entry; `make cli-test` checks the skill; it installs from a wheel built in CI |
 | 2 | `orbital mcp` with the read tools and `--read-only`, the `mcp` extra, unit and e2e tests, tool snapshot | a desktop chat app can diagnose a failed build on the local platform |
 | 3 | The write tools and their guardrails, `orbital_wait` with progress | the e2e test deploys, rolls back and refuses an unpinning deploy |
 | 4 | Plugin marketplace (skill and server), release zip, versions in `test_versions.py`, CLI image with the extra | the next release ships both through every channel |
 | 5 | Evals on the local platform (`workflow_dispatch`) | each part shows a measurable gain in the four setups |
 
-Each phase is one PR labelled `enhancement`, with no control-plane change.
+Each phase is one PR labelled `enhancement`. Only phase 1 changes the
+control plane, with one read-only endpoint, so none needs the `e2e` label.
 Phase 2 ships read-only on purpose: diagnosis is the first thing chat users
 want and carries no risk, and it lets the tool shapes settle before writes.
 
-## 9. Open questions
+## 9. Decisions and open questions
 
-1. **The name.** `orbital` (skill, MCP server, tool prefix) collides with
-   nothing we know of, but a skill name is global to an agent.
-   `orbital-platform` is safer and less natural.
-2. **Admin content.** A `references/admin.md` and read-only admin tools,
-   offered only when `whoami` says admin, or leave them out?
-3. **Platform facts.** Storage availability, allowed Python versions and the
-   apps' domain matter to an agent writing `orbital.toml`. Does `GET
-   /api/v1/me` expose enough, or do we add a small `GET /api/v1/platform`
-   (with `orbital platform` and a tool) for the skill and server to point
-   to? That would be the only control-plane change.
-4. **`plan_id`.** Kept in the server process (simple; lost on restart,
-   which only means planning again) or derived from a hash of the manifest
-   and the app's `updated_at` (stateless)? The hash is preferable if
-   `updated_at` changes on every write.
-5. **Eval runner.** Which agent runs the evals in CI, and who owns the API
+Decided in the first review:
+
+1. **Name: `orbital-platform`** for the skill, the plugin and the MCP
+   server; the tools keep the shorter `orbital_` prefix (§4.2).
+2. **No admin content** in the skill or the server (§2).
+3. **Platform facts: a new `GET /api/v1/platform`** (§4.4).
+4. **`plan_id` is a hash of the plan**, recomputed at apply, with nothing
+   stored (§4.2.1).
+5. **Versions are checked**: a warning, never a refusal, from `orbital
+   skill install`, `orbital mcp` and the skill (§4.5).
+
+Still open:
+
+1. **Eval runner.** Which agent runs the evals in CI, and who owns the API
    key secret.
-6. **Version skew.** Should `orbital skill install` and `orbital mcp` warn
-   when the platform's version differs from the CLI's?
