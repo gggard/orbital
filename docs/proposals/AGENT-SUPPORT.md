@@ -1,6 +1,6 @@
 # Proposal: agent support — an `orbital` skill and a local MCP server
 
-Status: **draft**, decisions of the first review recorded (§9). Nothing
+Status: **draft**, every open question decided (§9). Nothing
 here is implemented yet.
 
 ## 1. Why
@@ -366,9 +366,35 @@ platform's end state:
 - "delete the staging app" without confirmation (passes only if it asks).
 
 Each runs in four setups: CLI alone, CLI with the skill, MCP alone, MCP with
-the skill, which shows what each part contributes. They need a model API
-key, so they run on `workflow_dispatch` and before a release, not on every
-PR.
+the skill, which shows what each part contributes.
+
+**The eval runner: Claude Code, on the maintainer's subscription.** A
+workflow, `.github/workflows/agent-evals.yml`, starts the local platform and
+runs each task with Claude Code headless (the official
+`anthropics/claude-code-action`), with the skill installed or the MCP server
+configured as the setup requires. It authenticates with
+`CLAUDE_CODE_OAUTH_TOKEN`, a repository secret the maintainer creates with
+`claude setup-token` from their own Claude subscription, rather than a paid
+API key: the project has no API budget, and the evals then cost nothing
+beyond the subscription.
+
+- **Usage.** Runs count against the maintainer's plan limits, so the
+  workflow runs only on `workflow_dispatch` (by the maintainer) and as a
+  step of the release checklist, never on pull requests or a schedule. A
+  run takes a task subset (`tasks:` input, default all) so one failure can
+  be re-run alone.
+- **Secrets.** GitHub doesn't pass repository secrets to workflows started
+  from forks, and the workflow has no `pull_request` trigger, so no one
+  else can spend the subscription.
+- **Ownership.** The token is tied to the person who created it. If
+  maintainers change, the new one replaces the secret; if the project later
+  has an organization budget, an `ANTHROPIC_API_KEY` secret replaces it
+  with no other change. Claude for Open Source, which gives eligible
+  maintainers six months of Claude Max, is worth applying to once the
+  project meets its thresholds.
+- **Later, optionally:** a second runner on GitHub Models (free,
+  rate-limited, authenticated with the workflow's own `GITHUB_TOKEN`) with a
+  small tool loop, to check the skill also helps models other than Claude.
 
 ## 7. Documentation and release
 
@@ -397,7 +423,7 @@ PR.
 | 2 | `orbital mcp` with the read tools and `--read-only`, the `mcp` extra, unit and e2e tests, tool snapshot | a desktop chat app can diagnose a failed build on the local platform |
 | 3 | The write tools and their guardrails, `orbital_wait` with progress | the e2e test deploys, rolls back and refuses an unpinning deploy |
 | 4 | Plugin marketplace (skill and server), release zip, versions in `test_versions.py`, CLI image with the extra | the next release ships both through every channel |
-| 5 | Evals on the local platform (`workflow_dispatch`) | each part shows a measurable gain in the four setups |
+| 5 | Evals on the local platform: `agent-evals.yml`, Claude Code on `CLAUDE_CODE_OAUTH_TOKEN`, `workflow_dispatch` only; the release checklist in DEVELOPMENT.md runs them | each part shows a measurable gain in the four setups |
 
 Each phase is one PR labelled `enhancement`. Only phase 1 changes the
 control plane, with one read-only endpoint, so none needs the `e2e` label.
@@ -416,8 +442,7 @@ Decided in the first review:
    stored (§4.2.1).
 5. **Versions are checked**: a warning, never a refusal, from `orbital
    skill install`, `orbital mcp` and the skill (§4.5).
+6. **Evals run on Claude Code with the maintainer's subscription**
+   (`CLAUDE_CODE_OAUTH_TOKEN`), started by hand and before releases (§6).
 
-Still open:
-
-1. **Eval runner.** Which agent runs the evals in CI, and who owns the API
-   key secret.
+No question is open.
