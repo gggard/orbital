@@ -11,7 +11,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# `orbital mcp`: the MCP server for AI agents (heavier than the CLI itself)
+mcp = [
+    "mcp>=2.3,<3",
+]
 dev = [
+    "mcp>=2.3,<3",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.4",

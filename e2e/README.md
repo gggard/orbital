@@ -6,7 +6,7 @@ variables, config file, stdout/stderr split and exit codes.
 
 | Tier | File | Platform | Runs |
 |---|---|---|---|
-| Local | `test_cli_local.py` | A real control plane (uvicorn, SQLite, real HTTP). Kubernetes is replaced by a simulated reconciler that writes the same state transitions to the database (`conftest.py`) | Every PR (`test-cli` job in `ci.yml`), ~35 s |
+| Local | `test_cli_local.py`, `test_mcp_local.py` (`orbital mcp` over stdio) | A real control plane (uvicorn, SQLite, real HTTP). Kubernetes is replaced by a simulated reconciler that writes the same state transitions to the database (`conftest.py`) | Every PR (`test-cli` job in `ci.yml`), ~35 s |
 | Cluster | `test_cli_cluster.py` | A real Orbital install: reconciler, in-cluster BuildKit builds from GitHub, ingress | `e2e.yml`: pushes to `main`, nightly, on demand, and PRs labelled `e2e`. ~20–30 min |
 | Cluster, failure injection | `test_cluster_failures.py` | The same install, with failures injected through `kubectl` while the CLI waits | With the cluster tier, in the same jobs |
 

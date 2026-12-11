@@ -257,6 +257,17 @@ Print the app's runtime logs (always raw text).
 | `-f, --follow` | Stream new lines as they arrive |
 | `--tail <int range>` | Number of recent lines [default: 500; x>=1] |
 
+## orbital mcp
+
+`orbital mcp [OPTIONS]`
+
+Serve Orbital to an AI agent as MCP tools, on stdin/stdout.
+
+| Option | |
+|---|---|
+| `--read-only` | Serve the read tools only: look and diagnose, change nothing |
+| `--allow-delete` | Also serve orbital_delete_app (off by default) |
+
 ## orbital metrics
 
 `orbital metrics APP [OPTIONS]`

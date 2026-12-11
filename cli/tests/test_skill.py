@@ -179,6 +179,18 @@ def test_commands_are_found_in_every_form():
 # -- facts the skill states -------------------------------------------------------------
 
 
+def test_every_tool_named_exists():
+    """The MCP tools the skill names are the server's."""
+    from orbital_cli.mcpserver import tool_names
+
+    named = set()
+    for path in skill_files():
+        named |= set(re.findall(r"`(orbital_\w+)", path.read_text()))
+    assert len(named) > 15
+    assert named <= set(tool_names(allow_delete=True))
+    assert set(tool_names(allow_delete=True)) <= named  # and it names every one
+
+
 def test_exit_codes_are_the_clis():
     rows = re.findall(r"^\| (\d+) \|", read("SKILL.md"), re.M)
     assert sorted(int(r) for r in rows) == sorted(int(c) for c in ExitCode)
