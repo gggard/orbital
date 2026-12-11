@@ -525,5 +525,9 @@ def build_server(
     wanted = set(tool_names(read_only=read_only, allow_delete=allow_delete))
     for name, method, hints in READ_TOOLS + WRITE_TOOLS + DELETE_TOOLS:
         if name in wanted:
-            server.add_tool(_wrap(getattr(tools, method)), name=name, annotations=hints)
+            fn = getattr(tools, method)
+            # Python 3.13 dedents docstrings when it compiles them, 3.12 does
+            # not: clean them so every version describes the tools alike.
+            description = inspect.cleandoc(fn.__doc__ or "")
+            server.add_tool(_wrap(fn), name=name, description=description, annotations=hints)
     return server
