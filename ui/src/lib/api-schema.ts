@@ -590,6 +590,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform */
+        get: operations["platform_api_v1_platform_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -1442,6 +1459,63 @@ export interface components {
          * @enum {string}
          */
         PendingAction: "none" | "deploy" | "reboot" | "rollback" | "delete";
+        /**
+         * PlatformAppResources
+         * @description Every app's container resources (Kubernetes quantities).
+         */
+        PlatformAppResources: {
+            /** Cpu Request */
+            cpu_request: string;
+            /** Cpu Limit */
+            cpu_limit: string;
+            /** Memory Request */
+            memory_request: string;
+            /** Memory Limit */
+            memory_limit: string;
+        };
+        /** PlatformGitPoll */
+        PlatformGitPoll: {
+            /** Default Interval Seconds */
+            default_interval_seconds: number;
+            /** Min Interval Seconds */
+            min_interval_seconds: number;
+        };
+        /** PlatformHibernation */
+        PlatformHibernation: {
+            /** Default Seconds */
+            default_seconds: number;
+            /** Max Seconds */
+            max_seconds: number;
+        };
+        /**
+         * PlatformOut
+         * @description What this platform offers apps: the facts a client (an agent writing
+         *     an orbital.toml, the CLI) needs, and nothing internal (no hostnames of
+         *     the cluster, the registry or the identity provider).
+         */
+        PlatformOut: {
+            /** Version */
+            version: string;
+            /** App Types */
+            app_types: string[];
+            /** Python Versions */
+            python_versions: string[];
+            /** Default Python Version */
+            default_python_version: string;
+            /** App Url Template */
+            app_url_template: string;
+            storage: components["schemas"]["PlatformStorage"];
+            app_resources: components["schemas"]["PlatformAppResources"];
+            hibernation: components["schemas"]["PlatformHibernation"];
+            git_poll: components["schemas"]["PlatformGitPoll"];
+        };
+        /** PlatformStorage */
+        PlatformStorage: {
+            /** Enabled */
+            enabled: boolean;
+            /** Max Size */
+            max_size: string;
+        };
         /**
          * RemoteErrorKind
          * @description Why git couldn't read a repository, as far as its output tells.
@@ -2876,6 +2950,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    platform_api_v1_platform_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformOut"];
                 };
             };
         };

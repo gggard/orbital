@@ -777,6 +777,47 @@ class MeOut(BaseModel):
     storage_max_size: str
 
 
+class PlatformStorage(BaseModel):
+    enabled: bool
+    max_size: str
+
+
+class PlatformAppResources(BaseModel):
+    """Every app's container resources (Kubernetes quantities)."""
+
+    cpu_request: str
+    cpu_limit: str
+    memory_request: str
+    memory_limit: str
+
+
+class PlatformHibernation(BaseModel):
+    default_seconds: int
+    max_seconds: int
+
+
+class PlatformGitPoll(BaseModel):
+    default_interval_seconds: int
+    min_interval_seconds: int
+
+
+class PlatformOut(BaseModel):
+    """What this platform offers apps: the facts a client (an agent writing
+    an orbital.toml, the CLI) needs, and nothing internal (no hostnames of
+    the cluster, the registry or the identity provider)."""
+
+    version: str
+    app_types: list[str]
+    python_versions: list[str]
+    default_python_version: str
+    # an app's URL, with "{slug}" for its slug
+    app_url_template: str
+    storage: PlatformStorage
+    app_resources: PlatformAppResources
+    hibernation: PlatformHibernation
+    git_poll: PlatformGitPoll
+
+
 class GroupsOut(BaseModel):
     groups: list[str]
 

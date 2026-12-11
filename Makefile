@@ -94,6 +94,10 @@ e2e-cluster:
 access-doc: $(VENV)/bin/python
 	$(VENV)/bin/python -m orbital.access --write
 
+# the agent skill's command reference, generated from the CLI (cli/tests/test_skill.py)
+skill-doc: $(VENV)/bin/python
+	$(VENV)/bin/python -m orbital_cli.skilldoc --write
+
 docs-install: $(VENV)/bin/python
 	uv pip install -p $(VENV)/bin/python -e '.[docs]'
 
@@ -117,4 +121,4 @@ push-images:
 	docker push $(IMAGE_PREFIX)/console:$(TAG)
 	docker push $(IMAGE_PREFIX)/cli:$(TAG)
 
-.PHONY: install run test lint typecheck access-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-film docs-screenshots-monitoring docs-install docs-serve docs-build images push-images
+.PHONY: install run test lint typecheck access-doc skill-doc api-types db-fixture cli-install cli-test cli-lint cli-typecheck e2e-local e2e-cluster setup-minikube setup-auth ui-install ui-dev ui ui-e2e docs-screenshots docs-film docs-screenshots-monitoring docs-install docs-serve docs-build images push-images

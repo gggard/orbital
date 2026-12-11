@@ -37,6 +37,10 @@ version = { attr = "orbital_cli.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# the agent skill (`orbital skill`), shipped with the code it describes
+[tool.setuptools.package-data]
+orbital_cli = ["py.typed", "skills/**/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

@@ -634,6 +634,8 @@ On a branch off an up-to-date `main` (e.g. `release-X.Y.Z`):
    - `pyproject.toml` (`version`) and `src/orbital/__init__.py`
      (`__version__`), then refresh the lock: `uv lock`;
    - `cli/src/orbital_cli/__init__.py` (the CLI's version is read from it);
+   - `metadata.version` in the agent skill,
+     `cli/src/orbital_cli/skills/orbital-platform/SKILL.md`;
    - `ui/package.json` and both `version` fields in `ui/package-lock.json`;
    - `deploy/chart/orbital/Chart.yaml` (`version` and `appVersion`) and the
      image tags in `deploy/chart/orbital/examples/minikube-values.yaml`;

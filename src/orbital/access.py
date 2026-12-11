@@ -115,6 +115,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     # -- account -------------------------------------------------------------------
     ("GET", f"{API}/me"): Rule(Access.AUTHENTICATED, "your identity and role"),
     ("GET", f"{API}/groups"): Rule(Access.AUTHENTICATED, "group directory for pickers"),
+    ("GET", f"{API}/platform"): Rule(Access.AUTHENTICATED, "what the platform offers apps"),
     ("GET", f"{API}/me/tokens"): Rule(Access.AUTHENTICATED, "lists only your tokens"),
     ("POST", f"{API}/me/tokens"): Rule(Access.AUTHENTICATED, "token gets your current groups"),
     ("DELETE", f"{API}/me/tokens/{{token_id}}"): Rule(Access.OWN_TOKEN),

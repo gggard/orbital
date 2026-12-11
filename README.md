@@ -79,6 +79,7 @@ See [SPEC.md](SPEC.md) for the full functional specification and architecture.
 | [docs/USER.md](docs/USER.md) | Deploy and manage your own apps |
 | [docs/API.md](docs/API.md) | Deploy and monitor apps via the REST API |
 | [docs/CLI.md](docs/CLI.md) | Deploy and manage apps from a terminal, CI pipeline or AI agent with the `orbital` CLI |
+| [docs/AI-AGENTS.md](docs/AI-AGENTS.md) | Set up an AI agent to deploy and debug your apps, with the `orbital-platform` skill |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Contribute to Orbital (local dev on minikube) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | PR/issue workflow and contribution guidelines |
 | [SPEC.md](SPEC.md) | Full specification |

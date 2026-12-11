@@ -209,6 +209,29 @@ credential again. `DELETE /git-credentials/{id}` answers
 409 while an app uses it. A credential is only sent to its own `host`, and
 tokens only over `https://` URLs.
 
+### What the platform offers
+
+`GET /platform` (any signed-in user) gives the facts that differ from one
+platform to the next and that an app's settings depend on: the Python
+versions the admin configured, how app URLs are formed, whether apps can
+have persistent storage, every app's CPU and memory, and the hibernation
+and git-poll limits. Read it before choosing `python_version`,
+`storage_size`, `hibernate_after_seconds` or `poll_interval_seconds`.
+
+```bash
+curl -s "$BASE/platform"
+# {"version": "0.7.0", "app_types": ["streamlit", "static", "python"],
+#  "python_versions": ["3.12", "3.13"], "default_python_version": "3.12",
+#  "app_url_template": "https://{slug}.apps.example.com",
+#  "storage": {"enabled": true, "max_size": "10Gi"},
+#  "app_resources": {"cpu_request": "250m", "cpu_limit": "1",
+#                    "memory_request": "512Mi", "memory_limit": "2Gi"},
+#  "hibernation": {"default_seconds": 43200, "max_seconds": 604800},
+#  "git_poll": {"default_interval_seconds": 600, "min_interval_seconds": 60}}
+```
+
+`app_url_template` is an app's URL with `{slug}` for its slug.
+
 ### Inspecting a repository first
 
 `POST /repos/inspect` reads a repository without creating anything and
@@ -651,7 +674,7 @@ if (metrics.available) console.log(metrics.current, metrics.limits);
 ### Health check
 
 `GET /healthz` (no auth, no `/api/v1` prefix) reports control-plane liveness
-— useful for external uptime monitors:
+and the platform's version — useful for external uptime monitors:
 
 ```bash
 curl -s http://localhost:8000/healthz

@@ -51,6 +51,9 @@ def release_versions() -> dict[str, str]:
         "cli/src/orbital_cli/__init__.py": _one(
             r'^__version__ = "([^"]+)"', "cli/src/orbital_cli/__init__.py"
         ),
+        "the orbital-platform skill (SKILL.md metadata.version)": _one(
+            r"^  version: (\S+)$", "cli/src/orbital_cli/skills/orbital-platform/SKILL.md"
+        ),
         "ui/package.json": json.loads(_read("ui/package.json"))["version"],
         "ui/package-lock.json": lock["version"],
         "ui/package-lock.json (root package)": lock["packages"][""]["version"],
