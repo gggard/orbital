@@ -123,8 +123,9 @@ output_dir = "dist"
 ```
 
 Without `build_command`, `output_dir` is served as it is. With it, the build
-runs `npm ci` (or `npm install`) then the command, with Node 20. A static
-site has no secrets, no storage and no Python.
+runs `npm ci` (or `npm install`) then the command, with Node.js 24 unless
+the admin chose another image (`builds.nodeImage`). A static site has no
+secrets, no storage and no Python.
 
 ## What the build looks for
 
