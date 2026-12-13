@@ -503,6 +503,7 @@ it's for one app. See [Private repositories](#private-repositories).
 | `orbital skill install [--user\|--dir DIR]` | Install the `orbital-platform` skill in `./.claude/skills/` (default), `~/.claude/skills/` (`--user`) or `DIR`. Replaces an earlier copy of the skill, never anything else; warns when the platform's version differs |
 | `orbital skill show [FILE]` | Print the skill's `SKILL.md`, or one of its files (`references/troubleshooting.md`) |
 | `orbital skill path` | Where the packaged skill is |
+| `orbital mcp [--read-only] [--allow-delete]` | Serve Orbital to an AI agent as MCP tools over stdin/stdout. Needs the `mcp` extra: `pipx install 'orbital-client[mcp]'` |
 
 See [Using Orbital from AI agents](AI-AGENTS.md).
 

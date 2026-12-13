@@ -11,6 +11,17 @@ The skill teaches the agent what `orbital --help` doesn't: how to write an
 read a failed build, and the safety rules below. It only takes room in the
 agent's context when a task is about Orbital.
 
+An agent that has no shell (a desktop chat app, an IDE assistant) uses
+Orbital through the **MCP server** built into the CLI instead,
+`orbital mcp`: the same platform as tools, with the safety rules enforced.
+See [The MCP server](#the-mcp-server).
+
+| Your agent | Use |
+|---|---|
+| a coding agent with a terminal (Claude Code...) | the CLI and the skill; the MCP server too if you like |
+| a chat app or IDE assistant that connects to MCP servers | the MCP server (and the skill, if it reads skills) |
+| a CI job running fixed commands | the CLI alone ([In CI](#in-ci)) |
+
 ## Set up an agent
 
 1. **Install the CLI** where the agent runs:
@@ -128,6 +139,84 @@ memory           512Mi (limit 2Gi)
 hibernate after  43200s by default (max 604800s)
 git poll every   600s by default (min 60s)
 ```
+
+## The MCP server
+
+`orbital mcp` serves Orbital to an agent as [MCP](https://modelcontextprotocol.io)
+tools. The agent's MCP client starts it on your machine and talks to it over
+stdin and stdout: it opens no port, uses the CLI's URL and token (the
+environment, or a profile from `orbital login`), and stops when the client
+does. It needs the `mcp` extra, a larger install than the CLI alone:
+
+```bash
+pipx install 'orbital-client[mcp]'
+```
+
+Then add it to your agent. Claude Code:
+
+```bash
+claude mcp add orbital-platform -e ORBITAL_URL=https://orbital.example.com -- orbital mcp
+```
+
+A client configured with JSON (desktop chat apps, IDEs) takes the same
+command:
+
+```json
+{
+  "mcpServers": {
+    "orbital-platform": {
+      "command": "orbital",
+      "args": ["mcp"],
+      "env": {"ORBITAL_URL": "https://orbital.example.com"}
+    }
+  }
+}
+```
+
+Give it the token as for the CLI: `ORBITAL_TOKEN` in the client's `env`,
+or a profile saved with `orbital login` beforehand (then no token is in the
+client's configuration). The client shows the server as `orbital-platform`.
+
+**Options**
+
+| Option | |
+|---|---|
+| `--read-only` | Only the tools that look: for an agent that diagnoses and changes nothing |
+| `--allow-delete` | Also serve `orbital_delete_app`, which is left out by default |
+| `--profile NAME` | Another profile from your config file (a global option) |
+
+**The tools**
+
+| Tool | Does |
+|---|---|
+| `orbital_whoami`, `orbital_platform` | your role and the version check; what the platform offers |
+| `orbital_list_apps`, `orbital_get_app`, `orbital_list_builds`, `orbital_metrics` | look at apps |
+| `orbital_build_log`, `orbital_runtime_log`, `orbital_scan_findings` | diagnose |
+| `orbital_inspect_repo`, `orbital_list_credentials` | before creating an app |
+| `orbital_plan_manifest`, `orbital_apply_manifest` | create or update from an `orbital.toml` |
+| `orbital_deploy`, `orbital_rollback`, `orbital_reboot`, `orbital_wake`, `orbital_update_app` | change an app |
+| `orbital_set_secrets` | replace an app's secrets from a file |
+| `orbital_wait` | wait, a minute at most per call, until an app has settled |
+| `orbital_delete_app` | only with `--allow-delete` |
+
+**Rules the server enforces.** The skill asks an agent to follow the
+safety rules above; the server refuses what breaks the ones code can check:
+
+- `orbital_apply_manifest` needs the `plan_id` that `orbital_plan_manifest`
+  returned for the same manifest and the app as it is now. If either changed
+  in between, nothing is applied and the new plan comes back to be shown.
+- A deploy of the branch head, or a change of branch or repository, on a
+  pinned app is refused unless the agent passes `unpin=true`, which the
+  skill tells it to ask you about.
+- Deleting needs `--allow-delete` and the app's slug repeated.
+- Secrets are set from a file's path, never from a value in the tool's
+  arguments, and no tool reads secrets, or creates or revokes tokens and git
+  credentials.
+- Tools that change something are marked as such, and rollback, secrets and
+  deletion as destructive, so your client can ask you before each call.
+
+When the server's version differs from the platform's, it prints the
+warning on stderr and tells the agent in its instructions.
 
 ## In CI
 

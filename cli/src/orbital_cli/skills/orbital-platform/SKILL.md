@@ -19,6 +19,9 @@ talk to Kubernetes, the registry or the build pods directly.
 
 ## Before anything
 
+If tools named `orbital_*` are available (the `orbital-platform` MCP
+server), use them: see "With the MCP server" below. Otherwise, use the CLI:
+
 1. **The CLI.** Run `orbital version`. If it's missing, install it with
    `pipx install orbital-client` (or `uv tool install orbital-client`).
 2. **Versions.** `orbital version` warns when the CLI and the platform are
@@ -120,6 +123,31 @@ You act with the full rights of the token. So:
 | A private repository | references/access.md |
 | Logs | `orbital builds logs APP` (latest build), `orbital logs APP --tail 200` (runtime) |
 | Every command and flag | references/commands.md |
+
+## With the MCP server
+
+The tools are the same platform behind the same rules, and some rules are
+enforced: they refuse rather than act.
+
+| Task | Tools |
+|---|---|
+| Before anything | `orbital_whoami` (role, version check), `orbital_platform` |
+| Look | `orbital_list_apps`, `orbital_get_app`, `orbital_list_builds`, `orbital_metrics` |
+| Deploy from `orbital.toml` | `orbital_plan_manifest`, show the plan, `orbital_apply_manifest` with its `plan_id` |
+| Other changes | `orbital_deploy`, `orbital_rollback`, `orbital_reboot`, `orbital_wake`, `orbital_update_app` |
+| Wait | `orbital_wait`, again while `done` is false (at most a minute per call) |
+| Diagnose | `orbital_build_log`, `orbital_runtime_log`, `orbital_scan_findings`, `orbital_inspect_repo` |
+| Secrets | `orbital_set_secrets` with the path of a file the person wrote |
+| Private repositories | `orbital_list_credentials` (the person creates credentials) |
+| Delete | `orbital_delete_app`, only served with `--allow-delete`, the slug repeated |
+
+- A write tool returns at once; then call `orbital_wait`.
+- `orbital_apply_manifest` refuses a `plan_id` from before a change and
+  returns the new plan: show it again.
+- A deploy, update or apply that would unpin a pinned app refuses until you
+  pass `unpin=true`: ask the person first.
+- A tool error is the CLI's JSON error, with `code` as in the exit-code
+  table and a `next` step.
 
 ## References
 

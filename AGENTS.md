@@ -60,6 +60,11 @@ together with the code:
   states and `orbital.toml` keys are the code's. `references/commands.md`
   is generated (`make skill-doc`). A change to a command, an exit code, an
   app state or `TYPE_KEYS` updates the skill in the same PR.
+- **The MCP server's tools** (`orbital mcp`, `cli/src/orbital_cli/mcpserver.py`)
+  are a contract like the exit codes: their names, descriptions, hints and
+  arguments are snapshotted in `cli/tests/snapshots/mcp_tools.json`
+  (regenerate with `ORBITAL_UPDATE_SNAPSHOTS=1` and review the diff), and
+  the skill must name every tool (`test_skill.py`).
 - **Release version strings** must all agree (`tests/test_versions.py`).
 - **Snapshots** of the reconciler's lifecycle and the Kubernetes objects
   (`tests/snapshots/`): a change to what the reconciler writes or to a
