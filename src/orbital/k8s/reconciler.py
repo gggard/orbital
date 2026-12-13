@@ -986,6 +986,11 @@ class Reconciler:
             return
         self._scale(app, replicas=0)
         app.state = AppState.sleeping
+        if app.pending_action == PendingAction.reboot:
+            # waking starts fresh pods, so a reboot has nothing left to do;
+            # kept pending, it would only stop the sleeping app's git polling
+            # and scans, which run when nothing is pending
+            app.pending_action = PendingAction.none
         # repoint the ingress at the wake proxy immediately rather than
         # waiting for the next tick's sleeping-state convergence
         self._ensure_ingress(app)
