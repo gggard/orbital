@@ -441,6 +441,12 @@ class ReconcilerMachine(RuleBasedStateMachine):
                     assert {"deployment", "service", "ingress"} <= kinds, (app.slug, kinds)
         finally:
             self.api.close()
+            # each example opens its own engine (and, on PostgreSQL, its own
+            # database): close its pooled connections, or a long run exhausts
+            # the server's max_connections ("too many clients already")
+            from orbital import db
+
+            db.get_engine().dispose()
 
 
 @pytest.fixture
