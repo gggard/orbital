@@ -73,6 +73,49 @@ def test_ci_pipeline_from_first_deploy_to_delete(orbital, tmp_path):
     assert orbital("apps", "list", "-o", "name").stdout == ""
 
 
+# official Streamlit examples (the simulated platform doesn't clone them)
+EXAMPLE = "https://github.com/streamlit/streamlit-example"
+HELLO = "https://github.com/streamlit/streamlit-hello"
+
+
+def test_an_app_moves_to_another_repository(orbital, tmp_path):
+    """Issue #384, between two official Streamlit examples: `orbital apply`
+    with another repo_url, then `apps update --repo` (the same one over SSH):
+    each rebuilds the app; only the current repository's builds can be
+    redeployed."""
+    created = orbital("apps", "create", "mover", "--repo", EXAMPLE,
+                      "--wait", "--timeout", "60s")  # fmt: skip
+    assert created.code == 0, created.stderr
+    first = created.json["current_build_id"]
+
+    manifest = tmp_path / "orbital.toml"
+    manifest.write_text(f'slug = "mover"\nrepo_url = "{HELLO}"\nmain_file = "Hello.py"\n')
+    planned = orbital("apply", "-f", str(manifest), "--dry-run")
+    assert planned.code == 0, planned.stderr
+    assert planned.json["changes"] == {
+        "repo_url": {"from": EXAMPLE, "to": HELLO},
+        "main_file": {"from": "streamlit_app.py", "to": "Hello.py"},
+    }
+    applied = orbital("apply", "-f", str(manifest), "--wait", "--timeout", "60s")
+    assert applied.code == 0, applied.stderr
+    assert applied.json["repo_url"] == HELLO
+    assert applied.json["current_build_id"] != first and applied.json["state"] == "running"
+    builds = orbital("builds", "list", "mover").json  # newest first
+    assert [(b["repo_url"], b["redeployable"]) for b in builds] == [
+        (HELLO, True),
+        (EXAMPLE, False),
+    ]
+    refused = orbital("rollback", "mover", first)
+    assert refused.code == 5 and "another repository" in refused.error["message"]
+
+    ssh = "git@github.com:streamlit/streamlit-hello.git"
+    moved = orbital("apps", "update", "mover", "--repo", ssh, "--wait", "--timeout", "60s")
+    assert moved.code == 0, moved.stderr
+    assert moved.json["repo_url"] == ssh
+    assert len(orbital("builds", "list", "mover").json) == 3
+    assert orbital("apps", "delete", "mover", "--yes", "--wait").code == 0
+
+
 def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform, tmp_path):
     """Issue #355: back to the previous build without rebuilding, pinned
     there while pushes keep coming; a deploy of a given commit; the next
@@ -103,6 +146,9 @@ def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform
     assert hook.status_code == 202 and "pinned" in hook.json()["status"], hook.text
     status = orbital("-o", "table", "status", "rollme").stdout
     assert "pinned to" in status and "0" * 40 in status
+    # the delivery is recorded, and the rollback says what's deployed (issue #399)
+    assert "last delivery   pinned (" in status
+    assert orbital("status", "rollme").json["deployed_build_id"] == good
     assert orbital("status", "rollme").json["pending_action"] == "none"
     # ... and so does a pipeline's `orbital apply`
     manifest = tmp_path / "orbital.toml"
@@ -121,7 +167,10 @@ def test_a_bad_release_is_rolled_back_and_the_app_pinned(orbital, local_platform
     pinned = orbital("deploy", "rollme", "--commit", sha, "--wait", "--timeout", "60s")
     assert pinned.code == 0, pinned.stderr
     assert pinned.json["pinned_commit"] == sha
-    assert orbital("builds", "list", "rollme").json[0]["commit_sha"] == sha
+    newest = orbital("builds", "list", "rollme").json[0]
+    assert (newest["commit_sha"], newest["trigger"]) == (sha, "manual")
+    assert newest["commit_message"] == f"Simulated commit {sha[:7]}"
+    assert orbital("builds", "list", "rollme").json[-1]["trigger"] == "create"
     short = orbital("deploy", "rollme", "--commit", "c0ffee")
     assert short.code == 6 and "40-character" in short.error["message"]
 
@@ -150,6 +199,10 @@ def test_failed_build_fails_the_job_with_exit_8(orbital):
     assert created.error["code"] == 8
     assert "build_failed" in created.error["message"]
     assert "pip install failed" in created.error["message"]
+    # the local platform's build log (local_app.py): the stages, then the error
+    log = orbital("builds", "logs", "broken-app").stdout
+    assert "--- fetch ---" in log and "--- buildkit ---" in log
+    assert "ERROR: simulated: pip install failed" in log
 
     # once fixed, the next deploy goes through
     assert (
@@ -158,6 +211,7 @@ def test_failed_build_fails_the_job_with_exit_8(orbital):
         ).code
         == 0
     )
+    assert "[build] pushed" in orbital("builds", "logs", "broken-app").stdout
 
 
 def test_wait_timeout_exit_7_leaves_the_deploy_running(orbital):
@@ -288,6 +342,34 @@ def test_agent_conventions(orbital, tmp_path):
     assert login.code == 0, login.stderr
     assert orbital("whoami").json["role"] == "admin"
     assert orbital("health").code == 0
+
+
+def test_what_an_agent_reads_first(orbital, tmp_path):
+    """The skill's "Before anything" steps, against a real control plane:
+    the versions match, the platform's facts, and the skill installs."""
+    from orbital_cli import __version__
+
+    version = orbital("version")
+    assert version.code == 0, version.stderr
+    assert (version.json["cli"], version.json["match"]) == (__version__, True)
+    assert version.stderr == ""
+
+    facts = orbital("platform")
+    assert facts.code == 0, facts.stderr
+    assert facts.json["version"] == __version__
+    assert facts.json["default_python_version"] in facts.json["python_versions"]
+    assert "{slug}" in facts.json["app_url_template"]
+
+    # an app's URL is the template's
+    created = orbital("apps", "create", "facts", "--repo", "https://github.com/x/y")
+    assert created.json["url"] == facts.json["app_url_template"].replace("{slug}", "facts")
+
+    installed = orbital("skill", "install", "--dir", str(tmp_path / "skills"))
+    assert installed.code == 0, installed.stderr
+    assert installed.json["version_check"]["match"] is True
+    skill = tmp_path / "skills" / "orbital-platform"
+    assert (skill / "SKILL.md").read_text() == orbital("skill", "show").stdout
+    assert (skill / "references" / "commands.md").is_file()
 
 
 def test_git_credentials_never_echo_their_secret(orbital, tmp_path):
@@ -424,3 +506,48 @@ def test_the_generated_command_serves_the_fastapi_fixture(orbital, tmp_path):
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+def test_the_local_platform_inspects_made_up_repositories(local_platform):
+    """Repository inspection (issue #400) on the simulated git hosts
+    (simulated_git.py), which the console's New app dialog calls in the
+    browser tests and the documentation screenshots."""
+    import httpx
+
+    def inspect(repo_url: str, **extra) -> dict:
+        r = httpx.post(
+            f"{local_platform.url}/api/v1/repos/inspect",
+            json={"repo_url": repo_url, **extra},
+            timeout=10,
+        )
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    forecast = inspect("https://github.com/acme/forecast")
+    assert forecast["reachable"] and not forecast["needs_credential"]
+    assert forecast["default_branch"] == "main" and forecast["detected_type"] == "streamlit"
+    assert forecast["main_file_candidates"] == ["app.py"]
+    assert forecast["dependency_file"] == "requirements.txt"
+    assert inspect("https://github.com/acme/sales-dashboard")["main_file_candidates"] == [
+        "dashboard.py"
+    ]
+    assert inspect("https://github.com/acme/handbook")["detected_type"] == "static"
+    pricing = inspect("https://github.com/acme/pricing-api")
+    assert pricing["detected_type"] == "python" and pricing["main_file_candidates"] == ["app.py"]
+    internal = "https://gitlab.internal.example.com/finance/sales-dashboard"
+    private = inspect(internal)
+    assert not private["reachable"] and private["needs_credential"]
+    assert private["error_code"] == "auth"
+    assert inspect("https://github.com/acme/forecast", branch="missing-x")["error_code"] == "branch"
+    assert inspect("https://git.invalid/acme/forecast")["error_code"] == "host"
+
+    created = httpx.post(
+        f"{local_platform.url}/api/v1/git-credentials",
+        json={"name": "internal", "kind": "https_token", "host": "gitlab.internal.example.com",
+              "token": "glpat-" + "x" * 20, "scope": "group", "owner_groups": ["x"]},
+        timeout=10,
+    )  # fmt: skip
+    assert created.status_code == 201, created.text
+    with_credential = inspect(internal, git_credential_id=created.json()["id"])
+    assert with_credential["reachable"] and with_credential["needs_credential"]
+    assert with_credential["detected_type"] == "streamlit"

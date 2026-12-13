@@ -34,6 +34,8 @@ _MODELS = {
 }
 _METHOD = re.compile(r"^(create|replace|read|patch|delete|list)_namespaced_(\w+)$")
 APP_ID_LABEL = "app.orbital.io/app-id"
+# a build's fetch container's report (scripts.FETCH_SH): author, then subject
+DEFAULT_FETCH_REPORT = "Ada Lovelace\nAdd the forecast page\n"
 
 
 def _merge(into: dict, patch: dict) -> None:
@@ -62,6 +64,9 @@ class FakeCluster:
         self.pull_failing: set[str] = set()
         # the StorageClass doesn't allow volume expansion: growing a claim fails
         self.fixed_size_volumes = False
+        # what a build's fetch container reports (scripts.FETCH_SH): the
+        # commit's author and subject; None for a fetch that never finished
+        self.fetch_report: str | None = DEFAULT_FETCH_REPORT
         self._api = k8s.ApiClient()
         # the reconciler and a test's "cluster" thread may use it at once
         self._lock = threading.RLock()
@@ -171,18 +176,33 @@ class FakeCluster:
         return [self._model("pod", pod)]
 
     def _build_pods(self, namespace: str, build_id: str) -> list:
-        """A finished build Job's pod; one that succeeded reports the digest
-        it pushed in its termination message, as scripts.BUILD_SH does."""
+        """A finished build Job's pod: its fetch container reports the
+        commit's author and subject (scripts.FETCH_SH), and one that
+        succeeded reports the digest it pushed in its termination message,
+        as scripts.BUILD_SH does."""
         job = self.objects.get(("job", namespace, f"build-{build_id}"))
-        if job is None or not job["status"].get("succeeded"):
+        if job is None:
             return []
+        succeeded = bool(job["status"].get("succeeded"))
+        if not succeeded and not job["status"].get("failed"):
+            return []
+        init = []
+        if self.fetch_report is not None:
+            init = [{
+                "name": "fetch", "ready": False, "restartCount": 0, "image": "git", "imageID": "",
+                "state": {"terminated": {"exitCode": 0, "message": self.fetch_report}},
+            }]  # fmt: skip
+        containers = []
+        if succeeded:
+            containers = [{
+                "name": "buildkit", "ready": False, "restartCount": 0, "image": "bk", "imageID": "",
+                "state": {"terminated": {"exitCode": 0, "message": self.digest_of(build_id)}},
+            }]  # fmt: skip
         pod = {
             "metadata": {"name": f"build-{build_id}-pod",
                          "labels": {"app.orbital.io/build-id": build_id}},
-            "status": {"phase": "Succeeded", "containerStatuses": [{
-                "name": "buildkit", "ready": False, "restartCount": 0, "image": "bk", "imageID": "",
-                "state": {"terminated": {"exitCode": 0, "message": self.digest_of(build_id)}},
-            }]},
+            "status": {"phase": "Succeeded" if succeeded else "Failed",
+                       "initContainerStatuses": init, "containerStatuses": containers},
         }  # fmt: skip
         return [self._model("pod", pod)]
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtAgo, fmtCpu, fmtMem } from "./format";
+import { fmtAgo, fmtCpu, fmtMem, fmtUtc } from "./format";
 
 describe("fmtCpu", () => {
   it("formats sub-core values in millicores", () => {
@@ -30,32 +30,54 @@ describe("fmtMem", () => {
 });
 
 describe("fmtAgo", () => {
-  const now = new Date("2026-01-02T12:00:00Z");
+  // local times: days and dates follow the browser's calendar
+  const now = new Date(2026, 11, 5, 12, 0, 0);
+  const ago = (sec: number) => new Date(now.getTime() - sec * 1000);
 
-  it("says 'just now' for anything under a minute", () => {
-    expect(fmtAgo("2026-01-02T11:59:30Z", now)).toBe("just now");
+  it("says 'just now' for anything under a minute, or in the future", () => {
+    expect(fmtAgo(ago(30), now)).toBe("just now");
+    expect(fmtAgo(ago(59), now)).toBe("just now");
     expect(fmtAgo(now.toISOString(), now)).toBe("just now");
+    expect(fmtAgo(ago(-120), now)).toBe("just now");
   });
 
-  it("formats minutes", () => {
-    expect(fmtAgo("2026-01-02T11:48:00Z", now)).toBe("12 minutes ago");
-    expect(fmtAgo("2026-01-02T11:59:00Z", now)).toBe("1 minute ago");
+  it("formats minutes, rounded down", () => {
+    expect(fmtAgo(ago(60), now)).toBe("1 min ago");
+    expect(fmtAgo(ago(12 * 60 + 59), now)).toBe("12 min ago");
+    expect(fmtAgo(ago(59 * 60 + 59), now)).toBe("59 min ago");
   });
 
-  it("formats hours", () => {
-    expect(fmtAgo("2026-01-02T09:00:00Z", now)).toBe("3 hours ago");
-    expect(fmtAgo("2026-01-02T11:00:00Z", now)).toBe("1 hour ago");
+  it("formats hours, rounded down", () => {
+    expect(fmtAgo(ago(3600), now)).toBe("1 h ago");
+    expect(fmtAgo(ago(3 * 3600 + 1800), now)).toBe("3 h ago");
+    expect(fmtAgo(ago(24 * 3600 - 1), now)).toBe("23 h ago");
   });
 
-  it("formats days", () => {
-    expect(fmtAgo("2025-12-30T12:00:00Z", now)).toBe("3 days ago");
+  it("says 'yesterday' for the previous calendar day", () => {
+    expect(fmtAgo(ago(24 * 3600), now)).toBe("yesterday");
+    expect(fmtAgo(new Date(2026, 11, 4, 0, 5), now)).toBe("yesterday");
   });
 
-  it("formats months", () => {
-    expect(fmtAgo("2025-10-04T12:00:00Z", now)).toBe("3 months ago");
+  it("counts calendar days within the week", () => {
+    expect(fmtAgo(new Date(2026, 11, 3, 23, 59), now)).toBe("2 days ago");
+    expect(fmtAgo(new Date(2026, 10, 29, 12, 0), now)).toBe("6 days ago");
   });
 
-  it("formats years", () => {
-    expect(fmtAgo("2023-01-02T12:00:00Z", now)).toBe("3 years ago");
+  it("shows the date after a week, with the year only when it differs", () => {
+    expect(fmtAgo(new Date(2026, 10, 28, 12, 0), now)).toBe("Nov 28");
+    expect(fmtAgo(new Date(2026, 0, 2, 8, 0), now)).toBe("Jan 2");
+    expect(fmtAgo(new Date(2025, 11, 2, 8, 0), now)).toBe("Dec 2, 2025");
+  });
+
+  it("defaults to the current time", () => {
+    expect(fmtAgo(new Date(Date.now() - 5 * 60_000).toISOString())).toBe("5 min ago");
+  });
+});
+
+describe("fmtUtc", () => {
+  it("formats in UTC to the second, whatever the offset of the input", () => {
+    expect(fmtUtc("2026-12-03T20:59:03.456Z")).toBe("2026-12-03 20:59:03 UTC");
+    expect(fmtUtc("2026-12-03T21:59:03+01:00")).toBe("2026-12-03 20:59:03 UTC");
+    expect(fmtUtc(new Date(Date.UTC(2026, 0, 2, 3, 4, 5)))).toBe("2026-01-02 03:04:05 UTC");
   });
 });

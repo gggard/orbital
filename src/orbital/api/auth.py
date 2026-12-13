@@ -14,7 +14,7 @@ from .. import tls
 from ..config import Settings, get_settings
 from ..groups import known_groups
 from ..ratelimit import rate_limit_login
-from ..schemas import GroupsOut, MeOut
+from ..schemas import GroupsOut, MeOut, QueryInt
 from .security import User, can_publish, get_current_user, resolve_role
 
 log = logging.getLogger(__name__)
@@ -184,7 +184,7 @@ def groups(
     user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
     q: str = "",
-    limit: int = 100,
+    limit: QueryInt = 100,
 ):
     """Known groups for the console's pickers (viewer access, ownership).
 

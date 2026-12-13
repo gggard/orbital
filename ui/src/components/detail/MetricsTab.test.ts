@@ -26,7 +26,7 @@ describe("restartsSummary", () => {
     const now = new Date();
     const tenMinAgo = new Date(now.getTime() - 10 * 60 * 1000).toISOString();
     expect(restartsSummary(info({ count: 3, last_reason: "OOMKilled", last_at: tenMinAgo }))).toBe(
-      "last 10 minutes ago · OOMKilled",
+      "last 10 min ago · OOMKilled",
     );
   });
 
@@ -34,7 +34,7 @@ describe("restartsSummary", () => {
     const now = new Date();
     const anHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
     expect(restartsSummary(info({ count: 1, last_reason: null, last_at: anHourAgo }))).toBe(
-      "last 1 hour ago",
+      "last 1 h ago",
     );
   });
 

@@ -21,6 +21,7 @@ from ..models import (
     AppType,
     Build,
     BuildPhase,
+    BuildTrigger,
     GitCredential,
     GitCredentialScope,
     PendingAction,
@@ -39,6 +40,7 @@ from ..schemas import (
     MetricsLimits,
     MetricsOut,
     MetricsPoint,
+    QueryInt,
     RestartInfo,
     RollbackIn,
     ScanOut,
@@ -46,6 +48,7 @@ from ..schemas import (
     StorageUsage,
     TagsOut,
     VulnerabilityOut,
+    WebhookDeliveryOut,
     WebhookSecretOut,
 )
 from .credentials import attachable_credential, check_access, credential_apps
@@ -112,6 +115,11 @@ def _changeable(db: Session, app_id: str, user: User) -> App:
 
 def to_app_out(app: App, settings: Settings) -> AppOut:
     latest_scan = app.scan_results[-1] if app.scan_results else None
+    webhook = None
+    at, outcome = app.last_webhook_at, app.last_webhook_outcome
+    # (webhooks.record_delivery sets both or neither: `or` is the same)
+    if at is not None and outcome is not None:  # pragma: no mutate
+        webhook = WebhookDeliveryOut(at=at, outcome=outcome, commit=app.last_webhook_commit)
     return AppOut(
         id=app.id,
         slug=app.slug,
@@ -134,6 +142,10 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         error=app.error,
         current_build_id=app.current_build_id,
         pinned_commit=app.pinned_commit,
+        deployed_build_id=app.deployed_build_id,
+        current_commit=app.deployed_commit,
+        deployed_at=app.deployed_at,
+        last_webhook=webhook,
         latest_scan=ScanOut.model_validate(latest_scan) if latest_scan else None,
         url=settings.app_url(app.slug),
         webhook_path=f"/webhooks/apps/{app.id}/{app.webhook_token}",
@@ -143,6 +155,7 @@ def to_app_out(app: App, settings: Settings) -> AppOut:
         poll_enabled=app.poll_enabled,
         poll_interval_seconds=app.poll_interval_seconds,
         last_polled_at=app.last_polled_at,
+        last_poll_error=app.last_poll_error,
         git_credential_id=app.git_credential_id,
         git_credential_name=app.git_credential.name if app.git_credential else None,
         storage_size=app.storage_size,
@@ -243,6 +256,7 @@ def _new_app(
         secrets_toml=secrets_toml,
         state=AppState.created,
         pending_action=PendingAction.deploy,
+        deploy_trigger=BuildTrigger.create,
         hibernate_enabled=payload.hibernate_enabled,
         hibernate_after_seconds=payload.hibernate_after_seconds,
         poll_enabled=payload.poll_enabled,
@@ -459,7 +473,7 @@ def list_tags(
     db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
     q: str = "",
-    limit: int = 100,
+    limit: QueryInt = 100,
 ):
     """Known tags for the console's tag pickers (create/edit forms, filter
     bar), collected from apps visible to the current user. ``q`` filters by
@@ -569,17 +583,40 @@ def _apply_lifecycle_settings(app: App, payload: AppUpdate, settings: Settings) 
         app.poll_interval_seconds = payload.poll_interval_seconds
 
 
+def _apply_repo_url(db: Session, app: App, payload: AppUpdate, user: User) -> bool:
+    """Another repository (issue #384): like a branch change, it unpins the
+    app (a pinned commit is the old repository's) and rebuilds it. Earlier
+    builds can no longer be redeployed (redeployable_builds). The credential
+    is checked against it by _apply_git_credential. Returns whether it
+    changed."""
+    if payload.repo_url is None or payload.repo_url == app.repo_url:
+        return False
+    app.repo_url = payload.repo_url
+    app.pinned_commit = None
+    # (a password in the URL isn't recorded: credentials go in git credentials)
+    activity.record(
+        db, app.slug, f"repository: {gitcred.redact(app.repo_url)}", "info", user.email
+    )
+    return True
+
+
 def _apply_git_credential(
-    db: Session, app: App, payload: AppUpdate, user: User, settings: Settings
+    db: Session, app: App, payload: AppUpdate, user: User, settings: Settings, *, moved: bool
 ) -> None:
     """Attach, replace or (explicit null) detach the app's credential. A new
     one's access is tested first. An app's own credential (scope "app") goes
-    with it. No rebuild: the image doesn't change - redeploy to build with it."""
-    if "git_credential_id" not in payload.model_fields_set:
+    with it. No rebuild: the image doesn't change - redeploy to build with it.
+    moved: the repository changed in the same request, and a credential that
+    stays is tested again against it (issue #384)."""
+    changing = (
+        "git_credential_id" in payload.model_fields_set
+        and payload.git_credential_id != app.git_credential_id
+    )
+    if not changing:
+        if moved and app.git_credential is not None:
+            _recheck_credential(app.git_credential, app, settings)
         return
     old = app.git_credential
-    if payload.git_credential_id == app.git_credential_id:
-        return
     cred = None
     if payload.git_credential_id is not None:
         cred = attachable_credential(db, payload.git_credential_id, user, app.repo_url)
@@ -595,6 +632,22 @@ def _apply_git_credential(
         "info",
         user.email,
     )
+
+
+def _recheck_credential(cred: GitCredential, app: App, settings: Settings) -> None:
+    """The app's credential, kept for its new repository: it must fit the
+    new host (and, for a token restricted to one, the new repository), and
+    reach the branch. Refused here rather than at the next build, with
+    what to do about it."""
+    try:
+        gitcred.check_repo(cred.kind, cred.host, app.repo_url)
+    except gitcred.CredentialError as e:
+        raise HTTPException(
+            422,
+            f"git credential {cred.name!r} doesn't fit the new repository: {e}; "
+            "replace it (git_credential_id) or detach it (null) in the same request",
+        ) from e
+    check_access(cred, app.repo_url, app.branch, settings)
 
 
 def _apply_storage(db: Session, app: App, payload: AppUpdate, user: User, settings: Settings):
@@ -629,14 +682,23 @@ def update_app(
     user: Annotated[User, Depends(get_current_user)],
 ):
     app = _changeable(db, app_id, user)
+    branch = app.branch
     needs_rebuild = _apply_rebuild_fields(app, payload, settings)
+    moved = _apply_repo_url(db, app, payload, user)
     _apply_access_control(app, payload, user, settings)
     _apply_lifecycle_settings(app, payload, settings)
-    _apply_git_credential(db, app, payload, user, settings)
+    # after the repository and branch: a credential is tested against them
+    _apply_git_credential(db, app, payload, user, settings, moved=moved)
     _apply_storage(db, app, payload, user, settings)
     _apply_health_path(db, app, payload, user)
-    if needs_rebuild and app.state != AppState.building:
+    if needs_rebuild or moved:
+        # also during a build: the reconciler starts the next one when it
+        # ends (as for a push), instead of the change waiting for a deploy
         app.pending_action = PendingAction.deploy
+        app.deploy_trigger = (
+            BuildTrigger.repo_change if moved or app.branch != branch else BuildTrigger.settings
+        )
+        app.requested_by = user.email
     return to_app_out(app, settings)
 
 
@@ -675,6 +737,7 @@ def deploy_app(
         activity.record(db, app.slug, f"unpinned: deploying {app.branch}", "info", user.email)
     app.pinned_commit = commit
     app.pending_action = PendingAction.deploy
+    app.deploy_trigger = BuildTrigger.manual
     app.requested_by = user.email
     if commit is not None:
         return {"status": f"deploy of commit {commit[:12]} scheduled"}
@@ -682,11 +745,14 @@ def deploy_app(
 
 
 def redeployable_builds(app: App, settings: Settings) -> set[str]:
-    """The ids of the builds a rollback may redeploy: the app's latest
+    """The ids of the builds a rollback may redeploy: of the app's latest
     `rollback_builds` succeeded builds (SPEC FR-1.5), whose images the
-    registry is expected to keep (docs/ADMIN.md, "Registry hygiene")."""
-    succeeded = [b.id for b in app.builds if b.phase == BuildPhase.succeeded and b.image]
-    return set(succeeded[-settings.rollback_builds :])
+    registry is expected to keep (docs/ADMIN.md, "Registry hygiene"), those
+    of the app's current repository (issue #384). A rollback pins the app to
+    the build's commit, and the next rebuild builds it: from another
+    repository, the commit may not be there."""
+    succeeded = [b for b in app.builds if b.phase == BuildPhase.succeeded and b.image]
+    return {b.id for b in succeeded[-settings.rollback_builds :] if b.repo_url == app.repo_url}
 
 
 @router.post(
@@ -696,7 +762,7 @@ def redeployable_builds(app: App, settings: Settings) -> set[str]:
         404: {"description": "unknown app, or the build isn't one of the app's"},
         409: {
             "description": "a build is in progress, the app is being deleted, or the build "
-            "isn't one of the app's latest succeeded builds"
+            "isn't one of the app's latest succeeded builds of its current repository"
         },
     },
 )
@@ -717,6 +783,12 @@ def rollback_app(
     build = db.get(Build, payload.build_id)
     if build is None or build.app_id != app.id:
         raise HTTPException(404, "build not found")
+    if build.repo_url != app.repo_url:
+        raise HTTPException(
+            409,
+            f"build {build.id} can't be redeployed: it was built from another "
+            f"repository ({build.repo_url})",
+        )
     if build.id not in redeployable_builds(app, settings):
         raise HTTPException(
             409,
@@ -800,7 +872,7 @@ def app_logs(
     settings: Annotated[Settings, Depends(get_settings)],
     user: Annotated[User, Depends(get_current_user)],
     follow: bool = False,
-    tail: int = 500,
+    tail: QueryInt = 500,
 ):
     _visible(db, app_id, user)
     if follow:

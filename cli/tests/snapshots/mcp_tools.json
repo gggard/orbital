@@ -1,0 +1,630 @@
+[
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Your identity, groups and role (viewer: look only; creator: create and\nmanage your groups' apps), and whether this server's version matches the\nplatform's.",
+    "input_schema": {
+      "properties": {},
+      "title": "whoamiArguments",
+      "type": "object"
+    },
+    "name": "orbital_whoami"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "What the platform offers apps: Python versions, the app URL template,\nstorage, CPU and memory, hibernation and git-poll limits.",
+    "input_schema": {
+      "properties": {},
+      "title": "platformArguments",
+      "type": "object"
+    },
+    "name": "orbital_platform"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "The apps you can see: slug, type, state, URL, pin and error. Filter by\na tag or a state (e.g. build_failed).",
+    "input_schema": {
+      "properties": {
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tag"
+        }
+      },
+      "title": "list_appsArguments",
+      "type": "object"
+    },
+    "name": "orbital_list_apps"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "One app: its settings, state, error, URL, current build, the commit it's\npinned to (if any) and its last webhook delivery.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "get_appArguments",
+      "type": "object"
+    },
+    "name": "orbital_get_app"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "An app's builds, newest first: phase, commit and message, trigger, and\nwhether orbital_rollback can redeploy it.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "list_buildsArguments",
+      "type": "object"
+    },
+    "name": "orbital_list_builds"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "The last lines of a build's log (default: the latest build). Lines are\nprefixed by the step: [fetch], [detect], then the image build.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "build": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Build"
+        },
+        "lines": {
+          "default": 200,
+          "title": "Lines",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "build_logArguments",
+      "type": "object"
+    },
+    "name": "orbital_build_log"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "The last lines of the running app's log (its stdout and stderr):\ntracebacks, missing modules, missing secrets.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "lines": {
+          "default": 200,
+          "title": "Lines",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "runtime_logArguments",
+      "type": "object"
+    },
+    "name": "orbital_runtime_log"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "CPU and memory now against the app's limits, and its restart count.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "metricsArguments",
+      "type": "object"
+    },
+    "name": "orbital_metrics"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "What the build would find in a repository, before creating an app:\nreachable or not, the default branch, the app type it looks like, the main\nfile and dependency files. git_credential: a credential's name, for a\nprivate repository.",
+    "input_schema": {
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "git_credential": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Credential"
+        },
+        "repo_url": {
+          "title": "Repo Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo_url"
+      ],
+      "title": "inspect_repoArguments",
+      "type": "object"
+    },
+    "name": "orbital_inspect_repo"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "What applying an orbital.toml would do (create, update which settings,\nredeploy or not), changing nothing. Give its text or its path. Show the plan\nto the user, then pass its plan_id to orbital_apply_manifest.",
+    "input_schema": {
+      "properties": {
+        "manifest_toml": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Manifest Toml"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        }
+      },
+      "title": "plan_manifestArguments",
+      "type": "object"
+    },
+    "name": "orbital_plan_manifest"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "The git credentials you can use for private repositories: name, kind,\nhost, scope and the apps using them. Never their secret.",
+    "input_schema": {
+      "properties": {},
+      "title": "list_credentialsArguments",
+      "type": "object"
+    },
+    "name": "orbital_list_credentials"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Vulnerabilities in the app's latest scan, at or above min_severity\n(critical, high, medium, low, unknown), most severe first.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "min_severity": {
+          "default": "low",
+          "title": "Min Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "scan_findingsArguments",
+      "type": "object"
+    },
+    "name": "orbital_scan_findings"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Wait (at most 60 seconds per call) until the app has settled: running,\nsleeping, build_failed or deploy_failed, with nothing pending; or, with\nuntil=deleted, until it's gone. done=false means it's still in progress:\ncall again. A failed build returns the last lines of its log.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "max_seconds": {
+          "default": 60,
+          "title": "Max Seconds",
+          "type": "integer"
+        },
+        "until": {
+          "default": "settled",
+          "enum": [
+            "settled",
+            "deleted"
+          ],
+          "title": "Until",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "waitArguments",
+      "type": "object"
+    },
+    "name": "orbital_wait"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create or update the app an orbital.toml describes, then redeploy. Needs\nthe plan_id orbital_plan_manifest returned for the same manifest: if the\nmanifest or the app changed since, nothing is done and the new plan is\nreturned. Then call orbital_wait.",
+    "input_schema": {
+      "properties": {
+        "manifest_toml": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Manifest Toml"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "plan_id": {
+          "title": "Plan Id",
+          "type": "string"
+        },
+        "unpin": {
+          "default": false,
+          "title": "Unpin",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "title": "apply_manifestArguments",
+      "type": "object"
+    },
+    "name": "orbital_apply_manifest"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Rebuild from the head of the app's branch and redeploy, or build a given\ncommit (its full 40-character id), which pins the app to it. A deploy\nwithout a commit unpins a pinned app: that needs unpin=true. Then call\norbital_wait.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "unpin": {
+          "default": false,
+          "title": "Unpin",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "deployArguments",
+      "type": "object"
+    },
+    "name": "orbital_deploy"
+  },
+  {
+    "annotations": {
+      "destructive_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Redeploy an earlier build without rebuilding (default: the succeeded\nbuild before the current one; see orbital_list_builds), and pin the app to\nits commit: pushes no longer redeploy it until a deploy unpins it. Then call\norbital_wait.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "build": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Build"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "rollbackArguments",
+      "type": "object"
+    },
+    "name": "orbital_rollback"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Restart the app without rebuilding (clears in-memory caches). Then call\norbital_wait.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "rebootArguments",
+      "type": "object"
+    },
+    "name": "orbital_reboot"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Wake a sleeping (hibernated) app. Then call orbital_wait.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "title": "wakeArguments",
+      "type": "object"
+    },
+    "name": "orbital_wake"
+  },
+  {
+    "annotations": {
+      "destructive_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Change an app's settings: the API's fields (branch, repo_url, main_file,\npython_version, start_command, health_path, build_command, output_dir,\npublic, allowed_groups, owner_groups, tags, hibernate_enabled,\nhibernate_after_seconds, poll_enabled, poll_interval_seconds,\nstorage_size). git_credential: a credential's name, \"\" to detach it. A\nchange of branch or repo_url unpins a pinned app: that needs unpin=true.\nSome changes rebuild or restart the app: then call orbital_wait.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "git_credential": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Git Credential"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "title": "Settings",
+          "type": "object"
+        },
+        "unpin": {
+          "default": false,
+          "title": "Unpin",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "app",
+        "settings"
+      ],
+      "title": "update_appArguments",
+      "type": "object"
+    },
+    "name": "orbital_update_app"
+  },
+  {
+    "annotations": {
+      "destructive_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Replace all of the app's secrets with a TOML file the user wrote (path\non this machine). The app restarts with them, without a rebuild. The\ncontent is never returned.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app",
+        "path"
+      ],
+      "title": "set_secretsArguments",
+      "type": "object"
+    },
+    "name": "orbital_set_secrets"
+  },
+  {
+    "annotations": {
+      "destructive_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Delete an app and everything it has, including its persistent volume\nand the data on it. Only when the user asked for this deletion; repeat the\napp's slug in confirm_slug. Then orbital_wait with until=deleted.",
+    "input_schema": {
+      "properties": {
+        "app": {
+          "title": "App",
+          "type": "string"
+        },
+        "confirm_slug": {
+          "title": "Confirm Slug",
+          "type": "string"
+        }
+      },
+      "required": [
+        "app",
+        "confirm_slug"
+      ],
+      "title": "delete_appArguments",
+      "type": "object"
+    },
+    "name": "orbital_delete_app"
+  }
+]

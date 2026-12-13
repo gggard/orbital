@@ -2,21 +2,31 @@ import json
 import re
 import shlex
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from . import gitcred
 from .models import (
     AppState,
     AppType,
     BuildPhase,
+    BuildTrigger,
     GitCredentialKind,
     GitCredentialScope,
     NetworkPolicyStatus,
     PendingAction,
     ScanStatus,
     Severity,
+    WebhookOutcome,
 )
 
 SLUG_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
@@ -29,6 +39,23 @@ MAX_POLL_INTERVAL_SECONDS = 30 * 24 * 3600  # 30 days
 # Integer request fields are strict=True: in lax mode pydantic turns JSON `true`
 # into 1, so {"ttl_days": true} minted a 1-day token and
 # {"hibernate_after_seconds": true} meant 1 second (found by test_api_fuzz.py).
+
+_QUERY_INT_RE = re.compile(r"-?[0-9]{1,18}")
+
+
+def _query_int(v: object) -> object:
+    """A query parameter's integer as written: digits, nothing else. In lax
+    mode pydantic also takes "0.0" or "1e2" for an integer, which the
+    published schema (type: integer) says is invalid (found by
+    tests/test_api_fuzz.py: GET /api/v1/admin/logs?tail=0.0 was accepted)."""
+    if isinstance(v, str) and not _QUERY_INT_RE.fullmatch(v):
+        raise ValueError("must be a whole number, written with digits only")
+    return v
+
+
+# an integer query parameter (strict=True can't be used there: a query
+# string's values are all strings)
+QueryInt = Annotated[int, BeforeValidator(_query_int)]
 
 # Charset for main_file/output_dir: these get spliced into generated Dockerfile
 # instruction lines (see k8s/scripts.py), so they must never contain '"', '`',
@@ -320,6 +347,9 @@ class AppClone(BaseModel):
 
 
 class AppUpdate(_AppFieldChecks):
+    # another repository (issue #384): unpins and rebuilds the app; earlier
+    # builds can no longer be redeployed
+    repo_url: str | None = Field(default=None, min_length=1)
     branch: str | None = Field(default=None, min_length=1)
     main_file: str | None = None
     python_version: str | None = None
@@ -343,6 +373,11 @@ class AppUpdate(_AppFieldChecks):
     # adds a volume, or grows it (never shrinks it; null leaves it as it is):
     # the app restarts with it
     storage_size: str | None = Field(default=None, max_length=10)
+
+    @field_validator("repo_url")
+    @classmethod
+    def repo_url_remote(cls, v: str | None) -> str | None:
+        return _repo_url(v) if v is not None else v
 
     @field_validator("branch")
     @classmethod
@@ -373,8 +408,22 @@ class BuildOut(BaseModel):
     error: str | None
     created_at: datetime
     finished_at: datetime | None
-    # one of the app's latest succeeded builds (Settings.rollback_builds):
-    # POST /apps/{id}/rollback can redeploy it (issue #355)
+    # the repository it fetched (issue #384)
+    repo_url: str | None
+    # issue #399: the commit's subject line (at most 500 characters) and
+    # author name (no email), as the build's fetch step read them; None
+    # until the build finishes, when the fetch didn't get that far, and for
+    # builds before this field
+    commit_message: str | None
+    commit_author: str | None
+    # what queued the build; None for builds before this field
+    trigger: BuildTrigger | None
+    # the user who queued it, for triggers a person causes (create, manual,
+    # settings, repo_change); None for webhook and poll
+    requested_by: str | None
+    # one of the app's latest succeeded builds (Settings.rollback_builds), of
+    # its current repository: POST /apps/{id}/rollback can redeploy it
+    # (issues #355, #384)
     redeployable: bool = False
 
 
@@ -433,6 +482,15 @@ class ScanOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class WebhookDeliveryOut(BaseModel):
+    """The last delivery to an app's webhook URL (issue #399)."""
+
+    at: datetime
+    outcome: WebhookOutcome
+    # the pushed commit, when the payload named one (a git host's push)
+    commit: str | None
+
+
 class AppOut(BaseModel):
     # fields with defaults (pending_action, AdminAppOut's series) are always
     # present in responses: mark them required in the response schema, so
@@ -469,6 +527,18 @@ class AppOut(BaseModel):
     # commit): pushes and the git poll don't redeploy it; a deploy without
     # a commit unpins it (issue #355)
     pinned_commit: str | None
+    # issue #399: the build the app's Deployment runs, its commit (a full
+    # id), and when the reconciler rolled it out (a build's deploy or a
+    # rollback; restarts don't change it). `state` says whether that
+    # rollout is done (running) or failed (deploy_failed). Unlike
+    # current_build_id (the latest build attempt), a failed or running
+    # build leaves them alone: they say what still serves. None before the
+    # first deploy.
+    deployed_build_id: str | None
+    current_commit: str | None
+    deployed_at: datetime | None
+    # the last delivery to webhook_path, None if none since issue #399
+    last_webhook: WebhookDeliveryOut | None
     latest_scan: ScanOut | None
     url: str
     webhook_path: str
@@ -479,6 +549,9 @@ class AppOut(BaseModel):
     poll_enabled: bool
     poll_interval_seconds: int | None
     last_polled_at: datetime | None
+    # why the git poll at last_polled_at couldn't read the branch head;
+    # None when it could (issue #399)
+    last_poll_error: str | None
     # the credential of a private repository, None for a public one
     git_credential_id: str | None
     git_credential_name: str | None
@@ -702,6 +775,47 @@ class MeOut(BaseModel):
     # persistent storage per app (issue #360): offered, and its maximum size
     storage_enabled: bool
     storage_max_size: str
+
+
+class PlatformStorage(BaseModel):
+    enabled: bool
+    max_size: str
+
+
+class PlatformAppResources(BaseModel):
+    """Every app's container resources (Kubernetes quantities)."""
+
+    cpu_request: str
+    cpu_limit: str
+    memory_request: str
+    memory_limit: str
+
+
+class PlatformHibernation(BaseModel):
+    default_seconds: int
+    max_seconds: int
+
+
+class PlatformGitPoll(BaseModel):
+    default_interval_seconds: int
+    min_interval_seconds: int
+
+
+class PlatformOut(BaseModel):
+    """What this platform offers apps: the facts a client (an agent writing
+    an orbital.toml, the CLI) needs, and nothing internal (no hostnames of
+    the cluster, the registry or the identity provider)."""
+
+    version: str
+    app_types: list[str]
+    python_versions: list[str]
+    default_python_version: str
+    # an app's URL, with "{slug}" for its slug
+    app_url_template: str
+    storage: PlatformStorage
+    app_resources: PlatformAppResources
+    hibernation: PlatformHibernation
+    git_poll: PlatformGitPoll
 
 
 class GroupsOut(BaseModel):

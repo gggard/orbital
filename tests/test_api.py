@@ -528,3 +528,22 @@ def test_every_route_commits_before_it_responds():
                 wrong.append(f"{sorted(route.methods)} {route.path}: scope={dep.scope!r}")
     assert checked > 20, checked
     assert not wrong, "\n".join(wrong)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/admin/logs?tail=", "/api/v1/admin/activity?limit=", "/api/v1/tags?limit=",
+     "/api/v1/groups?limit=", "/api/v1/apps/{id}/logs?tail="],
+)  # fmt: skip
+def test_integer_query_parameters_take_digits_only(client, path, monkeypatch):
+    """type: integer in the schema: "0.0" or "1e2" are refused, as the
+    schema says, not read as 0 and 100 (found by tests/test_api_fuzz.py)."""
+    from orbital.k8s import inspect
+
+    monkeypatch.setattr(inspect, "app_log_tail", lambda *a, **k: "")
+    path = path.replace("{id}", make_app(client).json()["id"]) if "{id}" in path else path
+    for value in ("0.0", "1e2", "1.5", " 5", "x"):
+        r = client.get(path + value)
+        assert r.status_code == 422, (path, value, r.text)
+    for value in ("5", "0", "-1"):
+        assert client.get(path + value).status_code == 200, (path, value)

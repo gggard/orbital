@@ -1,56 +1,115 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import AppsFilterBar, { EMPTY_FILTER } from "./AppsFilterBar";
-import type { AdminAppOut } from "@/lib/types";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { makeAdminApp } from "@/test-utils/fixtures";
+import type { SortKey } from "@/lib/appsOverview";
+import AppsFilterBar from "./AppsFilterBar";
 
-function app(overrides: Partial<AdminAppOut>): AdminAppOut {
-  return {
-    id: "1",
-    slug: "my-app",
-    repo_url: "https://example.com/team/my-app",
-    state: "running",
-    owner_groups: [],
-    tags: [],
-    cpu: null,
-    mem: null,
-    ...overrides,
-  } as AdminAppOut;
+const COUNTS = { all: 2, failed: 0, in_progress: 0, running: 1, sleeping: 1 };
+
+function renderBar(props: Partial<Parameters<typeof AppsFilterBar>[0]> = {}) {
+  const handlers = {
+    onSearch: vi.fn(),
+    onCategory: vi.fn(),
+    onOwners: vi.fn(),
+    onTags: vi.fn(),
+    onSort: vi.fn(),
+  };
+  const apps = [
+    makeAdminApp({ id: "1", state: "sleeping", owner_groups: ["team-b"], tags: ["dev"] }),
+    makeAdminApp({ id: "2", owner_groups: ["team-a", "team-b"], tags: ["prod", "dev"] }),
+  ];
+  render(
+    <AppsFilterBar
+      apps={apps}
+      search=""
+      counts={COUNTS}
+      category={null}
+      owners={[]}
+      tags={[]}
+      sort="attention"
+      sortOptions={["attention", "name", "deployed"] as SortKey[]}
+      {...handlers}
+      {...props}
+    />,
+  );
+  return handlers;
 }
 
 describe("AppsFilterBar", () => {
-  it("derives sorted, de-duplicated options from the given apps", () => {
-    const apps = [
-      app({ id: "1", state: "sleeping", owner_groups: ["team-b"], tags: ["dev"] }),
-      app({ id: "2", state: "running", owner_groups: ["team-a", "team-b"], tags: ["prod", "dev"] }),
-    ];
-    render(<AppsFilterBar apps={apps} filter={EMPTY_FILTER} onChange={vi.fn()} />);
-
-    expect(screen.getByPlaceholderText("Search by name or repo…")).toBeInTheDocument();
-    expect(screen.getByLabelText("State")).toBeInTheDocument();
-    expect(screen.getByLabelText("Owner")).toBeInTheDocument();
-    expect(screen.getByText("dev")).toBeInTheDocument();
-    expect(screen.getByText("prod")).toBeInTheDocument();
-  });
-
-  it("renders with no apps at all", () => {
-    render(<AppsFilterBar apps={[]} filter={EMPTY_FILTER} onChange={vi.fn()} />);
-    expect(screen.getByPlaceholderText("Search by name or repo…")).toBeInTheDocument();
-  });
-
-  it("toggles a tag pill on click", () => {
-    const apps = [app({ id: "1", tags: ["prod"] })];
-    const onChange = vi.fn();
-    render(<AppsFilterBar apps={apps} filter={EMPTY_FILTER} onChange={onChange} />);
-
-    fireEvent.click(screen.getByText("prod"));
-    expect(onChange).toHaveBeenCalledWith({ ...EMPTY_FILTER, tags: ["prod"] });
-  });
-
-  it("shows an active tag pill as filled", () => {
-    const apps = [app({ id: "1", tags: ["prod"] })];
-    render(
-      <AppsFilterBar apps={apps} filter={{ ...EMPTY_FILTER, tags: ["prod"] }} onChange={vi.fn()} />,
+  it("always shows the search, the state filter, Owner, Tags and the sort", () => {
+    renderBar();
+    expect(screen.getByPlaceholderText("Name, repo or tag")).toBeVisible();
+    expect(screen.getByRole("group", { name: "Filter by state" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Owner: any" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tags: any" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sort: Needs attention first" })).toHaveTextContent(
+      "Needs attention first",
     );
-    expect(screen.getByText("prod").closest(".MuiChip-root")).toHaveClass("MuiChip-filled");
+  });
+
+  it("reports typing and clears the search", () => {
+    const h = renderBar({ search: "sal" });
+    fireEvent.change(screen.getByLabelText("Filter apps by name, repository or tag"), {
+      target: { value: "sales" },
+    });
+    expect(h.onSearch).toHaveBeenCalledWith("sales");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(h.onSearch).toHaveBeenLastCalledWith("");
+  });
+
+  it("offers the loaded apps' owner groups, sorted and de-duplicated", () => {
+    const h = renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "Owner: any" }));
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getAllByRole("menuitemcheckbox").map((i) => i.textContent)).toEqual([
+      "team-a",
+      "team-b",
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "team-b" }));
+    expect(h.onOwners).toHaveBeenCalledWith(["team-b"]);
+  });
+
+  it("toggles tags off again, and Any clears them", () => {
+    const h = renderBar({ tags: ["dev", "gone"] });
+    fireEvent.click(screen.getByRole("button", { name: "Tags: 2 selected" }));
+    const menu = screen.getByRole("menu");
+    // a selected tag no app has any more stays listed, so it can be cleared
+    expect(within(menu).getAllByRole("menuitemcheckbox").map((i) => i.textContent)).toEqual([
+      "dev",
+      "gone",
+      "prod",
+    ]);
+    expect(within(menu).getByRole("menuitemcheckbox", { name: "dev" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "dev" }));
+    expect(h.onTags).toHaveBeenLastCalledWith(["gone"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Any" }));
+    expect(h.onTags).toHaveBeenLastCalledWith([]);
+  });
+
+  it("names the one selected owner in its button", () => {
+    renderBar({ owners: ["team-a"] });
+    expect(screen.getByRole("button", { name: "Owner: team-a" })).toBeInTheDocument();
+  });
+
+  it("sorts by the picked key", () => {
+    const h = renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "Sort: Needs attention first" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitemradio");
+    expect(items.map((i) => i.textContent)).toEqual([
+      "Needs attention first",
+      "Name",
+      "Recently deployed",
+    ]);
+    fireEvent.click(items[2]);
+    expect(h.onSort).toHaveBeenCalledWith("deployed");
+  });
+
+  it("says so when there are no tags to pick", () => {
+    renderBar({ apps: [], counts: { all: 0, failed: 0, in_progress: 0, running: 0, sleeping: 0 } });
+    fireEvent.click(screen.getByRole("button", { name: "Tags: any" }));
+    expect(screen.getByText("No tags")).toBeInTheDocument();
   });
 });

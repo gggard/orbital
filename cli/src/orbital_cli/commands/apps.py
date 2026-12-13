@@ -39,6 +39,21 @@ APP_COLUMNS = [
     Column("UPDATED", lambda a: ago(a.get("updated_at"))),
 ]
 
+
+def _deployed(app: dict) -> str | None:
+    """The commit the app serves and when it was rolled out (issue #399)."""
+    commit = app.get("current_commit")
+    return f"{commit[:10]} ({ago(app.get('deployed_at'))})" if commit else None
+
+
+def _delivery(last: dict | None) -> str | None:
+    """The app's last webhook delivery: "accepted f2777fb0a1 (2h ago)"."""
+    if not last:
+        return None
+    commit = (last.get("commit") or "")[:10]
+    return " ".join(p for p in (last.get("outcome"), commit, f"({ago(last.get('at'))})") if p)
+
+
 APP_FIELDS: list[tuple[str, Any]] = [
     ("slug", "slug"),
     ("id", "id"),
@@ -65,6 +80,8 @@ APP_FIELDS: list[tuple[str, Any]] = [
     ("owner groups", "owner_groups"),
     ("tags", "tags"),
     ("current build", "current_build_id"),
+    # what serves, and since when (issue #399): a failed build doesn't change it
+    ("deployed", _deployed),
     ("pinned to", "pinned_commit"),
     (
         "hibernate",
@@ -82,7 +99,9 @@ APP_FIELDS: list[tuple[str, Any]] = [
             else a.get("poll_enabled")
         ),
     ),
+    ("poll error", "last_poll_error"),
     ("webhook", "webhook_path"),
+    ("last delivery", lambda a: _delivery(a.get("last_webhook"))),
     ("updated", lambda a: ago(a.get("updated_at"))),
 ]
 
@@ -394,6 +413,7 @@ def clone_app(
 
 
 REBUILD_FIELDS = (
+    "repo_url",
     "branch",
     "main_file",
     "python_version",
@@ -406,6 +426,12 @@ REBUILD_FIELDS = (
 @apps_app.command("update")
 def update_app(
     app: str = APP_ARG,
+    repo: str | None = typer.Option(
+        None,
+        "--repo",
+        help="Another git repository URL: the app is rebuilt from it, and its earlier "
+        "builds can no longer be redeployed",
+    ),
     branch: str | None = BRANCH,
     main_file: str | None = MAIN_FILE,
     python_version: str | None = PYTHON,
@@ -430,8 +456,9 @@ def update_app(
     follow: bool = FOLLOW,
     timeout: float = timeout_option(),
 ) -> None:
-    """Change an app's settings. Changing the branch, main file, Python
-    version, build command, output dir or start command triggers a rebuild;
+    """Change an app's settings. Changing the repository, branch, main file,
+    Python version, build command, output dir or start command triggers a
+    rebuild (a new repository's credential is checked again);
     a new health path restarts the app; adding or
     growing storage restarts the app (with a few seconds of downtime);
     changing the git credential does neither (redeploy to build with it)."""
@@ -456,6 +483,8 @@ def update_app(
         poll_interval_seconds=poll_interval_seconds,
         storage_size=storage_size,
     )
+    if repo is not None:
+        payload["repo_url"] = repo
     if git_credential is not None:
         payload["git_credential_id"] = resolve_credential(s.client, git_credential)["id"]
     elif no_git_credential:

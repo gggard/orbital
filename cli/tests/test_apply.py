@@ -127,10 +127,22 @@ def test_already_building_waits_for_that_build(cli, api, manifest_file):
 
 def test_immutable_change_is_usage_error(cli, api, manifest_file):
     api.on("GET", APPS, [make_app()])
-    text = 'slug = "demo"\nrepo_url = "https://github.com/other/z"\n'
-    result = cli("apply", "-f", manifest_file(text))
+    result = cli("apply", "-f", manifest_file(BASE + 'app_type = "static"\n'))
     assert result.exit_code == 2
+    assert "app_type can't change after creation" in result.stderr
     assert [r.method for r in api.requests] == ["GET"]
+
+
+def test_a_new_repository_is_patched_and_rebuilds(cli, api, manifest_file):
+    """repo_url can change (issue #384): the PATCH rebuilds the app."""
+    moved = "https://github.com/other/z"
+    api.on("GET", APPS, [make_app()])
+    api.on("PATCH", APP, make_app(repo_url=moved, pending_action="deploy"))
+    result = cli("apply", "-f", manifest_file(f'slug = "demo"\nrepo_url = "{moved}"\n'))
+    assert result.exit_code == 0, result.output
+    assert api.body("PATCH", APP) == {"repo_url": moved}
+    assert api.calls("POST", f"{APP}/deploy") == []
+    assert f"repo_url  https://github.com/x/y -> {moved}" in result.stderr
 
 
 def test_invalid_manifest_fails_before_any_request(cli, api, manifest_file):

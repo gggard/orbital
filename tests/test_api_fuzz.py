@@ -12,10 +12,12 @@ must hold for all of them:
 Each operation is fuzzed twice: with random path ids (exercising the 404
 paths), and with ids of real seeded rows - an app with a build and a scan,
 and a token - so the generator gets past the lookups into the handlers.
-Kubernetes is stubbed (log helpers return canned text); no cluster needed.
+Kubernetes and git hosts are stubbed (log helpers return canned text, repository
+inspection a canned tree); no cluster or network needed.
 
-Examples per operation: ORBITAL_FUZZ_EXAMPLES (default 25; CI uses the
-default, run e.g. 500 locally for a deeper search). A failure prints a
+Examples per operation: ORBITAL_FUZZ_EXAMPLES (default 25, what `make test`
+and CI run; the nightly workflow runs 1000; run e.g. 500 locally for a deeper
+search). A failure prints a
 `curl` command that reproduces it.
 """
 
@@ -82,6 +84,14 @@ def _platform(tmp_path, monkeypatch, *, auth: bool):
     monkeypatch.setattr(inspect, "build_log_tail", lambda *a, **kw: "--- buildkit ---\nok\n")
     monkeypatch.setattr(inspect, "app_log_tail", lambda *a, **kw: "app log line\n")
     monkeypatch.setattr(inspect, "app_log_stream", lambda *a, **kw: iter([b"app log line\n"]))
+    # ...the only one that contacts a git host (POST /repos/inspect)...
+    from orbital import gitutil
+
+    monkeypatch.setattr(
+        gitutil,
+        "inspect_remote",
+        lambda *a, **kw: gitutil.RemoteTree("main", "main", "a" * 40, frozenset({"app.py"})),
+    )
     # ...and the only one that calls the viewer-auth proxy
     monkeypatch.setattr(authz, "check_session", lambda *a, **kw: (False, "", []))
     db.init_engine(f"sqlite:///{tmp_path}/fuzz.db")
@@ -243,6 +253,8 @@ def _public_paths() -> set[str]:
     from orbital.access import POLICY, Access
 
     return {path for (_, path), rule in POLICY.items() if rule.access is Access.PUBLIC}
+
+
 _FOREIGN_IDS: set[str] = set()  # set per test by test_fuzz_cross_tenant
 
 

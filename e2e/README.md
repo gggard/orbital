@@ -6,7 +6,7 @@ variables, config file, stdout/stderr split and exit codes.
 
 | Tier | File | Platform | Runs |
 |---|---|---|---|
-| Local | `test_cli_local.py` | A real control plane (uvicorn, SQLite, real HTTP). Kubernetes is replaced by a simulated reconciler that writes the same state transitions to the database (`conftest.py`) | Every PR (`test-cli` job in `ci.yml`), ~35 s |
+| Local | `test_cli_local.py`, `test_mcp_local.py` (`orbital mcp` over stdio) | A real control plane (uvicorn, SQLite, real HTTP). Kubernetes is replaced by a simulated reconciler that writes the same state transitions to the database (`conftest.py`) | Every PR (`test-cli` job in `ci.yml`), ~35 s |
 | Cluster | `test_cli_cluster.py` | A real Orbital install: reconciler, in-cluster BuildKit builds from GitHub, ingress | `e2e.yml`: pushes to `main`, nightly, on demand, and PRs labelled `e2e`. ~20–30 min |
 | Cluster, failure injection | `test_cluster_failures.py` | The same install, with failures injected through `kubectl` while the CLI waits | With the cluster tier, in the same jobs |
 
@@ -27,6 +27,13 @@ the subcommand, `login`).
 The simulated reconciler fails builds of the branch named `broken`, and
 ignores apps whose slug starts with `frozen` (for timeout and conflict
 scenarios).
+
+Git hosts are simulated for repository inspection (`POST
+/api/v1/repos/inspect`): `simulated_git.py` makes up a repository's files
+from the words of its name (e.g. `acme/forecast` is a Streamlit app,
+`acme/handbook` a static site, `acme/pricing-api` a Python web app, a
+`private` one or an `internal` host needs a credential); its docstring
+lists them all.
 
 The platform itself (control plane plus simulated reconciler) is in
 `local_platform.py`. The console's browser tests (`ui/e2e`, see

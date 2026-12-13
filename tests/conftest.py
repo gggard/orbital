@@ -24,10 +24,11 @@ def _reset_rate_limiters():
     Reset before every test for isolation; tests that want to exercise the
     limiter itself set a low limit and make the calls within a single test.
     """
-    from orbital.ratelimit import login_limiter, webhook_limiter
+    from orbital.ratelimit import login_limiter, repo_inspect_limiter, webhook_limiter
 
     login_limiter.reset()
     webhook_limiter.reset()
+    repo_inspect_limiter.reset()
 
 
 # -- PostgreSQL -------------------------------------------------------------------------

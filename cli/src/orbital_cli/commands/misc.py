@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
 from enum import StrEnum
 
 import typer
 
 from .. import __version__
 from ..errors import CliError, ExitCode
-from ..output import emit
+from ..output import emit, info
 from ..state import get_state
+from ..versioncheck import check
 
 
 class Shell(StrEnum):
@@ -20,16 +20,18 @@ class Shell(StrEnum):
 
 
 def version() -> None:
-    """Print the CLI version and, if reachable, the platform version."""
+    """Print the CLI version and, if reachable, the platform version, and
+    whether they match (same major and minor version)."""
     s = get_state()
-    data: dict = {"cli": __version__, "platform": None, "url": s.settings.url}
-    with contextlib.suppress(CliError):
-        data["platform"] = s.client.get("/healthz").get("version")
+    versions = check(s.client)
+    warning = versions.warning()
+    if warning:
+        info(warning)
     if s.fmt == "json":
-        emit(data, "json")
+        emit({**versions.to_dict(), "url": s.settings.url}, "json")
         return
     print(f"orbital-client {__version__}")
-    print(f"platform    {data['platform'] or 'unreachable'} ({s.settings.url})")
+    print(f"platform    {versions.platform or 'unreachable'} ({s.settings.url})")
 
 
 def health() -> None:

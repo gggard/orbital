@@ -54,10 +54,20 @@ test("app timestamps render in the viewer's timezone", async ({ page, request })
     expect(iso).toMatch(OFFSET);
   }
 
-  // Overview: "Created" and the current build's "Started" / "Finished" rows
-  const row = (label: string) =>
-    page.getByText(label, { exact: true }).locator("xpath=following-sibling::*[1]");
-  await expect(row("Created")).toHaveText(local(fresh.created_at));
-  await expect(row("Started")).toHaveText(local(build.created_at));
-  await expect(row("Finished")).toHaveText(local(build.finished_at));
+  // Overview: times are <Time>s, relative text over the instant in UTC; a
+  // time parsed as local would sit 5:30 off in `dateTime` and the tooltip
+  const instant = (iso: string) => new Date(iso).toISOString();
+  const created = page
+    .locator(".MuiCard-root")
+    .filter({ has: page.getByRole("heading", { name: "Source" }) })
+    .getByText(/^Created/)
+    .locator("time");
+  await expect(created).toHaveAttribute("datetime", instant(fresh.created_at));
+  await expect(created).toHaveText(/just now|min ago/);
+  const deploy = page.getByTestId("recent-deploy").first().locator("time");
+  await expect(deploy).toHaveAttribute("datetime", instant(build.created_at));
+  await deploy.hover();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    `${instant(build.created_at).slice(0, 19).replace("T", " ")} UTC`,
+  );
 });

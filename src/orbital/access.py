@@ -115,6 +115,7 @@ POLICY: dict[tuple[str, str], Rule] = {
     # -- account -------------------------------------------------------------------
     ("GET", f"{API}/me"): Rule(Access.AUTHENTICATED, "your identity and role"),
     ("GET", f"{API}/groups"): Rule(Access.AUTHENTICATED, "group directory for pickers"),
+    ("GET", f"{API}/platform"): Rule(Access.AUTHENTICATED, "what the platform offers apps"),
     ("GET", f"{API}/me/tokens"): Rule(Access.AUTHENTICATED, "lists only your tokens"),
     ("POST", f"{API}/me/tokens"): Rule(Access.AUTHENTICATED, "token gets your current groups"),
     ("DELETE", f"{API}/me/tokens/{{token_id}}"): Rule(Access.OWN_TOKEN),
@@ -173,6 +174,12 @@ POLICY: dict[tuple[str, str], Rule] = {
         Access.MANAGED,
         "relative to the credential's `owner_groups` (an app's credential: its app's); "
         "platform-wide ones: admins only; 409 while an app uses it",
+    ),
+    # -- repositories ----------------------------------------------------------------
+    ("POST", f"{API}/repos/inspect"): Rule(
+        Access.CREATOR,
+        "whoever may create apps; contacts the git host (rate limited per user); "
+        "a `git_credential_id` must be one you may give an app, or your app's own",
     ),
     # -- platform administration -------------------------------------------------------
     ("GET", f"{API}/admin/overview"): Rule(Access.ADMIN),

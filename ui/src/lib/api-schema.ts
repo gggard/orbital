@@ -590,6 +590,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Platform */
+        get: operations["platform_api_v1_platform_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -605,6 +622,28 @@ export interface paths {
         get: operations["prometheus_metrics_metrics_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/repos/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect Repository
+         * @description Reads a repository without a checkout and describes it as a build
+         *     would see it. A repository git can't read is still a 200, with
+         *     `reachable: false` and `error`; refusals of the request itself are 4xx.
+         */
+        post: operations["inspect_repository_api_v1_repos_inspect_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -768,6 +807,13 @@ export interface components {
             current_build_id: string | null;
             /** Pinned Commit */
             pinned_commit: string | null;
+            /** Deployed Build Id */
+            deployed_build_id: string | null;
+            /** Current Commit */
+            current_commit: string | null;
+            /** Deployed At */
+            deployed_at: string | null;
+            last_webhook: components["schemas"]["WebhookDeliveryOut"] | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -785,6 +831,8 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Last Poll Error */
+            last_poll_error: string | null;
             /** Git Credential Id */
             git_credential_id: string | null;
             /** Git Credential Name */
@@ -1076,6 +1124,13 @@ export interface components {
             current_build_id: string | null;
             /** Pinned Commit */
             pinned_commit: string | null;
+            /** Deployed Build Id */
+            deployed_build_id: string | null;
+            /** Current Commit */
+            current_commit: string | null;
+            /** Deployed At */
+            deployed_at: string | null;
+            last_webhook: components["schemas"]["WebhookDeliveryOut"] | null;
             latest_scan: components["schemas"]["ScanOut"] | null;
             /** Url */
             url: string;
@@ -1093,6 +1148,8 @@ export interface components {
             poll_interval_seconds: number | null;
             /** Last Polled At */
             last_polled_at: string | null;
+            /** Last Poll Error */
+            last_poll_error: string | null;
             /** Git Credential Id */
             git_credential_id: string | null;
             /** Git Credential Name */
@@ -1127,6 +1184,8 @@ export interface components {
         AppType: "streamlit" | "static" | "python";
         /** AppUpdate */
         AppUpdate: {
+            /** Repo Url */
+            repo_url?: string | null;
             /** Branch */
             branch?: string | null;
             /** Main File */
@@ -1182,6 +1241,15 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+            /** Repo Url */
+            repo_url: string | null;
+            /** Commit Message */
+            commit_message: string | null;
+            /** Commit Author */
+            commit_author: string | null;
+            trigger: components["schemas"]["BuildTrigger"] | null;
+            /** Requested By */
+            requested_by: string | null;
             /**
              * Redeployable
              * @default false
@@ -1193,6 +1261,13 @@ export interface components {
          * @enum {string}
          */
         BuildPhase: "pending" | "running" | "succeeded" | "failed";
+        /**
+         * BuildTrigger
+         * @description What queued a build (Build.trigger, issue #399). Rollbacks build
+         *     nothing (they redeploy an earlier build's image), so none is listed.
+         * @enum {string}
+         */
+        BuildTrigger: "create" | "manual" | "webhook" | "poll" | "settings" | "repo_change";
         /** DeployIn */
         DeployIn: {
             /** Commit */
@@ -1384,6 +1459,110 @@ export interface components {
          * @enum {string}
          */
         PendingAction: "none" | "deploy" | "reboot" | "rollback" | "delete";
+        /**
+         * PlatformAppResources
+         * @description Every app's container resources (Kubernetes quantities).
+         */
+        PlatformAppResources: {
+            /** Cpu Request */
+            cpu_request: string;
+            /** Cpu Limit */
+            cpu_limit: string;
+            /** Memory Request */
+            memory_request: string;
+            /** Memory Limit */
+            memory_limit: string;
+        };
+        /** PlatformGitPoll */
+        PlatformGitPoll: {
+            /** Default Interval Seconds */
+            default_interval_seconds: number;
+            /** Min Interval Seconds */
+            min_interval_seconds: number;
+        };
+        /** PlatformHibernation */
+        PlatformHibernation: {
+            /** Default Seconds */
+            default_seconds: number;
+            /** Max Seconds */
+            max_seconds: number;
+        };
+        /**
+         * PlatformOut
+         * @description What this platform offers apps: the facts a client (an agent writing
+         *     an orbital.toml, the CLI) needs, and nothing internal (no hostnames of
+         *     the cluster, the registry or the identity provider).
+         */
+        PlatformOut: {
+            /** Version */
+            version: string;
+            /** App Types */
+            app_types: string[];
+            /** Python Versions */
+            python_versions: string[];
+            /** Default Python Version */
+            default_python_version: string;
+            /** App Url Template */
+            app_url_template: string;
+            storage: components["schemas"]["PlatformStorage"];
+            app_resources: components["schemas"]["PlatformAppResources"];
+            hibernation: components["schemas"]["PlatformHibernation"];
+            git_poll: components["schemas"]["PlatformGitPoll"];
+        };
+        /** PlatformStorage */
+        PlatformStorage: {
+            /** Enabled */
+            enabled: boolean;
+            /** Max Size */
+            max_size: string;
+        };
+        /**
+         * RemoteErrorKind
+         * @description Why git couldn't read a repository, as far as its output tells.
+         * @enum {string}
+         */
+        RemoteErrorKind: "auth" | "not_found" | "host" | "tls" | "host_key" | "timeout" | "branch" | "empty" | "other";
+        /** RepoInspectIn */
+        RepoInspectIn: {
+            /** Repo Url */
+            repo_url: string;
+            /** Branch */
+            branch?: string | null;
+            /** Git Credential Id */
+            git_credential_id?: string | null;
+        };
+        /** RepoInspectOut */
+        RepoInspectOut: {
+            /** Reachable */
+            reachable: boolean;
+            /** Needs Credential */
+            needs_credential: boolean;
+            /** Default Branch */
+            default_branch?: string | null;
+            /** Branch */
+            branch?: string | null;
+            detected_type?: components["schemas"]["AppType"] | null;
+            /**
+             * Main File Candidates
+             * @default []
+             */
+            main_file_candidates?: string[];
+            /** Dependency File */
+            dependency_file?: string | null;
+            /**
+             * Files Found
+             * @default []
+             */
+            files_found?: string[];
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings?: string[];
+            /** Error */
+            error?: string | null;
+            error_code?: components["schemas"]["RemoteErrorKind"] | null;
+        };
         /** RestartInfo */
         RestartInfo: {
             /** Count */
@@ -1536,6 +1715,26 @@ export interface components {
             /** Target */
             target: string | null;
         };
+        /**
+         * WebhookDeliveryOut
+         * @description The last delivery to an app's webhook URL (issue #399).
+         */
+        WebhookDeliveryOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            outcome: components["schemas"]["WebhookOutcome"];
+            /** Commit */
+            commit: string | null;
+        };
+        /**
+         * WebhookOutcome
+         * @description What the app's last push webhook delivery did (issue #399).
+         * @enum {string}
+         */
+        WebhookOutcome: "accepted" | "ignored_event" | "ignored_branch" | "branch_deleted" | "already_current" | "pinned" | "app_deleting" | "bad_signature" | "secret_unreadable";
         /** WebhookSecretOut */
         WebhookSecretOut: {
             /** Secret */
@@ -1978,7 +2177,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds */
+            /** @description a build is in progress, the app is being deleted, or the build isn't one of the app's latest succeeded builds of its current repository */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2755,6 +2954,26 @@ export interface operations {
             };
         };
     };
+    platform_api_v1_platform_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformOut"];
+                };
+            };
+        };
+    };
     prometheus_metrics_metrics_get: {
         parameters: {
             query?: never;
@@ -2772,6 +2991,51 @@ export interface operations {
                 content: {
                     "text/plain": string;
                 };
+            };
+        };
+    };
+    inspect_repository_api_v1_repos_inspect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepoInspectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepoInspectOut"];
+                };
+            };
+            /** @description your role can't create apps, or can't use that credential */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not a remote git URL or branch name, an unknown git credential, or one that isn't for this repository's host */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rate limited (per user), or too many inspections at once */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

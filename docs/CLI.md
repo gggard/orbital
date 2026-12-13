@@ -254,6 +254,11 @@ its secret); `git_credential = ""` means none.
 
 ## Using the CLI from an AI agent
 
+To set an agent up, install the **`orbital-platform` skill** that ships
+with the CLI (`orbital skill install`): it teaches the agent the commands,
+`orbital.toml`, troubleshooting and safety rules. See
+[Using Orbital from AI agents](AI-AGENTS.md).
+
 The CLI is designed so an agent can drive it without scraping text:
 
 - Output is JSON whenever stdout isn't a terminal (or with `-o json`):
@@ -288,7 +293,7 @@ orbital status my-app | jq -r .state             # -> running
 orbital deploy my-app --wait --timeout 10m
 case $? in
   0) echo "live" ;;
-  8) orbital builds logs my-app --tail 100 ;;    # build/rollout failed: inspect
+  8) orbital builds logs my-app | tail -n 100 ;; # build/rollout failed: inspect
   5) orbital wait my-app ;;                      # a build was already running
 esac
 ```
@@ -336,10 +341,14 @@ enabled = false
 
 The fields match the API's `AppCreate` body, except `git_credential`,
 which names a [credential](#private-repositories) rather than giving its
-id; see [API.md](API.md#deploying-an-app) for the rules. `slug`, `repo_url` and
+id; see [API.md](API.md#deploying-an-app) for the rules. `slug` and
 `app_type` cannot change after creation. `apply` stops with an error if
 they differ from the live app (to change the type, `orbital apps clone`
-the app with `--type`, then delete the original). `storage_size` can only grow; removing it
+the app with `--type`, then delete the original). A new `repo_url` moves
+the app to that repository ([API.md](API.md#changing-the-repository)): it
+rebuilds and unpins the app, and its credential is tested against the new
+URL (change `git_credential` in the same manifest if it doesn't fit).
+`storage_size` can only grow; removing it
 from the manifest leaves the volume as it is. A new `start_command`
 rebuilds the app; a new `health_path` only restarts it.
 
@@ -387,10 +396,10 @@ Global options, accepted by every command:
 | Command | Description |
 |---|---|
 | `orbital apps list [--tag T] [--state S]` | List apps you can see |
-| `orbital apps get APP` | Show one app (alias: `orbital status APP`) |
+| `orbital apps get APP` | Show one app (alias: `orbital status APP`), including the commit it serves and since when, and its last webhook delivery |
 | `orbital apps create SLUG --repo URL [options] [--wait] [--follow]` | Create an app and start its first build |
 | `orbital apps clone APP NEW_SLUG [options] [--wait] [--follow]` | Create an app from APP's settings, secrets and git credential, and start its first build; each option replaces APP's value. `--type` changes the type: clone, then delete the original. `--no-secrets`, `--no-storage` and `--no-git-credential` leave those out (a static clone needs the first two if APP has secrets or storage) |
-| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
+| `orbital apps update APP [options] [--wait] [--follow]` | Change settings. Fields that need a rebuild (repository with `--repo`, branch, main file, Python version, build command, output dir, start command) trigger one, and `--wait` waits for it. A new `--repo` unpins the app, makes its earlier builds no longer redeployable and tests its credential again (pass `--git-credential NAME` or `--no-git-credential` with it if the credential doesn't fit). Adding or growing storage, or a new health path, restarts the app, and `--wait` waits for that |
 | `orbital apps delete APP [--yes] [--wait]` | Delete the app and all its resources, including its persistent volume and the data on it (the confirmation says so) |
 | `orbital apps open APP` | Open the app's URL in a browser (prints it when non-interactive) |
 
@@ -444,7 +453,7 @@ orbital rollback sales --wait --timeout 5m   # exit 8 if it doesn't come up
 | Command | Description |
 |---|---|
 | `orbital logs APP [-f] [--tail N]` | Runtime logs (default last 500 lines); `-f` streams |
-| `orbital builds list APP` | Build history (id, phase, commit, timestamps, whether `rollback` can redeploy it) |
+| `orbital builds list APP` | Build history (id, phase, commit and its message, what triggered the build, timestamps, whether `rollback` can redeploy it) |
 | `orbital builds logs APP [BUILD] [-f]` | Build log. Without `BUILD`, the latest build. `-f` keeps printing until the build ends (exit 8 if it fails) |
 
 ### Secrets
@@ -487,6 +496,17 @@ it's for one app. See [Private repositories](#private-repositories).
 | `orbital tokens create NAME [--ttl-days N]` | Create a token and print it **once**. In table mode only the secret goes to stdout, so `T=$(orbital -o table tokens create ci)` works |
 | `orbital tokens revoke ID [--yes]` | Revoke a token, effective immediately |
 
+### Agent skill
+
+| Command | Description |
+|---|---|
+| `orbital skill install [--user\|--dir DIR]` | Install the `orbital-platform` skill in `./.claude/skills/` (default), `~/.claude/skills/` (`--user`) or `DIR`. Replaces an earlier copy of the skill, never anything else; warns when the platform's version differs |
+| `orbital skill show [FILE]` | Print the skill's `SKILL.md`, or one of its files (`references/troubleshooting.md`) |
+| `orbital skill path` | Where the packaged skill is |
+| `orbital mcp [--read-only] [--allow-delete]` | Serve Orbital to an AI agent as MCP tools over stdin/stdout. Needs the `mcp` extra: `pipx install 'orbital-client[mcp]'` |
+
+See [Using Orbital from AI agents](AI-AGENTS.md).
+
 ### Admin (admin role only)
 
 | Command | Description |
@@ -500,7 +520,8 @@ it's for one app. See [Private repositories](#private-repositories).
 
 | Command | Description |
 |---|---|
-| `orbital version` | CLI version and, if reachable, the platform version |
+| `orbital version` | CLI version and, if reachable, the platform version; warns on stderr when they're different releases (major or minor version) |
+| `orbital platform` | What the platform offers apps: Python versions, app URL template, storage, CPU and memory, hibernation and git-poll limits |
 | `orbital health` | Check `GET /healthz` (exit 0 if healthy) |
 | `orbital completion bash\|zsh\|fish` | Print a shell-completion script |
 

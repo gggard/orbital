@@ -150,6 +150,20 @@ describe("hooks", () => {
     await waitFor(() => expect(result.current.data).toBe(`text:${url}`));
   });
 
+  it("useBuilds refetches when the app's state changes, not on every render", async () => {
+    const calls = () => fetchMock.mock.calls.filter(([u]) => u === "/api/v1/apps/a1/builds").length;
+    const { result, rerender } = renderHook(({ state }) => api.useBuilds("a1", state), {
+      wrapper,
+      initialProps: { state: "building" },
+    });
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(calls()).toBe(1);
+    rerender({ state: "building" });
+    expect(calls()).toBe(1);
+    rerender({ state: "running" });
+    await waitFor(() => expect(calls()).toBe(2));
+  });
+
   it("text hooks surface HTTP errors", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ detail: "gone" }, { status: 404 }));
     const { result } = renderHook(() => api.useSecrets("a1"), { wrapper });

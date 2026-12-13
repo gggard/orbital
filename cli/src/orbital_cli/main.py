@@ -171,9 +171,36 @@ def main(
 
 
 def _register() -> None:
-    from .commands import admin, apply, apps, auth, credentials, misc, observe, secrets, tokens
+    from .commands import (
+        admin,
+        apply,
+        apps,
+        auth,
+        credentials,
+        mcp_server,
+        misc,
+        observe,
+        platform,
+        secrets,
+        skill,
+        tokens,
+    )
 
-    for module in (auth, apps, observe, secrets, credentials, apply, tokens, admin, misc):
+    modules = (
+        auth,
+        apps,
+        observe,
+        secrets,
+        credentials,
+        apply,
+        platform,
+        tokens,
+        skill,
+        mcp_server,
+        admin,
+        misc,
+    )
+    for module in modules:
         module.register(app)
 
 

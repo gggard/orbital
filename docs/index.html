@@ -125,7 +125,7 @@
     display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid var(--border);
   }
   .frame .dot{width:10px;height:10px;border-radius:50%;background:var(--border-strong)}
-  .frame img{width:100%}
+  .frame img,.frame video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:var(--paper)}
 
   section{padding:64px 0}
   .section-head{max-width:640px;margin:0 auto 44px;text-align:center}
@@ -266,7 +266,12 @@
 
       <div class="frame">
         <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
-        <img src="images/deploy-demo.gif" alt="Deploying an app in Orbital: fill in the repo, watch the build stream live, then the app goes live.">
+        <!-- recorded from the real console: `make docs-film` (docs/DEVELOPMENT.md, "Demo film") -->
+        <video autoplay muted loop playsinline preload="auto" poster="images/deploy-demo-poster.jpg"
+          aria-label="Deploying an app in Orbital: paste a repository URL, Orbital detects a Streamlit app and fills in the rest, the build log streams stage by stage, then the app is live.">
+          <source src="images/deploy-demo.mp4" type="video/mp4">
+          <img src="images/deploy-demo.gif" alt="Deploying an app in Orbital: paste a repository URL, Orbital detects a Streamlit app and fills in the rest, the build log streams stage by stage, then the app is live.">
+        </video>
       </div>
     </div>
   </section>

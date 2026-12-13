@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { MetricsOut } from "@/lib/types";
 import MetricsTab from "./MetricsTab";
 
@@ -95,5 +95,25 @@ describe("MetricsTab", () => {
     expect(screen.getByText("Memory")).toBeInTheDocument();
     expect(screen.getByText("container restarts across this app's pods")).toBeInTheDocument();
     expect(screen.queryByText(/no usage metrics yet/i)).not.toBeInTheDocument();
+  });
+
+  it("shows when the last restart was as a <Time>, and the table's samples in UTC", () => {
+    const tenMinAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    mockUseAppMetrics.mockReturnValue({
+      data: metrics({
+        available: true,
+        current: { t: 1_780_000_000, cpu: 0.5, mem: 1024 ** 3 },
+        series: [{ t: 1_780_000_000, cpu: 0.5, mem: 1024 ** 3 }],
+        restarts: { count: 2, last_reason: "OOMKilled", last_at: tenMinAgo },
+      }),
+      error: undefined,
+      isLoading: false,
+    });
+    render(<MetricsTab appId="a1" />);
+    const when = screen.getByText("10 min ago");
+    expect(when.tagName).toBe("TIME");
+    expect(when.parentElement).toHaveTextContent("last 10 min ago · OOMKilled");
+    fireEvent.click(screen.getByRole("button", { name: "table" }));
+    expect(screen.getByText(new Date(1_780_000_000_000).toISOString().slice(0, 19).replace("T", " ") + " UTC")).toBeInTheDocument();
   });
 });

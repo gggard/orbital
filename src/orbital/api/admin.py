@@ -16,6 +16,7 @@ from ..schemas import (
     AdminTotals,
     EventOut,
     NetworkPolicyCheckOut,
+    QueryInt,
     ScanOut,
     VulnerabilityOut,
 )
@@ -91,7 +92,7 @@ def network_policy_out(result: netpol.CheckResult) -> NetworkPolicyCheckOut:
 def list_activity(
     db: DbSession,
     user: Annotated[User, Depends(get_current_user)],
-    limit: int = DEFAULT_ACTIVITY_LIMIT,
+    limit: QueryInt = DEFAULT_ACTIVITY_LIMIT,
 ):
     """Most recent fleet-wide events, newest first, for the console home
     page's "Recent activity" rail.
@@ -136,7 +137,7 @@ def scan_vulnerabilities(
 @router.get("/logs", response_class=PlainTextResponse)
 def logs(
     user: Annotated[User, Depends(get_current_user)],
-    tail: int = 500,
+    tail: QueryInt = 500,
 ):
     require_admin(user)
     lines = logbuffer.handler.tail(tail)

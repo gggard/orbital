@@ -44,10 +44,21 @@ def write_chunk(chunk: str) -> None:
 
 # -- builds ----------------------------------------------------------------------
 
+
+def _cut(text: str | None, width: int) -> str | None:
+    if not text:
+        return None
+    return text if len(text) <= width else text[: width - 3] + "..."
+
+
 BUILD_COLUMNS = [
     col("ID", "id"),
     col("PHASE", "phase"),
     Column("COMMIT", lambda b: (b.get("commit_sha") or "")[:10] or None),
+    # the commit's subject line, and what queued the build (issue #399;
+    # absent from earlier servers)
+    Column("MESSAGE", lambda b: _cut(b.get("commit_message"), 50)),
+    col("TRIGGER", "trigger"),
     Column("STARTED", lambda b: ago(b.get("created_at"))),
     Column("FINISHED", lambda b: ago(b.get("finished_at")) if b.get("finished_at") else None),
     # one of the latest succeeded builds: `orbital rollback APP BUILD` (issue #355)

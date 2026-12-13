@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Me } from "@/lib/types";
 import AppShell from "./AppShell";
 
@@ -7,6 +7,7 @@ const mockUseMe = vi.fn();
 const mockLogout = vi.fn();
 vi.mock("@/lib/api", () => ({
   useMe: () => mockUseMe(),
+  useApps: () => ({ data: [], error: undefined, isLoading: false }),
   loginUrl: (next: string) => `/api/auth/login?next=${encodeURIComponent(next)}`,
   logout: () => mockLogout(),
 }));
@@ -18,8 +19,11 @@ vi.mock("@mui/material/styles", async (importOriginal) => {
   return { ...actual, useColorScheme: () => mockUseColorScheme() };
 });
 
+let mockPathname = "/";
+const mockPush = vi.fn();
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/",
+  usePathname: () => mockPathname,
+  useRouter: () => ({ push: mockPush }),
 }));
 
 function me(overrides: Partial<Me> = {}): Me {
@@ -43,6 +47,10 @@ function me(overrides: Partial<Me> = {}): Me {
 }
 
 describe("AppShell", () => {
+  beforeEach(() => {
+    mockPathname = "/";
+  });
+
   it("shows a skeleton instead of children while /me is loading", () => {
     mockUseMe.mockReturnValue({ data: undefined, error: undefined, isLoading: true });
     render(
@@ -103,32 +111,120 @@ describe("AppShell", () => {
     expect(screen.getByText("secret content")).toBeInTheDocument();
   });
 
-  it("shows the admin link only for admins", () => {
+  it("shows the Admin nav item only for admins", () => {
     mockUseMe.mockReturnValue({ data: me({ role: "admin" }), error: undefined, isLoading: false });
     const { rerender } = render(
       <AppShell>
         <div />
       </AppShell>,
     );
-    expect(screen.getByLabelText("admin dashboard")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
 
-    mockUseMe.mockReturnValue({ data: me({ role: "viewer" }), error: undefined, isLoading: false });
-    rerender(
-      <AppShell>
-        <div />
-      </AppShell>,
-    );
-    expect(screen.queryByLabelText("admin dashboard")).not.toBeInTheDocument();
+    for (const role of ["viewer", "creator"] as const) {
+      mockUseMe.mockReturnValue({ data: me({ role }), error: undefined, isLoading: false });
+      rerender(
+        <AppShell>
+          <div />
+        </AppShell>,
+      );
+      expect(screen.queryByRole("link", { name: "Admin" })).not.toBeInTheDocument();
+    }
   });
 
-  it("links every signed-in role to the git credentials page", () => {
+  it("links every signed-in role to the apps and the git credentials page", () => {
     mockUseMe.mockReturnValue({ data: me({ role: "viewer" }), error: undefined, isLoading: false });
     render(
       <AppShell>
         <div />
       </AppShell>,
     );
-    expect(screen.getByLabelText("git credentials")).toHaveAttribute("href", "/credentials");
+    const nav = within(screen.getByRole("navigation", { name: "main" }));
+    expect(nav.getAllByRole("link").map((l) => l.textContent)).toEqual(["Apps", "Credentials"]);
+    expect(nav.getByRole("link", { name: "Apps" })).toHaveAttribute("href", "/");
+    expect(nav.getByRole("link", { name: "Credentials" })).toHaveAttribute("href", "/credentials");
+  });
+
+  it("shows no nav before sign-in", () => {
+    mockUseMe.mockReturnValue({ data: undefined, error: { status: 401 }, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["/", "Apps"],
+    ["/apps/abc123", "Apps"],
+    ["/credentials", "Credentials"],
+    ["/admin", "Admin"],
+    ["/tokens", null],
+    ["/webhooks/github", null],
+  ])("marks the current page for %s", (pathname, current) => {
+    mockPathname = pathname;
+    mockUseMe.mockReturnValue({ data: me({ role: "admin" }), error: undefined, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    const nav = within(screen.getByRole("navigation", { name: "main" }));
+    const marked = nav
+      .getAllByRole("link")
+      .filter((l) => l.getAttribute("aria-current") === "page")
+      .map((l) => l.textContent);
+    expect(marked).toEqual(current ? [current] : []);
+  });
+
+  it("puts the nav links in the tab order after the brand, before the theme toggle", () => {
+    mockUseMe.mockReturnValue({ data: me({ role: "admin" }), error: undefined, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    const focusable = Array.from(
+      document.querySelectorAll<HTMLElement>("header a[href], header button"),
+    ).filter((el) => el.tabIndex >= 0);
+    expect(focusable.map((el) => el.getAttribute("aria-label") ?? el.textContent)).toEqual([
+      "Orbital",
+      "Apps",
+      "Credentials",
+      "Admin",
+      "Jump to an app or page",
+      "toggle color scheme",
+      "account",
+    ]);
+    const admin = screen.getByRole("link", { name: "Admin" });
+    admin.focus();
+    expect(admin).toHaveFocus();
+  });
+
+  it("offers the jump box and its shortcuts once signed in", () => {
+    mockUseMe.mockReturnValue({ data: me({ role: "viewer" }), error: undefined, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Jump to an app or page" }));
+    expect(screen.getByRole("combobox", { name: "Jump to an app or page" })).toHaveFocus();
+  });
+
+  it("has no jump box or shortcuts before sign-in", () => {
+    mockUseMe.mockReturnValue({ data: undefined, error: { status: 401 }, isLoading: false });
+    render(
+      <AppShell>
+        <div />
+      </AppShell>,
+    );
+    expect(screen.queryByRole("button", { name: "Jump to an app or page" })).not.toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: "g" });
+    fireEvent.keyDown(document.body, { key: "c" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it("hides the user menu entirely when auth is disabled", () => {

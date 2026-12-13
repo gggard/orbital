@@ -24,6 +24,14 @@ export async function openTab(page: Page, name: string) {
   );
 }
 
+/** A section of the app's Settings tab (issue #405), by its title. */
+export const settingsSection = (page: Page, title: string): Locator =>
+  page.getByRole("region", { name: title, exact: true });
+
+/** The Settings tab's floating "unsaved changes" bar. */
+export const unsavedBar = (page: Page): Locator =>
+  page.getByRole("region", { name: "Unsaved changes" });
+
 /** Create an app through the API (through the console's proxy). */
 export async function createAppViaApi(
   request: APIRequestContext,
@@ -32,4 +40,20 @@ export async function createAppViaApi(
   const res = await request.post("/api/v1/apps", { data: body });
   expect(res.status(), await res.text()).toBe(201);
   return res.json();
+}
+
+/** Waits until the API reports the app in `state` (the simulated reconciler
+ * moves on every 0.3 s). */
+export async function waitForAppState(request: APIRequestContext, id: string, state: string) {
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/apps/${id}`)).json()).state, {
+      timeout: 30_000,
+    })
+    .toBe(state);
+}
+
+/** Run an action of the app page's overflow menu ("More actions"). */
+export async function appAction(page: Page, name: string | RegExp) {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name }).click();
 }
