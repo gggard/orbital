@@ -614,3 +614,25 @@ def test_an_app_runs_its_image_by_the_digest_its_build_reported(model_env):
     m.tick()
     m.check_all()
     m.teardown()
+
+
+def test_a_reboot_requested_just_before_hibernation_does_not_stay_pending(backend):
+    """reboot -> the app goes idle -> tick: hibernation put the app to sleep
+    before the reboot ran, and the reboot stayed pending for as long as it
+    slept, which stopped its git polling and scans (only an app with nothing
+    pending gets them). Found by the nightly model test (issue #428)."""
+    m = _replay()
+    app = m.create(slug="alpha", static=False, branch="main", secrets=False)
+    m.tick()  # build started
+    m.build_finishes(pick=0, ok=True)
+    m.tick()  # deploying
+    m.rollouts_become_ready()
+    m.tick()  # running
+    m.reboot(app)
+    m.goes_idle(app)
+    m.tick()
+    m.check_all()
+    apps, _ = m.rows()
+    assert apps[app].state.value == "sleeping"
+    assert apps[app].pending_action.value == "none"
+    m.teardown()

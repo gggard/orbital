@@ -310,7 +310,8 @@ stateDiagram-v2
 ```
 
 A reboot or a secrets change restarts the current image in place (`Deploying`,
-no rebuild); a redeploy always builds. A rollback deploys an earlier build's
+no rebuild); a redeploy always builds. An app that goes to sleep before a
+requested reboot runs drops the reboot: waking it starts fresh pods anyway. A rollback deploys an earlier build's
 image (`Deploying`, no rebuild), from any state but `Building`, and pins the
 app to that build's commit until the next deploy (FR-1.6). `Deleting` is final: nothing moves an
 app out of it except the delete completing. Every transition the reconciler
