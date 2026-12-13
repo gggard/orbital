@@ -99,7 +99,9 @@ def eventually(check, timeout: float = 120, interval: float = 3):
             last = check()
             if last:
                 return last
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError) as e:
+            # ValueError: a check that reads JSON got the ingress's 503 page,
+            # served until the new endpoints are routed
             last = e
         time.sleep(interval)
     pytest.fail(f"condition not met within {timeout}s (last: {last!r})")

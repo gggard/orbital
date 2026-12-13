@@ -121,6 +121,8 @@ spec:
               value: {{ include "orbital.pythonVersionsJson" . | quote }}
             - name: ORBITAL_STATIC_BASE_IMAGE
               value: {{ .Values.baseImages.staticTag | quote }}
+            - name: ORBITAL_NODE_IMAGE
+              value: {{ include "orbital.imageRef" (list "builds.nodeImage" .Values.builds.nodeImage) | quote }}
             - name: ORBITAL_BUILDKIT_ROOTLESS
               value: {{ .Values.builds.rootless | quote }}
             - name: ORBITAL_BUILD_TIMEOUT_SECONDS

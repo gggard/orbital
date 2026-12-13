@@ -681,3 +681,96 @@ def test_base_image_builds_trust_them():
     dockerfile = (CHART / "files" / "base-image.Dockerfile").read_text()
     assert "--mount=type=secret,id=orbital-ca" in dockerfile
     assert "COPY" not in dockerfile
+
+
+# -- the upstream images (issue #395) ---------------------------------------------------
+
+
+def _base_image_args(docs: list[dict]) -> dict[str, str]:
+    """Each base-image Job's `--opt build-arg:BASE_IMAGE=` value, by its kind."""
+    args = {}
+    for job in docs:
+        if job["kind"] != "Job" or "-base-" not in job["metadata"]["name"]:
+            continue
+        kind = job["spec"]["template"]["metadata"]["labels"]["app.orbital.io/base-image"]
+        script = pod_spec_of(job)["containers"][0]["command"][2]
+        values = re.findall(r"--opt build-arg:BASE_IMAGE=(\S+) ", script)
+        assert len(values) == 1, script
+        args[kind] = values[0]
+    return args
+
+
+def test_base_images_are_built_on_the_configured_upstream_images():
+    assert _base_image_args(manifests()) == {
+        "python-3.12": "python:3.12-slim-bookworm",
+        "static": "nginx:1.30-alpine",
+    }
+    digest = "sha256:" + "b" * 64
+    docs = manifests(
+        "--set", "baseImages.pythonVersions={3.11,3.13}",
+        "--set", "baseImages.pythonFrom=registry.example.com/hardened/python:{version}-dev",
+        "--set", f"baseImages.staticFrom=registry.example.com/hardened/nginx:1.30@{digest}",
+    )  # fmt: skip
+    assert _base_image_args(docs) == {
+        "python-3.11": "registry.example.com/hardened/python:3.11-dev",
+        "python-3.13": "registry.example.com/hardened/python:3.13-dev",
+        "static": f"registry.example.com/hardened/nginx:1.30@{digest}",
+    }
+
+
+def test_the_node_image_reaches_the_control_plane(monkeypatch):
+    assert _control_plane_env(manifests())["ORBITAL_NODE_IMAGE"] == "node:24-alpine"
+    env = _control_plane_env(
+        manifests("--set", "builds.nodeImage=registry.example.com/mirror/node:24-alpine")
+    )
+    monkeypatch.setenv("ORBITAL_NODE_IMAGE", env["ORBITAL_NODE_IMAGE"])
+    assert Settings().node_image == "registry.example.com/mirror/node:24-alpine"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("baseImages.pythonFrom", "python:{version} AS x"),
+        ("baseImages.pythonFrom", "python:{version};id"),
+        ("baseImages.staticFrom", "nginx:1.30\nRUN id"),
+        ("baseImages.staticFrom", "nginx:$(id)"),
+        ("builds.nodeImage", "node'x"),
+        ("builds.nodeImage", ""),
+    ],
+)
+def test_upstream_images_are_checked_when_rendering(key, value):
+    """They reach a Dockerfile's FROM and a build's command line."""
+    result = render("--set-string", f"{key}={value}")
+    assert result.returncode != 0
+    assert f"{key}: " in result.stderr
+    assert "is not an image reference" in result.stderr
+
+
+def test_the_static_base_image_needs_no_shell():
+    """No RUN step, and nginx started directly: it builds on and runs from
+    a shell-less nginx image (issue #395)."""
+    dockerfile = (CHART / "files" / "static-base-image.Dockerfile").read_text()
+    instructions = [line.split(" ", 1)[0] for line in dockerfile.split("\n")
+                    if line and not line.startswith("#")]  # fmt: skip
+    assert "RUN" not in instructions
+    assert 'ENTRYPOINT []' in dockerfile
+    assert 'CMD ["nginx", "-g", "daemon off;"]' in dockerfile
+    # nginx creates its temporary directories, but not their parents: they
+    # go directly in /tmp, the only writable path (an emptyDir)
+    conf = (CHART / "files" / "static-base-image.nginx.conf").read_text()
+    paths = re.findall(r"^\s*(?:pid|\w+_temp_path)\s+(\S+);", conf, re.MULTILINE)
+    assert len(paths) == 6
+    assert all(re.fullmatch(r"/tmp/[\w.]+", p) for p in paths), paths
+
+
+def test_the_local_base_images_are_the_charts():
+    """deploy/base-image (make setup-minikube) builds what the chart builds."""
+    local = ROOT / "deploy" / "base-image"
+    files = CHART / "files"
+    assert (local / "Dockerfile").read_text() == (files / "base-image.Dockerfile").read_text()
+    assert (local / "static" / "Dockerfile").read_text() == (
+        files / "static-base-image.Dockerfile"
+    ).read_text()
+    assert (local / "static" / "nginx.conf").read_text() == (
+        files / "static-base-image.nginx.conf"
+    ).read_text()

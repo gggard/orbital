@@ -150,3 +150,46 @@ def test_apt_urls_refused(url):
         Settings(apt_proxy=url)
     with pytest.raises(ValidationError, match="ORBITAL_APT_MIRROR must be an http"):
         Settings(apt_mirror=url)
+
+
+# -- the npm build stage's image (issue #395) -----------------------------------------
+
+
+def test_node_image_default_is_a_supported_lts():
+    assert Settings().node_image == "node:24-alpine"
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "node:24-alpine",
+        "registry.example.com:5000/mirror/library/node:24.23.0-alpine3.24",
+        "registry.example.com/node@sha256:" + "a" * 64,
+        "registry.example.com/node:24@sha256:" + "0" * 64,
+        "Node_Mirror/node:LTS",
+    ],
+)
+def test_node_image_accepts_image_references(ref):
+    assert Settings(node_image=ref).node_image == ref
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "",
+        "node:24 AS x",
+        "node:24\nRUN id",
+        "node;id",
+        "node:$(id)",
+        "node'x",
+        "-node",
+        "/node",
+        "node@sha256:abc",
+        "node@sha512:" + "a" * 128,
+        "n\u00f6de",
+    ],
+)
+def test_node_image_refuses_what_isnt_an_image_reference(ref):
+    """It's written into the generated Dockerfile's FROM line."""
+    with pytest.raises(ValidationError, match="ORBITAL_NODE_IMAGE must be an image reference"):
+        Settings(node_image=ref)

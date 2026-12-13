@@ -235,7 +235,8 @@ def _detect(src: Path, trusted: bool, **env: str) -> str:
         ["sh", str(script)],
         env={
             "PATH": "/usr/bin:/bin", "SRC_DIR": str(src), "MAIN_FILE": "app.py",
-            "BASE_IMAGE": "registry.test/base:py3.12", "OUTPUT_DIR": "dist",
+            "BASE_IMAGE": "registry.test/base:py3.12", "NODE_IMAGE": "node:24-alpine",
+            "OUTPUT_DIR": "dist",
             **({"TRUSTED_CA": "true"} if trusted else {}), **env,
         },
         capture_output=True, text=True,

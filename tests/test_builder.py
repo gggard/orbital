@@ -300,3 +300,15 @@ def test_by_default_detect_allows_no_system_packages():
     env = {e["name"]: e["value"] for e in _container(build_job(_app(), _build(), Settings()),
                                                      "detect")["env"]}  # fmt: skip
     assert (env["SYSTEM_PACKAGES_ALLOWED"], env["APT_PROXY"], env["APT_MIRROR"]) == ("", "", "")
+
+
+# -- the npm build stage's image (issue #395) ------------------------------------------
+
+
+def test_detect_gets_the_node_image():
+    settings = Settings(node_image="registry.example.com/mirror/node:24-alpine")
+    job = build_job(_app(), _build(), settings)
+    env = {e["name"]: e["value"] for e in _container(job, "detect")["env"]}
+    assert env["NODE_IMAGE"] == "registry.example.com/mirror/node:24-alpine"
+    for name in ("fetch", "buildkit"):
+        assert "NODE_IMAGE" not in {e["name"] for e in _container(job, name)["env"]}, name

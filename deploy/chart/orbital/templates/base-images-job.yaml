@@ -98,6 +98,7 @@ spec:
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
                 --opt build-arg:PYTHON_VERSION={{ . }} \
+                --opt build-arg:BASE_IMAGE={{ include "orbital.imageRef" (list "baseImages.pythonFrom" (replace "{version}" (toString .) $.Values.baseImages.pythonFrom)) }} \
                 --metadata-file /tmp/metadata.json \
                 --output type=image,name={{ $.Values.registry.pushUrl }}/streamlit-base:py{{ . }},push=true,registry.insecure={{ if $.Values.registry.tls.enabled }}false{{ else }}true{{ end }}
 {{ include "orbital.reportDigest" $ | indent 14 }}
@@ -227,6 +228,7 @@ spec:
               buildctl-daemonless.sh build \
                 --frontend dockerfile.v0 \
                 --local context=/ctx --local dockerfile=/ctx \
+                --opt build-arg:BASE_IMAGE={{ include "orbital.imageRef" (list "baseImages.staticFrom" .Values.baseImages.staticFrom) }} \
                 --metadata-file /tmp/metadata.json \
                 --output type=image,name={{ .Values.registry.pushUrl }}/{{ .Values.baseImages.staticTag }},push=true,registry.insecure={{ if .Values.registry.tls.enabled }}false{{ else }}true{{ end }}
 {{ include "orbital.reportDigest" . | indent 14 }}

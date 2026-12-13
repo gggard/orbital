@@ -171,7 +171,13 @@ def _detect(src: Path, **env: str) -> subprocess.CompletedProcess:
     script.write_text(DETECT_SH)
     return subprocess.run(
         ["sh", str(script)],
-        env={"PATH": "/usr/bin:/bin", "SRC_DIR": str(src), "BASE_IMAGE": "base:1", **env},
+        env={
+            "PATH": "/usr/bin:/bin",
+            "SRC_DIR": str(src),
+            "BASE_IMAGE": "base:1",
+            "NODE_IMAGE": "node:1",
+            **env,
+        },
         capture_output=True,
         text=True,
     )
@@ -270,7 +276,7 @@ def test_build_command_reaches_the_build_only_through_its_script_file(
     script = (src / ".orbital-build-command.sh").read_bytes()
     assert script == (build_command + "\n").encode()
     assert (src / "Dockerfile.orbital").read_text().splitlines() == [
-        "FROM node:20-alpine AS build",
+        "FROM node:1 AS build",
         "WORKDIR /src",
         "COPY . .",
         "RUN npm ci || npm install",

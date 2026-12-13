@@ -202,6 +202,8 @@ def _init_containers(
         # python apps (issue #361): the image's CMD, a JSON array
         {"name": "START_COMMAND_JSON", "value": start_command_json(app, settings)},
         {"name": "BASE_IMAGE", "value": base_image},
+        # a static app's npm build stage (issue #395), checked by Settings
+        {"name": "NODE_IMAGE", "value": settings.node_image},
         # packages.txt (issue #362): what it may list, and how apt reaches
         # Debian; all checked by Settings (Debian names, plain URLs)
         {"name": "SYSTEM_PACKAGES_ALLOWED", "value": " ".join(settings.system_packages_allowed)},
