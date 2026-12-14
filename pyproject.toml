@@ -10,7 +10,7 @@ dependencies = [
     # four arguments; opentelemetry-api 1.46.0 made that a one-argument
     # shim (the API moved to opentelemetry.logs), and every request failed
     # with a TypeError. Lift once fastapi uses the new module.
-    "opentelemetry-api>=1.44.0,<1.46",
+    "opentelemetry-api>=1.46.1,<1.47",
     "uvicorn[standard]>=0.55.0",
     "sqlalchemy>=2.1.10",
     "pydantic>=2.14.4",
