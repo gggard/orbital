@@ -23,7 +23,7 @@ dependencies = [
     "itsdangerous>=2.2",
     "pyjwt[crypto]>=2.15.1",
     "cryptography>=50.0.2",
-    "psycopg[binary]>=3.3.9",  # PostgreSQL (database.url = postgresql+psycopg://...)
+    "psycopg[binary]>=3.3.10",  # PostgreSQL (database.url = postgresql+psycopg://...)
     "prometheus-client>=0.21",
 ]
 
