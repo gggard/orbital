@@ -8,7 +8,6 @@
     "description": "Your identity, groups and role (viewer: look only; creator: create and\nmanage your groups' apps), and whether this server's version matches the\nplatform's.",
     "input_schema": {
       "properties": {},
-      "title": "whoamiArguments",
       "type": "object"
     },
     "name": "orbital_whoami"
@@ -22,7 +21,6 @@
     "description": "What the platform offers apps: Python versions, the app URL template,\nstorage, CPU and memory, hibernation and git-poll limits.",
     "input_schema": {
       "properties": {},
-      "title": "platformArguments",
       "type": "object"
     },
     "name": "orbital_platform"
@@ -45,8 +43,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "State"
+          "default": null
         },
         "tag": {
           "anyOf": [
@@ -57,11 +54,9 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Tag"
+          "default": null
         }
       },
-      "title": "list_appsArguments",
       "type": "object"
     },
     "name": "orbital_list_apps"
@@ -76,14 +71,12 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "get_appArguments",
       "type": "object"
     },
     "name": "orbital_get_app"
@@ -98,14 +91,12 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "list_buildsArguments",
       "type": "object"
     },
     "name": "orbital_list_builds"
@@ -120,7 +111,6 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "build": {
@@ -132,19 +122,16 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Build"
+          "default": null
         },
         "lines": {
           "default": 200,
-          "title": "Lines",
           "type": "integer"
         }
       },
       "required": [
         "app"
       ],
-      "title": "build_logArguments",
       "type": "object"
     },
     "name": "orbital_build_log"
@@ -159,19 +146,16 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "lines": {
           "default": 200,
-          "title": "Lines",
           "type": "integer"
         }
       },
       "required": [
         "app"
       ],
-      "title": "runtime_logArguments",
       "type": "object"
     },
     "name": "orbital_runtime_log"
@@ -186,14 +170,12 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "metricsArguments",
       "type": "object"
     },
     "name": "orbital_metrics"
@@ -216,8 +198,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Branch"
+          "default": null
         },
         "git_credential": {
           "anyOf": [
@@ -228,18 +209,15 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Git Credential"
+          "default": null
         },
         "repo_url": {
-          "title": "Repo Url",
           "type": "string"
         }
       },
       "required": [
         "repo_url"
       ],
-      "title": "inspect_repoArguments",
       "type": "object"
     },
     "name": "orbital_inspect_repo"
@@ -262,8 +240,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Manifest Toml"
+          "default": null
         },
         "path": {
           "anyOf": [
@@ -274,11 +251,9 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Path"
+          "default": null
         }
       },
-      "title": "plan_manifestArguments",
       "type": "object"
     },
     "name": "orbital_plan_manifest"
@@ -292,7 +267,6 @@
     "description": "The git credentials you can use for private repositories: name, kind,\nhost, scope and the apps using them. Never their secret.",
     "input_schema": {
       "properties": {},
-      "title": "list_credentialsArguments",
       "type": "object"
     },
     "name": "orbital_list_credentials"
@@ -307,19 +281,16 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "min_severity": {
           "default": "low",
-          "title": "Min Severity",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "scan_findingsArguments",
       "type": "object"
     },
     "name": "orbital_scan_findings"
@@ -334,12 +305,10 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "max_seconds": {
           "default": 60,
-          "title": "Max Seconds",
           "type": "integer"
         },
         "until": {
@@ -348,14 +317,12 @@
             "settled",
             "deleted"
           ],
-          "title": "Until",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "waitArguments",
       "type": "object"
     },
     "name": "orbital_wait"
@@ -378,8 +345,7 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Manifest Toml"
+          "default": null
         },
         "path": {
           "anyOf": [
@@ -390,23 +356,19 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Path"
+          "default": null
         },
         "plan_id": {
-          "title": "Plan Id",
           "type": "string"
         },
         "unpin": {
           "default": false,
-          "title": "Unpin",
           "type": "boolean"
         }
       },
       "required": [
         "plan_id"
       ],
-      "title": "apply_manifestArguments",
       "type": "object"
     },
     "name": "orbital_apply_manifest"
@@ -421,7 +383,6 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "commit": {
@@ -433,19 +394,16 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Commit"
+          "default": null
         },
         "unpin": {
           "default": false,
-          "title": "Unpin",
           "type": "boolean"
         }
       },
       "required": [
         "app"
       ],
-      "title": "deployArguments",
       "type": "object"
     },
     "name": "orbital_deploy"
@@ -460,7 +418,6 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "build": {
@@ -472,14 +429,12 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Build"
+          "default": null
         }
       },
       "required": [
         "app"
       ],
-      "title": "rollbackArguments",
       "type": "object"
     },
     "name": "orbital_rollback"
@@ -494,14 +449,12 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "rebootArguments",
       "type": "object"
     },
     "name": "orbital_reboot"
@@ -516,14 +469,12 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         }
       },
       "required": [
         "app"
       ],
-      "title": "wakeArguments",
       "type": "object"
     },
     "name": "orbital_wake"
@@ -538,7 +489,6 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "git_credential": {
@@ -550,17 +500,14 @@
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Git Credential"
+          "default": null
         },
         "settings": {
           "additionalProperties": true,
-          "title": "Settings",
           "type": "object"
         },
         "unpin": {
           "default": false,
-          "title": "Unpin",
           "type": "boolean"
         }
       },
@@ -568,7 +515,6 @@
         "app",
         "settings"
       ],
-      "title": "update_appArguments",
       "type": "object"
     },
     "name": "orbital_update_app"
@@ -583,11 +529,9 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "path": {
-          "title": "Path",
           "type": "string"
         }
       },
@@ -595,7 +539,6 @@
         "app",
         "path"
       ],
-      "title": "set_secretsArguments",
       "type": "object"
     },
     "name": "orbital_set_secrets"
@@ -610,11 +553,9 @@
     "input_schema": {
       "properties": {
         "app": {
-          "title": "App",
           "type": "string"
         },
         "confirm_slug": {
-          "title": "Confirm Slug",
           "type": "string"
         }
       },
@@ -622,7 +563,6 @@
         "app",
         "confirm_slug"
       ],
-      "title": "delete_appArguments",
       "type": "object"
     },
     "name": "orbital_delete_app"
